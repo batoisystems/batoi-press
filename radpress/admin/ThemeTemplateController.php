@@ -678,7 +678,9 @@ final class ThemeTemplateController
         if (!in_array($extension, self::UPLOAD_EXTENSIONS, true)) {
             throw new RuntimeException('Theme ZIP contains an unsupported file type: ' . $extension);
         }
-        if ($extension === 'php' && preg_match('#(?:^|/)(?:layouts|partials)/[^/]+\.php$#', $normalized) !== 1) {
+        $relative = preg_replace('#^[^/]+/(?=partials/blocks/)#', '', $normalized);
+        if ($extension === 'php' && preg_match('#(?:^|/)(?:layouts|partials)/[^/]+\.php$#', $normalized) !== 1
+            && !in_array($relative, ThemePartial::FILES, true)) {
             throw new RuntimeException('Theme PHP files are restricted to layouts and partials.');
         }
         return $normalized;

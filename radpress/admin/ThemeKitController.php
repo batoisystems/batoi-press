@@ -12,7 +12,8 @@ final class ThemeKitController
     public function handle(Request $request): Response
     {
         if (($this->user['role'] ?? '') !== 'owner') return Response::html('Owner access required.', 403);
-        $definition = json_encode(UifThemeKit::starter(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $starter = $request->input('preset') === 'newspaper' ? UifThemeKit::newspaper() : UifThemeKit::starter();
+        $definition = json_encode($starter, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $draft = null;
         if ($request->input('draft') !== '') {
             try {
@@ -49,6 +50,13 @@ final class ThemeKitController
         } elseif ($request->method !== 'GET') return Response::html('Method not allowed.',405)->withHeader('Allow','GET, POST');
         $body = AdminLayout::pageHeader('Create a UIF theme','Generate a responsive theme from a portable JSON definition.',AdminLayout::buttonLink('Back to themes','/admin/themes','back',true));
         if ($error !== '') $body .= '<p class="bp-error" role="alert">' . AdminLayout::e($error) . '</p>';
+        if ($draft === null) {
+            $body .= '<nav aria-label="Theme starters">' . AdminLayout::buttonLink('Consultancy starter', '/admin/themes/uif-kit', 'file', true)
+                . ' ' . AdminLayout::buttonLink('Newspaper starter', '/admin/themes/uif-kit?preset=newspaper', 'file', true) . '</nav>';
+            if ($starter['preset'] === 'newspaper') {
+                $body .= '<p class="bp-field-help">Enable Latest Posts on the homepage to feature the newest published article alongside the latest stories.</p>';
+            }
+        }
         if ($draft !== null) $body .= '<section class="bp-editor-panel"><h2>Review AI theme draft</h2><p>State: <strong>' . AdminLayout::e($draft['state']) . '</strong>. This definition has not been installed or activated. Download binds to this exact definition and bundled source revision. Upload the package inactive in Themes, then review all layouts and devices before activation.</p><p>Source revision: <code>' . AdminLayout::e($draft['source_revision']) . '</code></p></section>';
         $identity = $draft === null ? '' : '<input type="hidden" name="draft" value="' . AdminLayout::e($draft['id']) . '"><input type="hidden" name="approval_hash" value="' . AdminLayout::e($draft['approval_hash']) . '">';
         $body .= '<ol><li>Download the starter and schema. Give them to Claude, Gemini, ChatGPT or another tool.</li><li>Ask it to change the approved tokens, preset and introduction sections, returning JSON only. Compatible MCP/API clients can create a private review link using explicit theme scopes.</li><li>Review the definition below and download the validated theme.</li><li>Inspect and upload the ZIP in Themes. Preview every layout before activating it.</li></ol><p>' . AdminLayout::buttonLink('Download starter','/admin/themes/uif-kit?download=starter','download',true) . ' ' . AdminLayout::buttonLink('Download schema','/admin/themes/uif-kit?download=schema','download',true) . '</p><form method="post" action="/admin/themes/uif-kit" class="bp-form">' . $this->csrf->field() . $identity . '<label>Theme definition (JSON)<textarea name="definition" rows="24" maxlength="65536" spellcheck="false" required' . ($draft !== null ? ' readonly' : '') . '>' . AdminLayout::e($definition) . '</textarea></label><button type="submit">Download validated theme ZIP</button></form><p>The kit accepts data only. Executable templates and UIF assets come from the bundled implementation. Use governed Forms blocks for contact forms. Drafts expire within 24 hours or with their connection, and never change the active theme. Mobile and desktop refer to responsive browser layouts.</p>';

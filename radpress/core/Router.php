@@ -247,7 +247,9 @@ final class Router
             return Response::redirect('/admin/login');
         }
         $user['_commerce_active'] = (new \Batoi\Press\Commerce\StoreSettings($this->config))->read()['enabled'] || is_file($this->config->paths()->dataPath('commerce/state.json')) || is_dir($this->config->paths()->dataPath('commerce/orders'));
-        $audit->recordRequest($user, $request);
+        if ($request->path !== '/admin/updates/upgrade-status' || $request->method !== 'GET') {
+            $audit->recordRequest($user, $request);
+        }
         AdminLayout::setUser($user);
 
         if (!AdminAccess::canAccess($user, $request->path, $request->method)) {
@@ -601,7 +603,12 @@ final class Router
             if (in_array($request->method, ['GET', 'HEAD'], true)) return Response::redirect('/admin/updates');
             if ($request->method !== 'POST') return Response::html('Method not allowed.', 405)->withHeader('Allow', 'GET, HEAD, POST');
             $token = $request->post['csrf_token'] ?? '';
-            return (new UpdateController($this->config, $csrf, $audit, $user, $session))->upgrade(is_string($token) ? $token : '');
+            $run = $request->post['progress_run'] ?? '';
+            return (new UpdateController($this->config, $csrf, $audit, $user, $session))->upgrade(is_string($token) ? $token : '', is_string($run) ? $run : '');
+        }
+
+        if ($request->path === '/admin/updates/upgrade-status' && $request->method === 'GET') {
+            return (new UpdateController($this->config, $csrf, $audit, $user, $session))->upgradeStatus($request->input('run'));
         }
 
         if ($request->path === '/admin/updates/backup' && $request->method === 'POST') {

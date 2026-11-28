@@ -383,7 +383,7 @@ a model account inside Press, a particular connector or a Batoi cloud account.
 2. Give them to your assistant with this request:
 
    > Return only valid Press UIF Theme Kit 1.0.0 JSON for my site. Choose a new
-   > slug, name, author and version. Use the corporate, editorial or shop preset,
+   > slug, name, author and version. Use the corporate, editorial, shop or newspaper preset,
    > documented six-digit color tokens and a 60–90rem width. Introduction sections
    > support heading, text and local-link buttons. Preserve the schema. Include no
    > credentials, PHP, JavaScript, arbitrary CSS, remote assets or extra fields.
@@ -394,6 +394,10 @@ a model account inside Press, a particular connector or a Batoi cloud account.
 4. Upload the ZIP through the existing Themes workflow. It installs inactive.
    Preview every layout, phone/tablet/desktop widths, long titles, empty states,
    navigation, contrast and keyboard behavior before activating it.
+
+For a news site, select **Newspaper starter** in the kit. Enable **Latest Posts**
+on the homepage to show the lead story and supporting headlines. The starter
+uses the existing post URLs, archives, and published content.
 
 The compiler accepts approved data only; it does not execute assistant-supplied
 source. All executable templates and UIF scripts come from bundled Press code.

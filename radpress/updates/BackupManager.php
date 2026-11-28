@@ -19,28 +19,42 @@ final class BackupManager
         }
 
         $stamp = date('Ymd-His') . '-' . bin2hex(random_bytes(3));
-        $zipPath = $this->paths->dataPath('backups/batoi-press-backup-' . $stamp . '.zip');
+        $directory = $this->paths->dataPath('backups');
+        if (is_link($directory) || (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory))) {
+            return ['ok' => false, 'error' => 'Unable to prepare the private backup directory.'];
+        }
+        $zipPath = $directory . '/batoi-press-backup-' . $stamp . '.zip';
         $zip = new ZipArchive();
         if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::EXCL) !== true) {
             return ['ok' => false, 'error' => 'Unable to create backup ZIP.'];
         }
 
-        foreach ($this->backupRoots() as $root) {
+        $roots = $this->backupRoots();
+        foreach ($roots as $root) {
             if (!is_dir($root) && !is_file($root)) {
                 continue;
             }
             foreach ($this->files($root) as $file) {
                 $relative = ltrim(substr($file, strlen($this->paths->root())), '/');
-                $zip->addFile($file, $relative);
+                if (!@$zip->addFile($file, $relative)) {
+                    $zip->unchangeAll();
+                    @$zip->close();
+                    return ['ok' => false, 'error' => 'Unable to add installation files to the backup ZIP.'];
+                }
             }
         }
 
-        $zip->addFromString('backup-manifest.json', json_encode([
+        $addedManifest = $zip->addFromString('backup-manifest.json', json_encode([
             'created_at' => date(DATE_ATOM),
             'type' => 'batoi-press-update-backup',
-            'paths' => array_map(fn (string $path): string => ltrim(substr($path, strlen($this->paths->root())), '/'), $this->backupRoots()),
+            'paths' => array_map(fn (string $path): string => ltrim(substr($path, strlen($this->paths->root())), '/'), $roots),
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-        $zip->close();
+        if (!$addedManifest) $zip->unchangeAll();
+        $closed = @$zip->close();
+        if (!$addedManifest || !$closed || !is_file($zipPath)) {
+            if (is_file($zipPath)) @unlink($zipPath);
+            return ['ok' => false, 'error' => 'Unable to finalize the backup ZIP. Check write access and available disk space.'];
+        }
 
         return ['ok' => true, 'path' => $zipPath];
     }

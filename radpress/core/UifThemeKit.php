@@ -10,15 +10,23 @@ use ZipArchive;
 final class UifThemeKit
 {
     public const VERSION = '1.0.0';
+    private const PRESETS = ['corporate', 'editorial', 'shop', 'newspaper'];
     public function __construct(private readonly string $sourceTheme = __DIR__ . '/../theme/default') {}
     public static function starter(): array
     {
         return ['kit'=>self::VERSION,'slug'=>'consultancy','name'=>'Consultancy','version'=>'1.0.0','author'=>'Your Studio','preset'=>'corporate','width'=>76,'tokens'=>['body_bg'=>'#FFFFFF','body_text'=>'#111827','header_bg'=>'#FFFFFF','header_text'=>'#111827','primary_button'=>'#0E68B0'],'sections'=>[['type'=>'heading','text'=>'Practical expertise for your next step'],['type'=>'text','text'=>'Describe your services and the people you help.'],['type'=>'button','text'=>'Contact us','url'=>'/contact']]];
     }
+    public static function newspaper(): array
+    {
+        return [
+            'kit' => self::VERSION, 'slug' => 'newspaper', 'name' => 'Newspaper',
+            'version' => '1.0.0', 'author' => 'Batoi', 'preset' => 'newspaper', 'width' => 82,
+        ];
+    }
     public static function schema(): array
     {
         $tokens = []; foreach (array_keys(Appearance::LABELS) as $name) $tokens[$name] = ['type'=>'string','pattern'=>'^#[0-9A-Fa-f]{6}$'];
-        return ['$schema'=>'https://json-schema.org/draft/2020-12/schema','title'=>'Press Theme Kit for Batoi UIF','type'=>'object','additionalProperties'=>false,'required'=>['kit','slug','name','version','author','preset'],'properties'=>['kit'=>['const'=>self::VERSION],'slug'=>['type'=>'string','pattern'=>'^[a-z][a-z0-9-]{0,63}$'],'name'=>['type'=>'string','minLength'=>1,'maxLength'=>100],'author'=>['type'=>'string','minLength'=>1,'maxLength'=>100],'version'=>['type'=>'string','pattern'=>'^[0-9]+\\.[0-9]+\\.[0-9]+$'],'preset'=>['enum'=>['corporate','editorial','shop']],'width'=>['type'=>'integer','minimum'=>60,'maximum'=>90],'tokens'=>['type'=>'object','additionalProperties'=>false,'properties'=>$tokens],'sections'=>['type'=>'array','maxItems'=>20,'items'=>['type'=>'object','additionalProperties'=>false,'required'=>['type','text'],'properties'=>['type'=>['enum'=>['heading','text','button']],'text'=>['type'=>'string','minLength'=>1,'maxLength'=>1000],'url'=>['type'=>'string','pattern'=>'^/(?!/)[A-Za-z0-9/_-]*$']]]]]];
+        return ['$schema'=>'https://json-schema.org/draft/2020-12/schema','title'=>'Press Theme Kit for Batoi UIF','type'=>'object','additionalProperties'=>false,'required'=>['kit','slug','name','version','author','preset'],'properties'=>['kit'=>['const'=>self::VERSION],'slug'=>['type'=>'string','pattern'=>'^[a-z][a-z0-9-]{0,63}$'],'name'=>['type'=>'string','minLength'=>1,'maxLength'=>100],'author'=>['type'=>'string','minLength'=>1,'maxLength'=>100],'version'=>['type'=>'string','pattern'=>'^[0-9]+\\.[0-9]+\\.[0-9]+$'],'preset'=>['enum'=>self::PRESETS],'width'=>['type'=>'integer','minimum'=>60,'maximum'=>90],'tokens'=>['type'=>'object','additionalProperties'=>false,'properties'=>$tokens],'sections'=>['type'=>'array','maxItems'=>20,'items'=>['type'=>'object','additionalProperties'=>false,'required'=>['type','text'],'properties'=>['type'=>['enum'=>['heading','text','button']],'text'=>['type'=>'string','minLength'=>1,'maxLength'=>1000],'url'=>['type'=>'string','pattern'=>'^/(?!/)[A-Za-z0-9/_-]*$']]]]]];
     }
     public function validate(array $definition): array
     {
@@ -26,7 +34,7 @@ final class UifThemeKit
         if (strlen(json_encode($definition, JSON_THROW_ON_ERROR)) > 65536 || array_diff(array_keys($definition), ['kit','slug','name','version','author','preset','width','tokens','sections'])) throw new RuntimeException('Theme definition contains unsupported fields or exceeds 64 KiB.');
         if (($definition['kit'] ?? '') !== self::VERSION || !is_string($definition['slug'] ?? null) || !preg_match('/^[a-z][a-z0-9-]{0,63}$/D', $definition['slug']) || in_array($definition['slug'], ['default','assets','layouts','partials'], true)) throw new RuntimeException('Select kit 1.0.0 and a new theme slug (letters, numbers and hyphens).');
         foreach (['name','author'] as $name) if (!is_string($definition[$name] ?? null) || trim($definition[$name]) === '' || strlen($definition[$name]) > 100 || preg_match('/[\x00-\x1f\x7f]/', $definition[$name])) throw new RuntimeException('Theme ' . $name . ' must contain 1–100 text bytes.');
-        if (!is_string($definition['version'] ?? null) || !preg_match('/^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/D', $definition['version']) || !in_array($definition['preset'] ?? null, ['corporate','editorial','shop'], true)) throw new RuntimeException('Choose a supported preset and a three-component numeric version.');
+        if (!is_string($definition['version'] ?? null) || !preg_match('/^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/D', $definition['version']) || !in_array($definition['preset'] ?? null, self::PRESETS, true)) throw new RuntimeException('Choose a supported preset and a three-component numeric version.');
         $definition += ['width'=>76,'tokens'=>[],'sections'=>[]];
         if (!is_int($definition['width']) || $definition['width'] < 60 || $definition['width'] > 90) throw new RuntimeException('Theme width must be 60–90 rem.');
         if (!is_array($definition['tokens']) || array_diff(array_keys($definition['tokens']), array_keys(Appearance::LABELS))) throw new RuntimeException('Use only documented appearance tokens.');
@@ -66,6 +74,17 @@ final class UifThemeKit
         $files['assets/css/kit.css'] .= match ($definition['preset']) {
             'editorial'=>'.bp-post-content{max-width:72ch;margin-inline:auto;line-height:1.75}.bp-post-card h2{line-height:1.25}',
             'shop'=>'.bp-product-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem}.bp-price{font-variant-numeric:tabular-nums}',
+            'newspaper' => <<<'CSS'
+.bp-header .bp-nav{border-block-end:3px double currentColor}
+.bp-brand-name,.bp-page-heading h1,.bp-post-header h1,.bp-latest-posts h2,.bp-listing-page .bp-post-card h2{font-family:Georgia,"Times New Roman",serif}
+.bp-latest-posts-header{border-block-end:1px solid currentColor;padding-block-end:.75rem}
+.bp-latest-posts .bp-post-card:first-child h2{font-size:clamp(1.5rem,3vw,2.5rem);line-height:1.15}
+.bp-latest-posts .bp-post-card:first-child .bp-post-card-media{aspect-ratio:16/9}
+@media(min-width:52rem){
+    .bp-latest-posts .bp-post-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
+    .bp-latest-posts .bp-post-card:first-child:not(:only-child){grid-column:span 2;grid-row:span 2}
+}
+CSS,
             default=>'.bp-kit-intro{border-block-start:1px solid var(--uif-border,#e5e7eb)}',
         } . "\n";
         $intro = '<section class="bp-kit-intro" aria-label="Introduction">';

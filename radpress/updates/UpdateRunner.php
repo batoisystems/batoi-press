@@ -91,16 +91,17 @@ final class UpdateRunner
         return $this->withUpdateLock(fn (): array => (new RollbackManager($this->paths))->restore($backup));
     }
 
-    public function upgradeLatest(?array $server = null, ?callable $download = null): array
+    public function upgradeLatest(?array $server = null, ?callable $download = null, ?\Closure $progress = null): array
     {
         if ($download === null && !function_exists('curl_init')) {
             return ['ok' => false, 'error' => 'Enable PHP cURL to download signed updates, or use the manual upload on the Updates screen.'];
         }
-        return $this->withUpdateLock(fn (): array => $this->upgradeLatestLocked($server ?? $_SERVER, $download ?? VersionChecker::downloadHttps(...)));
+        return $this->withUpdateLock(fn (): array => $this->upgradeLatestLocked($server ?? $_SERVER, $download ?? VersionChecker::downloadHttps(...), $progress));
     }
 
-    private function upgradeLatestLocked(array $server, callable $download): array
+    private function upgradeLatestLocked(array $server, callable $download, ?\Closure $progress): array
     {
+        $progress?->__invoke('checking');
         $config = $this->updateConfig();
         $current = $config['current_version'] ?? '';
         $manifestUrl = $config['stable_manifest_url'] ?? 'https://www.batoi.com/pub/press/latest.json';
@@ -145,13 +146,15 @@ final class UpdateRunner
             }
             if (version_compare(PHP_VERSION, $minimum, '<')) return ['ok' => false, 'error' => 'The latest release requires PHP ' . $minimum . ' or newer.'];
             if (!class_exists(ZipArchive::class)) return ['ok' => false, 'error' => 'Enable PHP ZipArchive to install the latest release.'];
+            $progress?->__invoke('downloading');
             if (!ftruncate($file, 0) || !rewind($file) || !$download($url, $file, self::MAX_PACKAGE_BYTES, 30) || !fflush($file)) {
                 return ['ok' => false, 'error' => 'Unable to fetch the release ZIP. Check PHP cURL, temporary storage and outbound HTTPS. The package URL must serve the ZIP directly.'];
             }
 
+            $progress?->__invoke('verifying');
             $staged = $this->stagePackage(stream_get_meta_data($file)['uri'], $checksum, $stageDir);
             if (!($staged['ok'] ?? false)) return $staged;
-            return $this->applyLocked($stageDir, $server, $latest);
+            return $this->applyLocked($stageDir, $server, $latest, $progress);
         } finally {
             fclose($file);
             $this->clearAutomaticStage($stageDir);
@@ -195,7 +198,7 @@ final class UpdateRunner
         }
     }
 
-    private function applyLocked(string $stageDir, array $server, ?string $automaticVersion = null): array
+    private function applyLocked(string $stageDir, array $server, ?string $automaticVersion = null, ?\Closure $progress = null): array
     {
         if (!is_dir($stageDir)) {
             return ['ok' => false, 'error' => 'The selected staged package is no longer available. Stage the package again.'];
@@ -231,6 +234,7 @@ final class UpdateRunner
             DeploymentPermissions::repairLegacy($this->paths->root());
         }
         catch (\Throwable $error) { return ['ok'=>false, 'error'=>$error->getMessage()]; }
+        $progress?->__invoke('backing_up');
         $backup = (new BackupManager($this->paths))->create();
         if (!($backup['ok'] ?? false)) {
             return ['ok' => false, 'error' => 'Unable to create pre-update backup: ' . (string)($backup['error'] ?? 'backup failed')];
@@ -244,6 +248,7 @@ final class UpdateRunner
         $createdDirectories = [];
         $preservedTargets = [];
         try {
+            $progress?->__invoke('installing');
             $migrations = $compatibility->migrate($manifest, $server, $installedTargets, $createdDirectories);
             foreach ($files as $file) {
                 if (!is_array($file)) {
@@ -294,6 +299,7 @@ final class UpdateRunner
                 }
             }
 
+            $progress?->__invoke('health_check');
             $cacheCleared = (new Cache($this->paths))->clear();
             $healthManifest = $manifest;
             $healthManifest['files'] = array_values(array_filter((array)($manifest['files'] ?? []), static function (mixed $file) use ($preservedTargets): bool {
@@ -311,6 +317,7 @@ final class UpdateRunner
             $compatibility->recordInstalledRelease($manifest, $installedTargets, $createdDirectories);
             unset($migrations['preserved_prefixes']);
         } catch (\Throwable $error) {
+            $progress?->__invoke('rolling_back');
             return $this->failAndRollback($error->getMessage(), (string)($backup['path'] ?? ''), $maintenance, $installedTargets, $createdDirectories);
         }
 

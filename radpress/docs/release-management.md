@@ -67,6 +67,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- `4.4.0` adds editable post taxonomy suggestions, collection field ordering, live upgrade progress, and the Newspaper theme starter. See the [4.4.0 release notes](releases/v4.4.0.md).
+
 - `4.3.0` adds Press Admin configuration for site-specific Workspace social sharing. See the [4.3.0 release notes](releases/v4.3.0.md).
 
 - `4.2.0` adds an optional Share to Social handoff from Press to Batoi Platform Workspace. See the [4.2.0 release notes](releases/v4.2.0.md).

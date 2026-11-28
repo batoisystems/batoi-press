@@ -217,6 +217,11 @@ try {
     upgradeCheck($event['action']==='update.applied' && $event['details']['themes'][0]['to']==='default-preserved' && $event['details']['base_url']['to']==='https://press.example.test','Update audit must retain migration results.');
 
     [$root, $paths, $runner] = upgradeFixture('one-click');
+    rmdir($paths->dataPath('backups'));
+    $store->write($paths->dataPath('backups'), 'blocked backup directory');
+    $backupFailure = (new Batoi\Press\Update\BackupManager($paths))->create();
+    upgradeCheck(!($backupFailure['ok'] ?? true) && $store->read($paths->dataPath('backups')) === 'blocked backup directory', 'An unavailable backup directory must fail without replacing data.');
+    unlink($paths->dataPath('backups'));
     $package = upgradePackage($root, '1.1.0', []);
     $index = [
         'channel' => 'stable',
@@ -254,8 +259,12 @@ try {
         upgradeCheck(glob($paths->dataPath('backups/*.zip')) === [] && glob($paths->dataPath('tmp/auto-update-*')) === [], 'Rejected downloads must leave no backup or automatic stage.');
     }
     $calls = [];
-    $installed = $runner->upgradeLatest(['DOCUMENT_ROOT' => $paths->publicPath()], $fetch($signIndex($index)));
+    $phases = [];
+    $installed = $runner->upgradeLatest(['DOCUMENT_ROOT' => $paths->publicPath()], $fetch($signIndex($index)), static function (string $stage) use (&$phases): void {
+        $phases[] = $stage;
+    });
     upgradeCheck(($installed['ok'] ?? false) && $installed['version'] === '1.1.0' && count($calls) === 2 && is_file($installed['backup']), 'One-click must apply the verified release and create a rollback backup.');
+    upgradeCheck($phases === ['checking', 'downloading', 'verifying', 'backing_up', 'installing', 'health_check'], 'Upgrade phases must reflect the actual signed update sequence.');
     upgradeCheck(glob($paths->dataPath('tmp/auto-update-*')) === [], 'The automatic stage must be cleaned up after install.');
     $calls = [];
     $current = $runner->upgradeLatest([], $fetch($signIndex($index)));

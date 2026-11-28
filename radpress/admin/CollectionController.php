@@ -123,9 +123,9 @@ final class CollectionController
         if ($collection === null) $body .= '<label>Collection key<input name="id" required maxlength="64" pattern="[a-z][a-z0-9_\-]{0,63}" value="' . self::e($id) . '" placeholder="members"><span class="bp-field-help">Permanent key used by page blocks.</span></label>';
         $body .= '<label>Collection name<input name="title" required maxlength="120" value="' . self::e($request?->input('title') ?? ($collection['title'] ?? '')) . '"></label>';
         $body .= '<label class="bp-checkbox-label"><input type="checkbox" name="editors" value="1"' . (($request !== null ? $request->input('editors') === '1' : ($collection['editors'] ?? false)) ? ' checked' : '') . '> Allow editors to manage draft records</label>';
-        $body .= '<div data-bp-collection-schema-fields>';
+        $body .= '<p class="bp-field-help">Move fields into the order you want in record forms and views. Publish the collection to update its public field order.</p><div data-bp-collection-schema-fields>';
         foreach (array_values($rows) as $index => $row) $body .= $this->fieldRow((string)$index, $row, isset($collection['fields'][$this->scalar($row['key'] ?? '')]));
-        $body .= '</div><template data-bp-collection-schema-template>' . $this->fieldRow('__INDEX__', [], false) . '</template>';
+        $body .= '</div><p class="bp-field-help" role="status" data-bp-collection-order-status></p><template data-bp-collection-schema-template>' . $this->fieldRow('__INDEX__', [], false) . '</template>';
         $body .= '<div class="bp-form-actions"><button class="bp-button bp-button-secondary" type="button" data-bp-collection-add-field>Add field</button>' . AdminLayout::submitButton('Save collection', 'save') . '</div></form>';
         return $this->page($title, $body, $error !== '' ? 422 : 200);
     }
@@ -142,6 +142,7 @@ final class CollectionController
         foreach (['required' => 'Required', 'unique' => 'Unique', 'public' => 'Public'] as $flag => $label) {
             $body .= '<label><input type="checkbox" name="' . $name . '[' . $flag . ']" value="1"' . (!empty($row[$flag]) ? ' checked' : '') . '> ' . $label . '</label>';
         }
+        $body .= '<button type="button" class="bp-button bp-button-secondary" data-bp-collection-move="up" hidden>Move up</button><button type="button" class="bp-button bp-button-secondary" data-bp-collection-move="down" hidden>Move down</button>';
         if (!$existing) $body .= '<button type="button" class="bp-button bp-button-secondary" data-bp-collection-remove-field>Remove field</button>';
         return $body . '</div></fieldset>';
     }

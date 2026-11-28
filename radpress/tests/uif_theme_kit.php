@@ -4,8 +4,12 @@ require dirname(__DIR__) . '/autoload.php';
 use Batoi\Press\Core\{UifThemeKit, ThemeCompatibilityInspector};
 $kit = new UifThemeKit(); $root = sys_get_temp_dir() . '/press-uif-kit-' . bin2hex(random_bytes(5)); mkdir($root,0700);
 try {
-    foreach (['corporate','editorial','shop'] as $preset) {
-        $definition = UifThemeKit::starter(); $definition['preset'] = $preset;
+    if (UifThemeKit::schema()['properties']['preset']['enum'] !== ['corporate', 'editorial', 'shop', 'newspaper']) {
+        throw new RuntimeException('The downloadable schema does not describe the available presets.');
+    }
+    foreach (['corporate','editorial','shop','newspaper'] as $preset) {
+        $definition = $preset === 'newspaper' ? UifThemeKit::newspaper() : UifThemeKit::starter();
+        $definition['preset'] = $preset;
         $one = $root . '/' . $preset . '-1.zip'; $two = $root . '/' . $preset . '-2.zip';
         $kit->writeZip($definition,$one); $kit->writeZip($definition,$two);
         if (hash_file('sha256',$one) !== hash_file('sha256',$two)) throw new RuntimeException('Theme packaging is not reproducible.');

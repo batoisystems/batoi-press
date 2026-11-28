@@ -198,7 +198,13 @@ final class PostController
         }
         $seo .= '</details>';
 
-        $typeField = '<label>Post type / URL prefix <input name="post_type" value="' . $this->e($postType) . '" pattern="[a-z][a-z0-9-]{0,59}" maxlength="60" required><span class="bp-field-help">For example blog, news, or activities. Changing this changes the public URL; categories remain independent.</span></label>';
+        $types = ['blog'];
+        foreach (AdminAccess::filterManageablePosts($this->user, $this->posts->all()) as $candidate) {
+            $types[] = (string)($candidate['post_type'] ?? 'blog');
+        }
+        $typeField = $this->taxonomyInput('Post type / URL prefix', 'post_type', $postType, $types,
+            'Choose an existing prefix or enter a new one. Changing the prefix changes the public URL.',
+            ' pattern="[a-z][a-z0-9-]{0,59}" maxlength="60"');
         $body .= '<div class="bp-editor-main">' . $this->editorPanel('Content', $content, 'Write the visible article content.') . '</div><aside class="bp-editor-side">' . AifEditorPanel::render($this->config, 'post') . $this->editorPanel('Publishing', $typeField . $publishing, 'Set status, category, layout, and tags.') . $this->editorPanel('Featured image', $media, 'Choose the primary image used by public post views.') . $this->editorPanel('SEO', $seo, 'Optional metadata for discovery.') . $this->editorPanel('Pre-publish checklist', $this->postChecklist(), 'Review before publishing or changing a live post.') . '</aside>';
         $body .= '<div class="bp-form-actions">' . AdminLayout::buttonLink('Cancel', '/admin/posts', 'back', true) . AdminLayout::submitButton($source !== null && \Batoi\Press\Content\PublicationState::isPublic($source) ? 'Save and publish changes' : 'Save Post', 'save') . '</div></form>';
         return $body;
@@ -241,19 +247,27 @@ final class PostController
 
     private function categoryInput(string $selected): string
     {
-        $categories = [];
+        $categories = ['General'];
         foreach (AdminAccess::filterManageablePosts($this->user, $this->posts->all()) as $post) {
             $category = trim((string)($post['category'] ?? ''));
             if ($category !== '') {
-                $categories[$category] = true;
+                $categories[] = $category;
             }
         }
-        ksort($categories, SORT_NATURAL | SORT_FLAG_CASE);
+        return $this->taxonomyInput('Category', 'category', $selected, $categories,
+            'Choose an existing category or enter a new name to create it with this post.');
+    }
+
+    private function taxonomyInput(string $label, string $name, string $selected, array $values, string $help, string $attributes = ''): string
+    {
+        $id = 'bp-post-' . $name;
+        $values = array_unique([...$values, $selected]);
+        natcasesort($values);
         $options = '';
-        foreach (array_keys($categories) as $category) {
-            $options .= '<option value="' . $this->e($category) . '"></option>';
+        foreach ($values as $value) {
+            if ($value !== '') $options .= '<option value="' . $this->e($value) . '"></option>';
         }
-        return '<label>Category <input type="text" name="category" value="' . $this->e($selected) . '" list="bp-post-categories" required><datalist id="bp-post-categories">' . $options . '</datalist><span class="bp-field-help">Choose an existing category or enter a new name to create it with this post.</span></label>';
+        return '<label>' . $this->e($label) . ' <input type="text" name="' . $name . '" value="' . $this->e($selected) . '" list="' . $id . '" required' . $attributes . '><span class="bp-field-help">' . $this->e($help) . '</span></label><datalist id="' . $id . '">' . $options . '</datalist>';
     }
 
     private function layoutSelect(string $selected): string

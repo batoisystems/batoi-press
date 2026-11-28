@@ -1,6 +1,72 @@
 document.documentElement.classList.add('bp-js');
 
 document.addEventListener('DOMContentLoaded', () => {
+    const form = document.querySelector('[data-bp-upgrade-status-url]');
+    if (!form || !window.fetch || !window.crypto?.getRandomValues || !window.AbortController) return;
+
+    const panel = document.querySelector('[data-bp-upgrade-status]');
+    const message = panel.querySelector('[data-bp-upgrade-message]');
+    const progress = panel.querySelector('progress');
+    const stages = {
+        checking: 'Checking the signed stable release index…',
+        downloading: 'Downloading the release package…',
+        verifying: 'Verifying the release package…',
+        backing_up: 'Creating a rollback backup…',
+        installing: 'Installing the release…',
+        health_check: 'Checking the updated installation…',
+        rolling_back: 'Restoring the rollback backup…',
+    };
+    let active = false;
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (active) return;
+        active = true;
+        const run = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+        const data = new FormData(form);
+        data.set('progress_run', run);
+        form.querySelector('button[type="submit"]').disabled = true;
+        panel.hidden = false;
+        message.textContent = 'Starting the upgrade…';
+
+        const statusUrl = new URL(form.dataset.bpUpgradeStatusUrl, window.location.href);
+        statusUrl.searchParams.set('run', run);
+        const polling = new AbortController();
+        let timer;
+        const poll = async () => {
+            try {
+                const response = await fetch(statusUrl, {redirect: 'error', signal: polling.signal});
+                if (response.ok) {
+                    const {stage} = await response.json();
+                    if (!polling.signal.aborted && Object.hasOwn(stages, stage) && message.textContent !== stages[stage]) {
+                        message.textContent = stages[stage];
+                    }
+                }
+            } catch {
+                // Status can be briefly unavailable as release files are replaced.
+            } finally {
+                if (!polling.signal.aborted) timer = setTimeout(poll, 800);
+            }
+        };
+        try {
+            const request = fetch(form.action, {method: 'POST', body: data, redirect: 'error'});
+            timer = setTimeout(poll, 300);
+            const response = await request;
+            const result = await response.json();
+            if (typeof result.message !== 'string') throw new Error();
+            message.textContent = result.message;
+            message.className = result.ok ? 'bp-notice' : 'bp-error';
+        } catch {
+            message.textContent = 'The upgrade response was lost. Refresh Updates to check the installed version before trying again.';
+        } finally {
+            polling.abort();
+            clearTimeout(timer);
+            progress.hidden = true;
+            panel.querySelector('[data-bp-upgrade-return]').hidden = false;
+        }
+    });
+});
+
+document.addEventListener('DOMContentLoaded', () => {
     if (!window.fetch || !window.AbortController) return;
     document.querySelectorAll('[data-bp-date-formats]').forEach((panel) => {
         const form = panel.closest('form');
@@ -746,16 +812,41 @@ function enhanceCollectionSchema() {
         const fields = form.querySelector('[data-bp-collection-schema-fields]');
         const template = form.querySelector('[data-bp-collection-schema-template]');
         const add = form.querySelector('[data-bp-collection-add-field]');
+        const status = form.querySelector('[data-bp-collection-order-status]');
         const maxFields = Number(form.dataset.bpCollectionSchema);
         let index = fields.children.length;
         const refresh = (type) => { type.closest('fieldset').querySelector('[data-bp-collection-choices]').hidden = type.value !== 'choice'; };
+        const updateOrderButtons = () => {
+            for (const row of fields.children) {
+                for (const button of row.querySelectorAll('[data-bp-collection-move]')) {
+                    button.hidden = false;
+                    button.disabled = !(button.dataset.bpCollectionMove === 'up' ? row.previousElementSibling : row.nextElementSibling);
+                }
+            }
+        };
         fields.querySelectorAll('[data-bp-collection-field-type]').forEach(refresh);
+        updateOrderButtons();
         fields.addEventListener('change', (event) => {
             if (event.target.matches('[data-bp-collection-field-type]')) refresh(event.target);
         });
         fields.addEventListener('click', (event) => {
+            const move = event.target.closest('[data-bp-collection-move]');
+            if (move) {
+                const row = move.closest('fieldset');
+                const up = move.dataset.bpCollectionMove === 'up';
+                const neighbor = up ? row.previousElementSibling : row.nextElementSibling;
+                if (!neighbor) return;
+                if (up) neighbor.before(row);
+                else neighbor.after(row);
+                updateOrderButtons();
+                (move.disabled ? row.querySelector('[data-bp-collection-move="' + (up ? 'down' : 'up') + '"]') : move).focus();
+                const label = row.querySelector('[name$="[label]"]').value.trim() || 'Field';
+                status.textContent = label + ' moved to position ' + (Array.from(fields.children).indexOf(row) + 1) + '.';
+                return;
+            }
             if (!event.target.closest('[data-bp-collection-remove-field]')) return;
             event.target.closest('fieldset').remove();
+            updateOrderButtons();
             add.disabled = false;
             add.focus();
         });
@@ -767,6 +858,7 @@ function enhanceCollectionSchema() {
             index++;
             fields.append(field);
             refresh(field.querySelector('[data-bp-collection-field-type]'));
+            updateOrderButtons();
             add.disabled = fields.children.length >= maxFields;
             field.querySelector('input').focus();
         });

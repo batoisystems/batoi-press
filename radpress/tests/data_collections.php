@@ -63,6 +63,18 @@ try {
     collectionCheck($editor->handle($post(['action' => 'save_schema', 'fields' => $fields]))->status() === 403, 'Editor can manage schema.');
     collectionCheck($author->handle($get([]))->status() === 403, 'Author can access Collections.');
     collectionCheck($controller->handle($post(['action' => 'save_schema', 'title' => 'Members', 'fields' => $fields, 'editors' => '1']))->status() === 303, 'Could not create a collection through Admin.');
+    $ordered = $repository->saveSchema('ordered', '', 'Ordered fields', array_slice($fields, 0, 2), true);
+    $ordered = $repository->saveRecord('ordered', $ordered['revision'], '', ['name' => 'A member', 'organisation' => 'A company']);
+    $ordered = $repository->publish('ordered', $ordered['revision']);
+    $moveFields = $post(['id' => 'ordered', 'action' => 'save_schema', 'title' => 'Ordered fields', 'editors' => '1',
+        'revision' => $ordered['revision'], 'fields' => [1 => $fields[1], 0 => $fields[0]]]);
+    collectionCheck($controller->handle($moveFields)->status() === 303 && $controller->handle($moveFields)->status() === 409, 'Reorder must use the revision-checked save.');
+    $ordered = $repository->get('ordered');
+    collectionCheck(array_keys($ordered['fields']) === ['organisation', 'name'] && array_keys($ordered['published']['fields']) === ['name', 'organisation'], 'Reorder must persist in draft without changing the public snapshot.');
+    $recordForm = $controller->handle($get(['id' => 'ordered', 'action' => 'record', 'record' => array_key_first($ordered['records'])]))->content();
+    collectionCheck(strpos($recordForm, 'name="values[organisation]"') < strpos($recordForm, 'name="values[name]"'), 'Record editor did not follow the draft field order.');
+    $ordered = $repository->publish('ordered', $ordered['revision']);
+    collectionCheck(array_keys($ordered['published']['fields']) === ['organisation', 'name'] && $ordered['published']['rows'][0]['name'] === 'A member', 'Publication did not preserve field order and record values.');
     $draft = $repository->get('members');
     $first = ['name' => '<Example member>', 'category' => 'L1', 'organisation' => 'Example Works', 'rank' => '-4.25', 'private_notes' => '=PRIVATE_SENTINEL'];
     collectionCheck($editor->handle($post(['action' => 'save_record', 'revision' => $draft['revision'], 'values' => $first + ['website' => 'javascript:alert(1)']]))->status() === 422, 'Unsafe URL was accepted.');

@@ -5,6 +5,7 @@ namespace Batoi\Press\Admin;
 
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\AuditLog;
+use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\Response;
 use Batoi\Press\Security\Csrf;
 use Batoi\Press\Security\Session;
@@ -38,8 +39,11 @@ final class UpdateController
             'Updates',
             'Install the latest stable release. Press verifies the package, creates a backup, and restores it if the upgrade fails.',
             '<form method="post" action="/admin/updates/check" class="bp-inline-form">' . $this->csrf->field() . AdminLayout::submitButton('Check for Updates', 'refresh', 'class="bp-button bp-button-secondary"') . '</form>'
-            . '<form method="post" action="/admin/updates/upgrade" class="bp-inline-form">' . $this->csrf->field() . AdminLayout::submitButton('Upgrade to Latest', 'download', 'class="bp-button"') . '</form>'
+            . '<form method="post" action="/admin/updates/upgrade" class="bp-inline-form" data-bp-upgrade-status-url="' . $this->e(\bp_url('/admin/updates/upgrade-status')) . '">' . $this->csrf->field() . AdminLayout::submitButton('Upgrade to Latest', 'download', 'class="bp-button"') . '</form>'
         );
+        $body .= '<section class="bp-admin-section" data-bp-upgrade-status hidden><header><div><h2>Upgrade status</h2><p role="status" data-bp-upgrade-message></p></div></header>'
+            . '<progress aria-label="Upgrade in progress"></progress><div data-bp-upgrade-return hidden>'
+            . AdminLayout::buttonLink('Refresh Updates', '/admin/updates', 'refresh', true) . '</div></section>';
 
         $applyNotice = $this->session->pull('update_apply_notice');
         if (is_string($applyNotice)) {
@@ -210,24 +214,75 @@ final class UpdateController
         return $this->applyResult((new UpdateRunner($this->config->paths()))->apply($path), $stage);
     }
 
-    public function upgrade(string $token): Response
+    public function upgradeStatus(string $run): Response
     {
-        if (!$this->csrf->validate($token)) {
-            return $this->message('Upgrade to Latest', 'Security token expired.', true, 400);
+        $path = $this->progressPath($run);
+        if ($path !== null && is_file($path)) {
+            try {
+                $state = (new FileStore())->readJson($path);
+                return Response::json(['stage' => $state['stage'] ?? ''], 200, ['Cache-Control' => 'private, no-store']);
+            } catch (\RuntimeException) {
+                // The completed request can remove the temporary progress file.
+            }
         }
-        $result = (new UpdateRunner($this->config->paths()))->upgradeLatest();
+        return Response::json([], 404, ['Cache-Control' => 'private, no-store']);
+    }
+
+    public function upgrade(string $token, string $run = ''): Response
+    {
+        $enhanced = $run !== '';
+        if (!$this->csrf->validate($token)) {
+            return $enhanced ? $this->upgradeResult(false, 'Security token expired. Reload Updates and try again.', 400)
+                : $this->message('Upgrade to Latest', 'Security token expired.', true, 400);
+        }
+        $progress = null;
+        $path = null;
+        $reported = false;
+        if ($enhanced) {
+            $path = $this->progressPath($run);
+            if ($path === null) return $this->upgradeResult(false, 'Invalid upgrade request.', 400);
+            session_write_close(); // The authenticated status requests must be able to open the session.
+            ignore_user_abort(true);
+            $files = new FileStore();
+            $progress = static function (string $stage) use ($files, $path, &$reported): void {
+                try {
+                    $files->writeJson($path, ['stage' => $stage]);
+                    $reported = true;
+                } catch (\RuntimeException) {
+                    // Losing progress reporting must not interrupt installation or rollback.
+                }
+            };
+        }
+        try {
+            $result = (new UpdateRunner($this->config->paths()))->upgradeLatest(progress: $progress);
+        } finally {
+            if ($reported) @unlink($path);
+        }
         if ($result['no_update'] ?? false) {
             $version = (string)$result['version'];
             $message = ($result['manifest_behind'] ?? false)
                 ? 'Installed version ' . $version . ' is newer than the published stable release.'
                 : 'Batoi Press ' . $version . ' is already up to date.';
+            if ($enhanced) return $this->upgradeResult(true, $message);
             $this->session->set('update_apply_notice', $message);
             return Response::redirect('/admin/updates', 303)->withHeader('Cache-Control', 'private, no-store');
         }
-        return $this->applyResult($result, 'latest stable release', 'Upgrade to Latest');
+        return $this->applyResult($result, 'latest stable release', 'Upgrade to Latest', $enhanced);
     }
 
-    private function applyResult(array $result, string $fallbackTarget, string $title = 'Apply Update'): Response
+    private function progressPath(string $run): ?string
+    {
+        if (preg_match('/^[a-f0-9]{32}$/D', $run) !== 1) return null;
+        $id = hash_hmac('sha256', $run, $this->session->id());
+        return $this->config->paths()->dataPath('tmp/upgrade-progress-' . $id . '.json');
+    }
+
+    private function upgradeResult(bool $ok, string $message, int $status = 200): Response
+    {
+        return Response::json(['ok' => $ok, 'message' => $message], $status, ['Cache-Control' => 'private, no-store']);
+    }
+
+    private function applyResult(array $result, string $fallbackTarget, string $title = 'Apply Update', bool $enhanced = false): Response
     {
         $target = (string)($result['version'] ?? $fallbackTarget);
         $this->audit->record((string)($this->user['username'] ?? 'admin'), ($result['ok'] ?? false) ? 'update.applied' : 'update.apply_failed', $target, (string)($_SERVER['REMOTE_ADDR'] ?? ''), ($result['ok'] ?? false) ? 'success' : 'failure', (array)($result['compatibility'] ?? []));
@@ -242,6 +297,7 @@ final class UpdateController
             }
             if (isset($result['compatibility']['base_url'])) $message .= ' Corrected base URL to ' . (string)$result['compatibility']['base_url']['to'] . '.';
             if ($result['compatibility']['base_url_review'] ?? false) $message .= ' The public base URL could not be confirmed. Review it in Settings.';
+            if ($enhanced) return $this->upgradeResult(true, $message);
             $this->session->set('update_apply_notice', $message);
             return Response::redirect('/admin/updates', 303)->withHeader('Cache-Control', 'private, no-store');
         }
@@ -251,7 +307,7 @@ final class UpdateController
             $message .= ($result['rolled_back'] ?? false) ? ' Automatic rollback completed.' : ' Automatic rollback failed: ' . (string)($result['rollback_error'] ?? 'unknown error');
         }
 
-        return $this->message($title, $message, true, 500);
+        return $enhanced ? $this->upgradeResult(false, $message, 500) : $this->message($title, $message, true, 500);
     }
 
     private function isStageName(string $stage): bool
