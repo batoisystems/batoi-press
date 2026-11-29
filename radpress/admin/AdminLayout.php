@@ -83,9 +83,10 @@ final class AdminLayout
         return $html . '</header>';
     }
 
-    public static function statCard(string $label, string $value, string $note = ''): string
+    public static function statCard(string $label, string $value, string $note = '', string $valueId = ''): string
     {
-        $html = '<div class="bp-admin-stat"><div class="bp-admin-stat-head"><div><dt>' . self::e($label) . '</dt><dd>' . self::e($value) . '</dd></div><span class="bp-admin-stat-icon">' . self::icon(self::iconForLabel($label)) . '</span></div>';
+        $id = $valueId === '' ? '' : ' id="' . self::e($valueId) . '"';
+        $html = '<div class="bp-admin-stat"><div class="bp-admin-stat-head"><div><dt>' . self::e($label) . '</dt><dd' . $id . '>' . self::e($value) . '</dd></div><span class="bp-admin-stat-icon">' . self::icon(self::iconForLabel($label)) . '</span></div>';
         if ($note !== '') {
             $html .= '<p>' . self::e($note) . '</p>';
         }

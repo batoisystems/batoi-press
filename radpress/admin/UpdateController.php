@@ -17,6 +17,14 @@ use Batoi\Press\Security\UploadGuard;
 final class UpdateController
 {
     private const MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
+    private const UPGRADE_STAGES = [
+        'checking' => 'Check for updates',
+        'downloading' => 'Download package',
+        'verifying' => 'Verify signature',
+        'backing_up' => 'Create backup',
+        'installing' => 'Install update',
+        'health_check' => 'Check installation',
+    ];
 
     public function __construct(
         private readonly Config $config,
@@ -41,9 +49,7 @@ final class UpdateController
             '<form method="post" action="/admin/updates/check" class="bp-inline-form">' . $this->csrf->field() . AdminLayout::submitButton('Check for Updates', 'refresh', 'class="bp-button bp-button-secondary"') . '</form>'
             . '<form method="post" action="/admin/updates/upgrade" class="bp-inline-form" data-bp-upgrade-status-url="' . $this->e(\bp_url('/admin/updates/upgrade-status')) . '">' . $this->csrf->field() . AdminLayout::submitButton('Upgrade to Latest', 'download', 'class="bp-button"') . '</form>'
         );
-        $body .= '<section class="bp-admin-section" data-bp-upgrade-status hidden><header><div><h2>Upgrade status</h2><p role="status" data-bp-upgrade-message></p></div></header>'
-            . '<progress aria-label="Upgrade in progress"></progress><div data-bp-upgrade-return hidden>'
-            . AdminLayout::buttonLink('Refresh Updates', '/admin/updates', 'refresh', true) . '</div></section>';
+        $body .= $this->upgradePanel($this->session->pull('update_upgrade_outcome'));
 
         $applyNotice = $this->session->pull('update_apply_notice');
         if (is_string($applyNotice)) {
@@ -51,16 +57,16 @@ final class UpdateController
         }
 
         $cards = '<dl class="bp-admin-stats bp-admin-stats-compact">';
-        $cards .= AdminLayout::statCard('Current version', $current, 'Release channel: ' . $channel);
+        $cards .= AdminLayout::statCard('Current version', $current, 'Release channel: ' . $channel, 'bp-installed-version');
         $cards .= AdminLayout::statCard('Stable manifest', 'latest.json', $manifest);
         if ($result !== null) {
             if ($result['ok'] ?? false) {
                 $status = ($result['manifest_behind'] ?? false)
                     ? 'The stable manifest is older than this installation. Verify release publication; do not downgrade.'
                     : (($result['update_available'] ?? false) ? 'Update available.' : 'This installation matches the stable manifest.');
-                $cards .= AdminLayout::statCard('Stable manifest version', (string)$result['latest_version'], $status);
+                $cards .= AdminLayout::statCard('Stable manifest version', (string)$result['latest_version'], $status, 'bp-stable-check-result');
             } else {
-                $cards .= AdminLayout::statCard('Latest version', 'Check failed', (string)($result['error'] ?? 'Update check failed.'));
+                $cards .= AdminLayout::statCard('Latest version', 'Check failed', (string)($result['error'] ?? 'Update check failed.'), 'bp-stable-check-result');
             }
         }
         $cards .= '</dl>';
@@ -82,6 +88,30 @@ final class UpdateController
         $body .= $this->backupList();
 
         return Response::html(AdminLayout::render('Updates', $body));
+    }
+
+    private function upgradePanel(mixed $outcome): string
+    {
+        $complete = is_array($outcome);
+        $installed = $complete && $outcome['outcome'] === 'installed';
+        $heading = $installed ? 'Upgrade complete' : ($complete ? 'Current version confirmed' : 'Upgrade in progress');
+        $steps = '';
+        foreach (self::UPGRADE_STAGES as $stage => $label) {
+            $steps .= '<li data-bp-upgrade-stage="' . $stage . '">' . $this->e($label) . '</li>';
+        }
+        return '<section class="bp-upgrade-card" aria-labelledby="bp-upgrade-heading" data-bp-upgrade-status data-state="'
+            . ($complete ? 'complete' : 'running') . '"' . ($complete ? '' : ' hidden') . '>'
+            . '<div class="bp-upgrade-icon" aria-hidden="true"><span data-bp-upgrade-running-icon' . ($complete ? ' hidden' : '') . '>'
+            . AdminLayout::icon('download') . '</span><span data-bp-upgrade-complete-icon' . ($complete ? '' : ' hidden') . '>'
+            . AdminLayout::icon('check') . '</span></div><div class="bp-upgrade-content">'
+            . '<h2 id="bp-upgrade-heading">' . $heading . '</h2>'
+            . '<p role="status" data-bp-upgrade-message>' . ($complete ? $this->e($outcome['summary']) : '') . '</p>'
+            . '<div data-bp-upgrade-workflow' . ($complete ? ' hidden' : '') . '><progress aria-label="Upgrade in progress"></progress>'
+            . '<ol aria-label="Upgrade stages">' . $steps . '</ol></div>'
+            . '<details data-bp-upgrade-details' . ($installed ? '' : ' hidden') . '><summary>Installation details</summary><p>'
+            . ($installed ? $this->e($outcome['message']) : '') . '</p></details>'
+            . '<div data-bp-upgrade-return hidden>' . AdminLayout::buttonLink('Refresh Updates', '/admin/updates', 'refresh', true) . '</div>'
+            . '</div></section>';
     }
 
     public function check(string $token): Response
@@ -232,7 +262,7 @@ final class UpdateController
     {
         $enhanced = $run !== '';
         if (!$this->csrf->validate($token)) {
-            return $enhanced ? $this->upgradeResult(false, 'Security token expired. Reload Updates and try again.', 400)
+            return $enhanced ? $this->upgradeFailure('Security token expired. Reload Updates and try again.', 400)
                 : $this->message('Upgrade to Latest', 'Security token expired.', true, 400);
         }
         $progress = null;
@@ -240,7 +270,7 @@ final class UpdateController
         $reported = false;
         if ($enhanced) {
             $path = $this->progressPath($run);
-            if ($path === null) return $this->upgradeResult(false, 'Invalid upgrade request.', 400);
+            if ($path === null) return $this->upgradeFailure('Invalid upgrade request.', 400);
             session_write_close(); // The authenticated status requests must be able to open the session.
             ignore_user_abort(true);
             $files = new FileStore();
@@ -260,12 +290,11 @@ final class UpdateController
         }
         if ($result['no_update'] ?? false) {
             $version = (string)$result['version'];
-            $message = ($result['manifest_behind'] ?? false)
+            $ahead = $result['manifest_behind'] ?? false;
+            $message = $ahead
                 ? 'Installed version ' . $version . ' is newer than the published stable release.'
                 : 'Batoi Press ' . $version . ' is already up to date.';
-            if ($enhanced) return $this->upgradeResult(true, $message);
-            $this->session->set('update_apply_notice', $message);
-            return Response::redirect('/admin/updates', 303)->withHeader('Cache-Control', 'private, no-store');
+            return $this->upgradeOutcome($ahead ? 'ahead' : 'current', $version, $message, $enhanced);
         }
         return $this->applyResult($result, 'latest stable release', 'Upgrade to Latest', $enhanced);
     }
@@ -277,9 +306,18 @@ final class UpdateController
         return $this->config->paths()->dataPath('tmp/upgrade-progress-' . $id . '.json');
     }
 
-    private function upgradeResult(bool $ok, string $message, int $status = 200): Response
+    private function upgradeFailure(string $message, int $status): Response
     {
-        return Response::json(['ok' => $ok, 'message' => $message], $status, ['Cache-Control' => 'private, no-store']);
+        return Response::json(['ok' => false, 'message' => $message], $status, ['Cache-Control' => 'private, no-store']);
+    }
+
+    private function upgradeOutcome(string $outcome, string $version, string $message, bool $enhanced): Response
+    {
+        $summary = $outcome === 'installed' ? 'This site is now running Batoi Press ' . $version . '.' : $message;
+        $result = ['ok' => true, 'outcome' => $outcome, 'version' => $version, 'summary' => $summary, 'message' => $message];
+        if ($enhanced) return Response::json($result, 200, ['Cache-Control' => 'private, no-store']);
+        $this->session->set('update_upgrade_outcome', $result);
+        return Response::redirect('/admin/updates', 303)->withHeader('Cache-Control', 'private, no-store');
     }
 
     private function applyResult(array $result, string $fallbackTarget, string $title = 'Apply Update', bool $enhanced = false): Response
@@ -297,7 +335,7 @@ final class UpdateController
             }
             if (isset($result['compatibility']['base_url'])) $message .= ' Corrected base URL to ' . (string)$result['compatibility']['base_url']['to'] . '.';
             if ($result['compatibility']['base_url_review'] ?? false) $message .= ' The public base URL could not be confirmed. Review it in Settings.';
-            if ($enhanced) return $this->upgradeResult(true, $message);
+            if ($title === 'Upgrade to Latest') return $this->upgradeOutcome('installed', $target, $message, $enhanced);
             $this->session->set('update_apply_notice', $message);
             return Response::redirect('/admin/updates', 303)->withHeader('Cache-Control', 'private, no-store');
         }
@@ -307,7 +345,7 @@ final class UpdateController
             $message .= ($result['rolled_back'] ?? false) ? ' Automatic rollback completed.' : ' Automatic rollback failed: ' . (string)($result['rollback_error'] ?? 'unknown error');
         }
 
-        return $enhanced ? $this->upgradeResult(false, $message, 500) : $this->message($title, $message, true, 500);
+        return $enhanced ? $this->upgradeFailure($message, 500) : $this->message($title, $message, true, 500);
     }
 
     private function isStageName(string $stage): bool

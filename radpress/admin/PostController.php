@@ -20,6 +20,9 @@ use RuntimeException;
 
 final class PostController
 {
+    // A space cannot be a saved taxonomy value and keeps an empty category selectable.
+    private const NEW_TAXONOMY = ' ';
+
     public function __construct(
         private readonly Config $config,
         private readonly PageRepository $pages,
@@ -143,9 +146,16 @@ final class PostController
         }
 
         try {
+            $input = $request->post;
+            foreach (['post_type' => 'post type', 'category' => 'category'] as $field => $label) {
+                if (($input[$field] ?? null) !== self::NEW_TAXONOMY || !array_key_exists($field . '_new', $input)) continue;
+                $value = $request->input($field . '_new');
+                if ($value === '') throw new RuntimeException('Enter a new ' . $label . ' or choose an existing one.');
+                $input[$field] = $value;
+            }
             (new ContentMutationService($this->config, $this->pages, $this->posts, $this->audit, new IdempotencyStore($this->config->paths())))->saveFromAdmin(
                 'post',
-                $request->post,
+                $input,
                 $request->input('expected_revision'),
                 (string)($this->user['username'] ?? 'admin'),
                 'admin_' . bin2hex(random_bytes(8))
@@ -189,7 +199,16 @@ final class PostController
         $body .= '<input type="hidden" name="expected_revision" value="' . $this->e($baseRevision) . '">';
 
         $content = '<div class="bp-form-grid">' . $this->input('Title', 'title', (string)($post['title'] ?? ''), true, 'data-bp-slug-source') . $this->input('Slug', 'slug', $slug, true, 'data-bp-slug-target') . '<label class="bp-field-wide">Subtitle <textarea name="subtitle" rows="3" maxlength="300">' . $this->e((string)($post['subtitle'] ?? '')) . '</textarea><span class="bp-field-help">Optional short description shown below the article title.</span></label>' . $this->bodyEditor((string)($post['body'] ?? ''), 'Use clean HTML for formatted article content. Scripts, unsafe URLs, events, and inline styles are sanitized before saving.') . '</div>';
-        $publishing = $this->select((string)($post['status'] ?? 'draft')) . $this->publishDateInput((string)($post['publish_at'] ?? $post['published_at'] ?? '')) . $this->dateTimeInput('Unpublish date', 'unpublish_at', (string)($post['unpublish_at'] ?? ''), 'Optional automatic public visibility cutoff.') . $this->input('Reviewer', 'reviewer', (string)($post['reviewer'] ?? ''), false) . '<label>Workflow note <textarea name="workflow_note" rows="3" maxlength="500"></textarea><span class="bp-field-help">Saved to workflow history; never displayed publicly.</span></label>' . $this->parentSelect($requestedParent, $slug) . $this->categoryInput((string)($post['category'] ?? 'General')) . $this->layoutSelect((string)($post['layout'] ?? 'full')) . $this->input('Tags', 'tags', implode(', ', (array)($post['tags'] ?? [])), false) . '<p class="bp-field-help">Separate tags with commas.</p>' . $this->workflowHistory($post) . $this->metaList($post);
+        $types = ['blog', (string)($source['post_type'] ?? 'blog')];
+        $categories = ['General', (string)($source['category'] ?? 'General')];
+        foreach ($this->posts->all() as $candidate) {
+            if (($candidate['status'] ?? '') === 'trashed') continue;
+            if (!PublicationState::isPublic($candidate) && !AdminAccess::canManagePost($this->user, $candidate)) continue;
+            $types[] = (string)($candidate['post_type'] ?? 'blog');
+            $categories[] = (string)($candidate['category'] ?? 'General');
+        }
+        $categoryField = $this->taxonomySelect('Category', 'category', 'category', (string)($post['category'] ?? 'General'), $categories);
+        $publishing = $this->select((string)($post['status'] ?? 'draft')) . $this->publishDateInput((string)($post['publish_at'] ?? $post['published_at'] ?? '')) . $this->dateTimeInput('Unpublish date', 'unpublish_at', (string)($post['unpublish_at'] ?? ''), 'Optional automatic public visibility cutoff.') . $this->input('Reviewer', 'reviewer', (string)($post['reviewer'] ?? ''), false) . '<label>Workflow note <textarea name="workflow_note" rows="3" maxlength="500"></textarea><span class="bp-field-help">Saved to workflow history; never displayed publicly.</span></label>' . $this->parentSelect($requestedParent, $slug) . $categoryField . $this->layoutSelect((string)($post['layout'] ?? 'full')) . $this->input('Tags', 'tags', implode(', ', (array)($post['tags'] ?? [])), false) . '<p class="bp-field-help">Separate tags with commas.</p>' . $this->workflowHistory($post) . $this->metaList($post);
         $media = $this->input('Featured image URL', 'featured_image', (string)($post['featured_image'] ?? ''), false) . $this->input('Featured image alt text', 'featured_image_alt', (string)($post['featured_image_alt'] ?? ''), false) . '<p class="bp-field-help">Use a public image URL from <a href="/admin/media?type=images" target="_blank" rel="noopener">Media</a>. Describe meaningful images for screen-reader users; leave alt text blank only for decorative images.</p>';
         $seo = $this->input('SEO Title', 'seo_title', (string)($post['seo_title'] ?? ''), false) . '<label>SEO Description <textarea name="seo_description">' . $this->e((string)($post['seo_description'] ?? '')) . '</textarea><span class="bp-field-help">Short article summary for search snippets and social previews.</span></label>';
         $seo .= '<details><summary>Social sharing metadata</summary><p>Leave blank to use post defaults. Images and OG URL require absolute HTTPS URLs. Twitter card accepts summary or summary_large_image.</p>';
@@ -198,13 +217,8 @@ final class PostController
         }
         $seo .= '</details>';
 
-        $types = ['blog'];
-        foreach (AdminAccess::filterManageablePosts($this->user, $this->posts->all()) as $candidate) {
-            $types[] = (string)($candidate['post_type'] ?? 'blog');
-        }
-        $typeField = $this->taxonomyInput('Post type / URL prefix', 'post_type', $postType, $types,
-            'Choose an existing prefix or enter a new one. Changing the prefix changes the public URL.',
-            ' pattern="[a-z][a-z0-9-]{0,59}" maxlength="60"');
+        $typeField = $this->taxonomySelect('Post type / URL prefix', 'post_type', 'URL prefix', $postType, $types,
+            'Changing the prefix changes the public URL.', ' pattern="[a-z][a-z0-9\-]{0,59}" maxlength="60"');
         $body .= '<div class="bp-editor-main">' . $this->editorPanel('Content', $content, 'Write the visible article content.') . '</div><aside class="bp-editor-side">' . AifEditorPanel::render($this->config, 'post') . $this->editorPanel('Publishing', $typeField . $publishing, 'Set status, category, layout, and tags.') . $this->editorPanel('Featured image', $media, 'Choose the primary image used by public post views.') . $this->editorPanel('SEO', $seo, 'Optional metadata for discovery.') . $this->editorPanel('Pre-publish checklist', $this->postChecklist(), 'Review before publishing or changing a live post.') . '</aside>';
         $body .= '<div class="bp-form-actions">' . AdminLayout::buttonLink('Cancel', '/admin/posts', 'back', true) . AdminLayout::submitButton($source !== null && \Batoi\Press\Content\PublicationState::isPublic($source) ? 'Save and publish changes' : 'Save Post', 'save') . '</div></form>';
         return $body;
@@ -245,29 +259,20 @@ final class PostController
         return '<label>' . $this->e($label) . ' <input type="datetime-local" name="' . $this->e($name) . '" value="' . $this->e($formatted) . '"><span class="bp-field-help">' . $this->e($help) . '</span></label>';
     }
 
-    private function categoryInput(string $selected): string
+    private function taxonomySelect(string $label, string $name, string $kind, string $selected, array $values, string $help = '', string $attributes = ''): string
     {
-        $categories = ['General'];
-        foreach (AdminAccess::filterManageablePosts($this->user, $this->posts->all()) as $post) {
-            $category = trim((string)($post['category'] ?? ''));
-            if ($category !== '') {
-                $categories[] = $category;
-            }
-        }
-        return $this->taxonomyInput('Category', 'category', $selected, $categories,
-            'Choose an existing category or enter a new name to create it with this post.');
-    }
-
-    private function taxonomyInput(string $label, string $name, string $selected, array $values, string $help, string $attributes = ''): string
-    {
-        $id = 'bp-post-' . $name;
-        $values = array_unique([...$values, $selected]);
+        $values = array_unique($values);
         natcasesort($values);
+        $creating = !in_array($selected, $values, true);
         $options = '';
         foreach ($values as $value) {
-            if ($value !== '') $options .= '<option value="' . $this->e($value) . '"></option>';
+            $options .= '<option value="' . $this->e($value) . '"' . ($value === $selected ? ' selected' : '') . '>' . $this->e($value === '' ? 'Uncategorized' : $value) . '</option>';
         }
-        return '<label>' . $this->e($label) . ' <input type="text" name="' . $name . '" value="' . $this->e($selected) . '" list="' . $id . '" required' . $attributes . '><span class="bp-field-help">' . $this->e($help) . '</span></label><datalist id="' . $id . '">' . $options . '</datalist>';
+        return '<div data-bp-post-taxonomy><label>' . $this->e($label) . ' <select name="' . $name . '">' . $options
+            . '<option value="' . self::NEW_TAXONOMY . '" data-bp-taxonomy-add' . ($creating ? ' selected' : '') . '>Add new ' . $this->e($kind) . '…</option></select>'
+            . ($help === '' ? '' : '<span class="bp-field-help">' . $this->e($help) . '</span>') . '</label>'
+            . '<label data-bp-post-taxonomy-new>New ' . $this->e($kind) . ' <input name="' . $name . '_new" value="'
+            . $this->e($creating ? $selected : '') . '"' . $attributes . '></label></div>';
     }
 
     private function layoutSelect(string $selected): string

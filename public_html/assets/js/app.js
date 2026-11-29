@@ -5,8 +5,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!form || !window.fetch || !window.crypto?.getRandomValues || !window.AbortController) return;
 
     const panel = document.querySelector('[data-bp-upgrade-status]');
+    const workflow = panel?.querySelector('[data-bp-upgrade-workflow]');
+    if (!workflow) return;
+    const heading = panel.querySelector('h2');
     const message = panel.querySelector('[data-bp-upgrade-message]');
-    const progress = panel.querySelector('progress');
+    const steps = [...workflow.querySelectorAll('[data-bp-upgrade-stage]')];
+    const details = panel.querySelector('[data-bp-upgrade-details]');
+    const refresh = panel.querySelector('[data-bp-upgrade-return]');
     const stages = {
         checking: 'Checking the signed stable release index…',
         downloading: 'Downloading the release package…',
@@ -25,19 +30,36 @@ document.addEventListener('DOMContentLoaded', () => {
         const data = new FormData(form);
         data.set('progress_run', run);
         form.querySelector('button[type="submit"]').disabled = true;
+        panel.dataset.state = 'running';
+        panel.querySelector('[data-bp-upgrade-running-icon]').hidden = false;
+        panel.querySelector('[data-bp-upgrade-complete-icon]').hidden = true;
+        heading.textContent = 'Upgrade in progress';
+        workflow.hidden = false;
+        details.hidden = true;
+        steps.forEach((step) => {
+            step.classList.remove('is-complete');
+            step.removeAttribute('aria-current');
+        });
         panel.hidden = false;
         message.textContent = 'Starting the upgrade…';
 
         const statusUrl = new URL(form.dataset.bpUpgradeStatusUrl, window.location.href);
         statusUrl.searchParams.set('run', run);
         const polling = new AbortController();
-        let timer;
+        let timer, currentStage = '';
         const poll = async () => {
             try {
                 const response = await fetch(statusUrl, {redirect: 'error', signal: polling.signal});
                 if (response.ok) {
                     const {stage} = await response.json();
-                    if (!polling.signal.aborted && Object.hasOwn(stages, stage) && message.textContent !== stages[stage]) {
+                    if (!polling.signal.aborted && Object.hasOwn(stages, stage) && stage !== currentStage) {
+                        currentStage = stage;
+                        const index = steps.findIndex((step) => step.dataset.bpUpgradeStage === stage);
+                        steps.forEach((step, position) => {
+                            step.classList.toggle('is-complete', position < index);
+                            if (position === index) step.setAttribute('aria-current', 'step');
+                            else step.removeAttribute('aria-current');
+                        });
                         message.textContent = stages[stage];
                     }
                 }
@@ -53,15 +75,40 @@ document.addEventListener('DOMContentLoaded', () => {
             const response = await request;
             const result = await response.json();
             if (typeof result.message !== 'string') throw new Error();
-            message.textContent = result.message;
-            message.className = result.ok ? 'bp-notice' : 'bp-error';
+            if (!response.ok || !result.ok) {
+                panel.dataset.state = 'failed';
+                heading.textContent = 'Upgrade failed';
+                message.textContent = result.message;
+                refresh.hidden = false;
+            } else {
+                const installed = result.outcome === 'installed';
+                panel.dataset.state = 'complete';
+                panel.querySelector('[data-bp-upgrade-running-icon]').hidden = true;
+                panel.querySelector('[data-bp-upgrade-complete-icon]').hidden = false;
+                heading.textContent = installed ? 'Upgrade complete' : 'Current version confirmed';
+                message.textContent = result.summary ?? result.message;
+                if (typeof result.version === 'string') {
+                    document.getElementById('bp-installed-version').textContent = result.version;
+                }
+                document.getElementById('bp-stable-check-result')?.closest('.bp-admin-stat')?.remove();
+                if (installed) {
+                    details.querySelector('p').textContent = result.message;
+                    details.hidden = false;
+                    refresh.hidden = false;
+                } else {
+                    form.querySelector('button[type="submit"]').disabled = false;
+                    active = false;
+                }
+            }
         } catch {
-            message.textContent = 'The upgrade response was lost. Refresh Updates to check the installed version before trying again.';
+            panel.dataset.state = 'failed';
+            heading.textContent = 'Upgrade result unavailable';
+            message.textContent = 'Refresh Updates to check the installed version before trying again.';
+            refresh.hidden = false;
         } finally {
             polling.abort();
             clearTimeout(timer);
-            progress.hidden = true;
-            panel.querySelector('[data-bp-upgrade-return]').hidden = false;
+            workflow.hidden = true;
         }
     });
 });
@@ -158,6 +205,31 @@ function syncContentEditorFields(form) {
     });
 }
 
+function newPostTaxonomyInput(select) {
+    if (!select.selectedOptions[0]?.hasAttribute('data-bp-taxonomy-add')) return null;
+    return select.closest('[data-bp-post-taxonomy]')?.querySelector('input') ?? null;
+}
+
+function enhancePostTaxonomy() {
+    document.querySelectorAll('[data-bp-post-taxonomy]').forEach((group) => {
+        const select = group.querySelector('select');
+        const label = group.querySelector('[data-bp-post-taxonomy-new]');
+        const input = label.querySelector('input');
+        const refresh = () => {
+            const creating = newPostTaxonomyInput(select) !== null;
+            label.hidden = !creating;
+            input.disabled = !creating;
+            input.required = creating;
+        };
+        select.addEventListener('input', refresh);
+        select.addEventListener('change', refresh);
+        select.form.addEventListener('submit', (event) => {
+            if (!event.defaultPrevented && !input.disabled && !input.reportValidity()) event.preventDefault();
+        });
+        refresh();
+    });
+}
+
 function enhanceEditorRecovery() {
     document.querySelectorAll('form[data-bp-recovery]').forEach((form) => {
         const status = form.querySelector('[data-bp-recovery-status]');
@@ -183,6 +255,10 @@ function enhanceEditorRecovery() {
                     if (indexed[2] === '') values[name].push(value);
                     else values[name][indexed[2]] = value;
                 }
+            }
+            for (const select of form.querySelectorAll('[data-bp-post-taxonomy] select')) {
+                const input = newPostTaxonomyInput(select);
+                if (input && fields.has(select.name)) values[select.name] = input.value;
             }
             // Full form changes also include publication and code fields, which are never autosaved.
             return {fields: values, full: JSON.stringify(Array.from(data, ([key, value]) => [key, typeof value === 'string' ? value : value.name]))};
@@ -244,7 +320,7 @@ function enhanceEditorRecovery() {
         if (blocks) new MutationObserver(changed).observe(blocks, {childList: true, subtree: true});
         retry.addEventListener('click', () => { failures = 0; save(); });
         form.addEventListener('submit', async (event) => {
-            if (submitting) return;
+            if (submitting || event.defaultPrevented) return;
             syncContentEditorFields(form);
             if (!enabled) { submitting = true; return; }
             event.preventDefault();
@@ -1074,7 +1150,8 @@ function enhanceAifPanels() {
 
         const fieldValue = (name) => {
             const field = form.elements.namedItem(name);
-            if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement) {
+            if (field instanceof HTMLSelectElement) return newPostTaxonomyInput(field)?.value ?? field.value;
+            if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
                 return field.value;
             }
             if (name === 'body') {
@@ -1383,6 +1460,7 @@ document.addEventListener('DOMContentLoaded', () => {
     enhanceContentEditors();
     enhanceSourceEditors(); enhanceGalleryLists();
     window.requestAnimationFrame(enhanceContentEditors);
+    enhancePostTaxonomy();
     enhanceEditorRecovery();
     enhanceEditorMedia();
     enhanceAifPanels();
