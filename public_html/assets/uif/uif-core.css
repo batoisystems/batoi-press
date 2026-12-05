@@ -107,6 +107,74 @@
 .uif-table th[data-uif-sort] {
   cursor: pointer;
 }
+.uif-table[data-uif-striped='true'] > tbody > :nth-child(even of tr:not([hidden], [data-uif-state])) {
+  background: var(--uif-table-stripe, var(--uif-surface-muted));
+}
+.uif-table-sticky-col[data-uif-striped='true'] > tbody > :nth-child(even of tr:not([hidden], [data-uif-state])) > :first-child {
+  background: var(--uif-table-stripe, var(--uif-surface-muted));
+}
+.uif-table-widths-adjusted {
+  table-layout: fixed;
+}
+.uif-table-widths-adjusted > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  overflow-wrap: anywhere;
+}
+.uif-table .uif-table-resize-header {
+  position: relative;
+  padding-inline-end: 1.25rem;
+}
+.uif-table-sticky-head thead .uif-table-resize-header {
+  position: sticky;
+}
+.uif-table-resize-handle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 1.125rem;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.uif-table-resize-handle::after {
+  content: '';
+  height: 65%;
+  border-inline-start: 2px solid var(--uif-text-muted);
+}
+.uif-table-resize-handle:is(:hover, :focus-visible)::after {
+  border-color: var(--uif-color-primary);
+}
+.uif-table-resize-handle:focus-visible {
+  outline: 2px solid var(--uif-color-primary);
+  outline-offset: -2px;
+}
+.uif-table-expanded-view {
+  box-sizing: border-box;
+  width: calc(100% - 1rem);
+  max-width: none;
+  max-height: calc(100% - 1rem);
+  margin: auto;
+  padding: clamp(0.5rem, 2vw, 1rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--uif-border);
+  border-radius: var(--uif-radius-lg);
+  background: var(--uif-surface-elevated);
+  color: var(--uif-text);
+}
+.uif-table-expanded-view::backdrop {
+  background: rgb(15 23 42 / 0.55);
+}
+.uif-table-expanded-view > [data-uif-table-view] {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+[data-uif-table-expand][aria-expanded='false'] > .uif-table-restore-icon,
+[data-uif-table-expand][aria-expanded='true'] > .uif-table-expand-icon {
+  display: none;
+}
 .uif-empty {
   padding: var(--uif-space-6);
   text-align: center;
@@ -3382,7 +3450,7 @@ select.uif-input {
   justify-content: center;
   gap: var(--uif-space-2);
 }
-.uif-carousel-indicators button {
+.uif-carousel-indicators button[data-uif-slide-to] {
   width: 0.7rem;
   height: 0.7rem;
   padding: 0;
@@ -3394,6 +3462,36 @@ select.uif-input {
 .uif-carousel-indicators [data-uif-state='active'] {
   background: var(--uif-color-primary);
 }
+.uif-accordion-trigger {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.uif-accordion-trigger::after {
+  content: '';
+  flex: none;
+  width: 0.45em;
+  height: 0.45em;
+  margin-inline-end: 0.2em;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(135deg);
+  transition: transform 180ms ease-in-out;
+}
+
+.uif-accordion-trigger[aria-expanded='true']::after {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uif-accordion-trigger::after {
+    transition: none;
+  }
+}
+
 .uif-typed-text {
   color: var(--uif-color-primary);
 }

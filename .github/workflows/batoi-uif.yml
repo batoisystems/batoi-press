@@ -1,0 +1,76 @@
+name: Update Batoi UIF
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: batoi-uif-update
+  cancel-in-progress: false
+
+jobs:
+  prepare-update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: zip, sodium, curl, mbstring, dom, xmlreader
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Sync the latest stable UIF
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          php .github/scripts/sync-batoi-uif.php --check
+          php .github/scripts/sync-batoi-uif.php --sync
+          if git diff --quiet -- public_html/assets/uif radpress/uif/manifest.json; then
+            exit 0
+          fi
+          version=$(jq -er '.version' radpress/uif/manifest.json)
+          branch="codex/batoi-uif-$version"
+          if [[ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" ]]; then
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+      - name: Run regressions on the updated bundle
+        if: steps.sync.outputs.version != ''
+        run: php .github/scripts/run-tests.php
+      - name: Open the update pull request
+        if: steps.sync.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ steps.sync.outputs.version }}
+          BRANCH: ${{ steps.sync.outputs.branch }}
+        run: |
+          gh auth setup-git
+          if [[ -z "$(git ls-remote --heads origin "refs/heads/$BRANCH")" ]]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git switch -c "$BRANCH"
+            git add public_html/assets/uif radpress/uif/manifest.json
+            git commit -m "Update bundled Batoi UIF to $VERSION"
+            git push origin "HEAD:refs/heads/$BRANCH"
+          else
+            git fetch origin "refs/heads/$BRANCH"
+            git diff --exit-code FETCH_HEAD -- public_html/assets/uif radpress/uif/manifest.json
+          fi
+          if ! gh pr create --base "$BASE" --head "$BRANCH" --title "Update bundled Batoi UIF to $VERSION" \
+            --body "Bundles the latest stable [Batoi UIF release](https://github.com/batoisystems/batoi-uif/releases/tag/v$VERSION). Upstream checksums and the Press regression suite passed on the synced assets."; then
+            echo "The tested UIF update branch is ready. [Open a pull request](https://github.com/$GITHUB_REPOSITORY/compare/$BASE...$BRANCH?expand=1)." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

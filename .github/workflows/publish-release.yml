@@ -57,6 +57,12 @@ jobs:
           extensions: zip, sodium, curl, mbstring, dom
           coverage: none
 
+      - name: Verify current Batoi UIF release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: php .github/scripts/sync-batoi-uif.php --check-latest
+
       - name: Download exact offline-signed artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,6 +75,11 @@ jobs:
           test "$(php -r '$c=json_decode(file_get_contents("radpress/config/update.json"),true); echo $c["current_version"];')" = "$VERSION"
           php .github/scripts/verify-release-artifacts.php --zip "dist/batoi-press-$VERSION.zip" --manifest "dist/$INDEX"
           php -r '$m=json_decode(file_get_contents($argv[1]),true); $expected=str_contains($argv[2],"-")?"candidate":"stable"; if (($m["channel"]??"")!==$expected) exit(1);' "dist/$INDEX" "$VERSION"
+          if [[ -f .github/scripts/sync-batoi-uif.php ]]; then
+            for file in radpress/uif/manifest.json public_html/assets/uif/*; do
+              unzip -p "dist/batoi-press-$VERSION.zip" "$file" | cmp "$file" -
+            done
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

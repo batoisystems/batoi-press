@@ -3518,3 +3518,7 @@ code {
 .bp-collection-review dl { margin: 0; overflow-wrap: anywhere; }
 .bp-collection-review dt { font-weight: 600; }
 .bp-collection-review dd { margin: 0 0 .35rem; white-space: pre-line; }
+.bp-collection-fieldset [hidden] { display: none; }
+[data-bp-collection-field-picker] ol { margin-block: .5rem; padding-inline-start: 1.4rem; }
+[data-bp-collection-field-picker] li { margin-block: .3rem; }
+[data-bp-collection-field-picker] button { margin-inline-start: .25rem; }

@@ -143,11 +143,17 @@ try {
         'csrf_token' => $csrf->token(), 'slug' => 'mega-scale-l1', 'title' => 'Mega Scale', 'parent_slug' => 'members', 'status' => 'published',
         'block_type' => ['collection'], 'block_collection' => ['members'], 'block_collection_layout' => ['directory'],
         'block_collection_filter' => ['category'], 'block_collection_value' => ['L1'],
+        'block_collection_fields' => ['category,name'], 'block_collection_search' => ['1'],
+        'block_collection_facet' => ['category'], 'block_collection_page_size' => ['25'],
     ], []));
     collectionCheck($savePage->status() === 302, 'The Page editor could not save a Collection block.');
     $pageForm = $pageEditor->edit('mega-scale-l1')->content();
     collectionCheck(str_contains($pageForm, 'name="block_collection_layout[]"') && str_contains($pageForm, 'value="directory" selected')
         && !str_contains($pageForm, 'private_notes'), 'Page editor lost the saved layout or exposed a private field key.');
+    $savedView = $pages->findBySlug('mega-scale-l1')['blocks'][0];
+    collectionCheck($savedView['collection_fields'] === 'category,name' && $savedView['collection_facet'] === 'category'
+        && $savedView['collection_search'] === '1' && $savedView['collection_page_size'] === '25'
+        && str_contains($pageForm, 'data-bp-collection-field-picker'), 'Collection presentation settings did not round-trip through the Page editor.');
     $templateEditor = new ThemeTemplateController($config, $files, $csrf, $audit, $owner);
     collectionCheck(str_contains($templateEditor->index('default')->content(), 'collection-directory')
         && $templateEditor->edit('default/collection-directory')->status() === 200
@@ -246,6 +252,114 @@ try {
     collectionCheck(CollectionRepository::publicationReview($ambiguous)['error'] !== '', 'Legacy rows with identical values were guessed.');
     $ambiguous = $repository->publish('ambiguous', $ambiguous['revision']);
     collectionCheck(CollectionRepository::publicationReview($ambiguous)['error'] === '', 'Entire-draft publication could not establish legacy IDs.');
+    try {
+        CollectionSpreadsheet::read("name,notes\r\nMember A,\"first note\r\nMember B,second note", 'csv');
+        collectionCheck(false, 'Malformed CSV silently merged records.');
+    } catch (InvalidArgumentException $error) {
+        collectionCheck(str_contains($error->getMessage(), 'line 2'), 'Malformed CSV did not report the physical line.');
+    }
+    $multiline = CollectionSpreadsheet::read("name;notes\r\nMember A;\"first\r\nsecond \"\"quoted\"\" note\"\r\n", 'semicolon');
+    collectionCheck(($multiline['rows'][2][1] ?? null) === "first\r\nsecond \"quoted\" note", 'Valid multiline CSV was rejected or altered.');
+
+    $followup = $repository->saveSchema('followup', '', 'Follow-up members', [$fields[0], $fields[2], $fields[4], $fields[5]], false);
+    $followup = $repository->saveRecord('followup', $followup['revision'], '', ['name' => 'Earlier decimal', 'category' => 'L1', 'rank' => '1.11', 'private_notes' => 'FOLLOWUP_PRIVATE']);
+    $firstId = array_key_first($followup['records']);
+    $followup = $repository->saveRecord('followup', $followup['revision'], '', ['name' => 'Later decimal', 'category' => 'S1', 'rank' => '1.2']);
+    $secondId = array_key_last($followup['records']);
+    $followup = $repository->publish('followup', $followup['revision']);
+    $numberLikeText = $followup;
+    $numberLikeText['published']['rows'][0]['name'] = '001';
+    $numberLikeText['records'][$firstId]['values']['name'] = '1';
+    collectionCheck(isset(CollectionRepository::publicationReview($numberLikeText)['changes'][$firstId]), 'Publication review treated different text identifiers as the same numeric value.');
+    $getFollowup = static fn (array $query): Request => $get($query + ['id' => 'followup']);
+    $postFollowup = static fn (array $input): Request => $post($input + ['id' => 'followup']);
+    $ascending = $controller->handle($getFollowup(['sort' => 'rank', 'order' => 'asc']))->content();
+    $descending = $controller->handle($getFollowup(['sort' => 'rank', 'order' => 'desc']))->content();
+    collectionCheck(strpos($ascending, 'Earlier decimal') < strpos($ascending, 'Later decimal')
+        && strpos($descending, 'Later decimal') < strpos($descending, 'Earlier decimal'), 'Admin decimal sorting is incorrect.');
+
+    $stager = new CollectionImport($paths, 'owner');
+    $badStage = $stager->start($followup, "name,category\nBad example,Unknown\n", 'csv');
+    $badPreview = $controller->handle($postFollowup(['action' => 'inspect', 'token' => $badStage['token'], 'mapping' => ['name', 'category']]));
+    $badToken = collectionToken($badPreview->content());
+    $errors = $controller->handle($postFollowup(['action' => 'import_errors', 'token' => $badToken]));
+    collectionCheck($badPreview->status() === 422 && $errors->status() === 200 && str_contains($errors->content(), '2,') && str_contains($errors->content(), 'existing choice'), 'Error download missed an invalid row.');
+    collectionCheck($controller->handle($postFollowup(['action' => 'cancel_import', 'token' => $badToken]))->status() === 303
+        && $controller->handle($postFollowup(['action' => 'import_errors', 'token' => $badToken]))->status() === 409, 'Cancelled import remained available.');
+    $expired = new CollectionImport($paths, 'expired-editor');
+    $expired->start($followup, "name,category\nExpired upload,L1\n", 'csv');
+    $expiredPath = $paths->dataPath('tmp/collection-imports/' . hash('sha256', 'expired-editor') . '.json');
+    $files->mutateJson($expiredPath, static fn (array $stage): array => array_replace($stage, ['expires' => time() - 1]));
+    touch($expiredPath, time() - 1801);
+    $stager->start($followup, "name,category\nStill active,L1\n", 'csv');
+    $controller->handle($getFollowup([]));
+    collectionCheck($files->readJson($expiredPath) === [] && isset($files->readJson($paths->dataPath('tmp/collection-imports/' . hash('sha256', 'owner') . '.json'))['bytes']), 'Cleanup retained an expired upload or cleared an active one.');
+
+    $source = "Organisation from workbook,Membership tier\nMapping example,L1\n";
+    $stage = $stager->start($followup, $source, 'csv');
+    $valid = $controller->handle($postFollowup(['action' => 'inspect', 'token' => $stage['token'], 'mapping' => ['name', 'category']]));
+    $stage = $stager->start($followup, $source, 'csv');
+    $mapped = $controller->handle($postFollowup(['action' => 'map', 'token' => $stage['token']]))->content();
+    collectionCheck($valid->status() === 200 && str_contains($mapped, 'value="name" selected') && str_contains($mapped, 'value="category" selected'), 'A valid mapping was not remembered.');
+
+    if (RuntimeCapabilities::available('collection_xlsx')) {
+        $exportedDraft = $followup;
+        $exportedDraft['records'][$firstId]['values']['name'] = 'Updated via XLSX';
+        $bytes = CollectionSpreadsheet::export($exportedDraft, 'xlsx');
+        $stage = $stager->start($followup, $bytes, 'xlsx');
+        $mapped = $controller->handle($postFollowup(['action' => 'map', 'token' => $stage['token']]))->content();
+        collectionCheck(str_contains($mapped, 'name="match"><option value="">Add new records only</option><option value="_record_id" selected>'), 'An export did not default to Record ID matching.');
+        $inspection = $postFollowup(['action' => 'inspect', 'token' => $stage['token'], 'match' => '_record_id', 'mapping' => ['_record_id', ...array_keys($followup['fields'])]]);
+        $preview = $controller->handle($inspection);
+        collectionCheck(str_contains($preview->content(), '0 to add · 1 to update · 1 unchanged'), 'Edited Excel export did not preview exactly one update.');
+        $commit = $postFollowup(['action' => 'apply_import', 'token' => collectionToken($preview->content())]);
+        collectionCheck($controller->handle($commit)->status() === 303 && $controller->handle($commit)->status() === 409, 'Edited Excel export did not apply exactly once.');
+        $followup = $repository->get('followup');
+        $reimport = CollectionSpreadsheet::read($bytes, 'xlsx');
+        collectionCheck(count($followup['records']) === 2 && $followup['records'][$firstId]['values']['name'] === 'Updated via XLSX'
+            && CollectionImport::plan($followup, $reimport, $reimport['headers'], '_record_id')['unchanged'] === 2, 'Reimport changed Record IDs or added a duplicate.');
+    }
+
+    $pages->save(['slug' => 'followup-directory', 'title' => 'Follow-up directory', 'status' => 'published', 'blocks' => [[
+        'type' => 'grid', 'cells' => [
+            ['type' => 'collection', 'collection' => 'followup', 'collection_layout' => 'table', 'collection_facet' => 'category',
+                'collection_search' => '1', 'collection_page_size' => '10', 'collection_fields' => 'name,rank'],
+            ['type' => 'collection', 'collection' => 'followup', 'collection_layout' => 'table', 'collection_filter' => 'category', 'collection_value' => 'L1',
+                'collection_fields' => 'name,rank'],
+        ],
+    ]]], 'owner');
+    $liveControls = $live('/followup-directory');
+    collectionCheck(str_contains($liveControls, 'data-bp-public-collection="10"') && str_contains($liveControls, 'value="S1"')
+        && !str_contains($liveControls, 'FOLLOWUP_PRIVATE'), 'Public controls were missing or contained private data.');
+    if (class_exists(ZipArchive::class)) {
+        $export = (new StaticExporter($paths, $pages, $posts, $config->site()))->export();
+        $zip = new ZipArchive();
+        collectionCheck($export['ok'] && $zip->open($export['path']) === true, 'Could not export the interactive directory.');
+        $static = $zip->getFromName('followup-directory/index.html');
+        collectionCheck(str_contains($static, 'data-bp-public-collection="10"') && str_contains($static, 'data-bp-collection-category="S1"')
+            && !str_contains($static, 'FOLLOWUP_PRIVATE'), 'Static controls differ from the published directory.');
+        $zip->close();
+    }
+    $followup = $repository->archive('followup', $followup['revision'], $secondId, true);
+    $activeExport = $controller->handle($getFollowup(['action' => 'export', 'scope' => 'active']))->content();
+    $allExport = $controller->handle($getFollowup(['action' => 'export', 'scope' => 'all']))->content();
+    $publishedExport = $controller->handle($getFollowup(['action' => 'export', 'scope' => 'published']))->content();
+    collectionCheck(!str_contains($activeExport, 'Later decimal') && str_contains($allExport, '_archived') && str_contains($allExport, 'Later decimal')
+        && str_contains($publishedExport, 'Later decimal') && str_contains($publishedExport, 'Earlier decimal')
+        && !str_contains($publishedExport, 'Updated via XLSX') && !str_contains($publishedExport, 'FOLLOWUP_PRIVATE') && !str_contains($publishedExport, '_record_id'), 'Export scopes did not separate draft, archive, and published data.');
+
+    $category = $fields[2];
+    $category['public'] = '0';
+    $followup = $repository->saveSchema('followup', $followup['revision'], 'Follow-up members', [$fields[0], $category, $fields[4], $fields[5]], false);
+    $review = $controller->handle($getFollowup(['action' => 'review']))->content();
+    preg_match('/name="confirm_impact" value="([a-f0-9]{64})"/', $review, $confirmation);
+    collectionCheck(isset($confirmation[1]) && str_contains($review, 'Public schema changes') && str_contains($review, 'Affected published pages')
+        && str_contains($review, 'Block 1, cell 2') && str_contains($review, 'Later decimal'), 'Schema review missed a dependent block or a pending record.');
+    $publish = ['action' => 'publish', 'revision' => $followup['revision']];
+    collectionCheck($controller->handle($postFollowup($publish))->status() === 422
+        && str_contains($live('/followup-directory'), 'Earlier decimal'), 'Breaking publication was applied without acknowledgement.');
+    collectionCheck($controller->handle($postFollowup($publish + ['confirm_impact' => $confirmation[1]]))->status() === 303
+        && !str_contains($live('/followup-directory'), 'data-bp-collection-category="L1"'), 'Confirmed schema publication retained the withdrawn category.');
     echo "Collection admin, import, export, live rendering, backup, and publication checks passed\n";
 } finally {
     session_write_close();

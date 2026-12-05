@@ -1,17 +1,23 @@
 {
-  "name": "Batoi UIF for Batoi Press",
-  "version": "3.0.0",
-  "runtime": "bundled",
-  "source": "batoi-uif@3.0.0",
-  "public_assets": "/assets/uif/",
-  "files": [
-    "uif.css",
-    "uif.iife.js",
-    "uif.life.js",
-    "uif.esm.js",
-    "uif-core.css",
-    "uif-core.js",
-    "uif.js"
-  ],
-  "description": "Native UI primitives for Batoi Press admin, installer, and default theme foundations."
+    "name": "Batoi UIF for Batoi Press",
+    "version": "4.1.0",
+    "runtime": "bundled",
+    "source": "batoi-uif@4.1.0",
+    "public_assets": "/assets/uif/",
+    "files": [
+        "uif.css",
+        "uif.iife.js",
+        "uif.life.js",
+        "uif.esm.js",
+        "uif-core.css",
+        "uif-core.js",
+        "uif.js"
+    ],
+    "description": "Native UI primitives for Batoi Press admin, installer, and default theme foundations.",
+    "upstream_release": "https://github.com/batoisystems/batoi-uif/releases/tag/v4.1.0",
+    "sha256": {
+        "uif.css": "1c51b3aab67181b8a4174c8c0ae7c8307207fe2bee473f489e297a895dbece8c",
+        "uif.iife.js": "dbb2118347c28ab4172405a768fb7c6df02777e76db5259027ab1a1b011e8ad3",
+        "uif.esm.js": "6e9e4e218c043ec9272b81572378565d984976d0667456cd3227ad513c11bdf5"
+    }
 }

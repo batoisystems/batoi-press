@@ -9,6 +9,7 @@ use InvalidArgumentException;
 
 final class CollectionImport
 {
+    private const TTL = 1800;
     private readonly string $path;
 
     public function __construct(Paths $paths, string $actor, private readonly FileStore $files = new FileStore())
@@ -20,7 +21,7 @@ final class CollectionImport
     {
         $sheets = $format === 'xlsx' ? CollectionSpreadsheet::sheets($bytes) : [1 => 'Data'];
         $stage = ['collection' => $collection['id'], 'revision' => $collection['revision'], 'token' => bin2hex(random_bytes(16)),
-            'expires' => time() + 1800, 'bytes' => base64_encode($bytes), 'format' => $format, 'sheets' => $sheets];
+            'expires' => time() + self::TTL, 'bytes' => base64_encode($bytes), 'format' => $format, 'sheets' => $sheets];
         return $this->files->mutateJson($this->path, static fn (): array => $stage);
     }
 
@@ -43,13 +44,79 @@ final class CollectionImport
         $token = $stage['token'];
         return $this->files->mutateJson($this->path, static function (array $current) use ($stage, $token, $sheet, $mapping, $match): array {
             if (($current['token'] ?? null) !== $token) throw new CollectionConflict('A newer import is already open.');
-            return array_replace($stage, ['sheet' => $sheet, 'mapping' => $mapping, 'match' => $match, 'token' => bin2hex(random_bytes(16))]);
+            return array_replace($stage, ['sheet' => $sheet, 'mapping' => $mapping, 'match' => $match,
+                'token' => bin2hex(random_bytes(16)), 'expires' => time() + self::TTL]);
         });
     }
 
-    public function clear(string $token): void
+    public function clear(string $token): bool
     {
-        $this->files->mutateJson($this->path, static fn (array $stage): array => ($stage['token'] ?? null) === $token ? [] : $stage);
+        if (!is_file($this->path)) return false;
+        $cleared = false;
+        $this->files->mutateJson($this->path, static function (array $stage) use ($token, &$cleared): array {
+            $cleared = ($stage['token'] ?? null) === $token;
+            return $cleared ? [] : $stage;
+        });
+        return $cleared;
+    }
+
+    public function apply(string $token, callable $commit): void
+    {
+        $committed = false;
+        try {
+            $this->files->mutateJson($this->path, static function (array $stage) use ($token, $commit, &$committed): array {
+                if (($stage['token'] ?? null) !== $token || $stage['expires'] < time()) {
+                    throw new CollectionConflict('This import is no longer available. Upload the source again.');
+                }
+                $commit();
+                $committed = true;
+                return [];
+            });
+        } catch (RuntimeException $error) {
+            if (!$committed) throw $error;
+            // The revision check prevents a retry after a committed batch even if staging cleanup failed.
+            error_log('Press could not clear a completed collection import.');
+        }
+    }
+
+    public function pruneExpired(): void
+    {
+        $now = time();
+        foreach (glob(dirname($this->path) . '/*.json') ?: [] as $path) {
+            if (is_link($path) || is_link($path . '.lock') || @filemtime($path) >= $now - self::TTL || @filesize($path) <= 3) continue;
+            try {
+                $this->files->mutateJson($path, static fn (array $stage): array => ($stage['expires'] ?? PHP_INT_MAX) < $now ? [] : $stage);
+            } catch (RuntimeException) {
+                error_log('Press could not clear an expired collection import.');
+            }
+        }
+    }
+
+    public function rememberedMapping(array $stage, array $headers): array
+    {
+        $path = $this->mappingPath();
+        if (!is_file($path)) return [];
+        return $this->files->readJson($path)[self::mappingKey($stage, $headers)] ?? [];
+    }
+
+    public function rememberMapping(array $stage, array $headers): void
+    {
+        $key = self::mappingKey($stage, $headers);
+        $this->files->mutateJson($this->mappingPath(), static function (array $settings) use ($key, $stage): array {
+            unset($settings[$key]);
+            $settings[$key] = array_intersect_key($stage, ['mapping' => true, 'match' => true]);
+            return array_slice($settings, -32, null, true);
+        });
+    }
+
+    private function mappingPath(): string
+    {
+        return dirname($this->path, 3) . '/collection-import-settings/' . basename($this->path);
+    }
+
+    private static function mappingKey(array $stage, array $headers): string
+    {
+        return hash('sha256', json_encode([$stage['collection'], $stage['format'], $headers], JSON_THROW_ON_ERROR));
     }
 
     public static function table(array $stage, int $sheet): array

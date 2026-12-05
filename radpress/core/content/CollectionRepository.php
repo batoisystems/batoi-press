@@ -128,26 +128,29 @@ final class CollectionRepository
         $fields = self::publicFields($collection['fields']);
         $published = self::identifySnapshot($collection['published'], $collection['records']);
         $error = match (true) {
+            !empty($published['rows']) && !isset($published['record_ids'])
+                => 'Some older published records could not be matched safely. Review the draft and use Publish entire draft to establish Record IDs.',
             $fields === [] => 'Mark at least one field public to publish selected records.',
             $published !== null && ($published['fields'] !== $fields || $published['title'] !== $collection['title'])
                 => 'The public fields or collection name changed. Use Publish entire draft to publish these changes.',
-            $published !== null && !isset($published['record_ids'])
-                => 'Some older published records could not be matched safely. Review the draft and use Publish entire draft to establish Record IDs.',
             default => '',
         };
-        if ($error !== '') return ['error' => $error, 'fields' => $fields, 'changes' => [], 'latest' => []];
-
+        $beforeFields = $published['fields'] ?? [];
+        $schemaChanged = $published !== null && ($beforeFields !== $fields || $published['title'] !== $collection['title']);
+        $review = ['error' => $error, 'fields' => $fields, 'schema_changed' => $schemaChanged, 'identifiable' => $published === null || isset($published['record_ids'])];
+        if (!$review['identifiable']) return $review + ['changes' => [], 'latest' => []];
         $live = $published === null ? [] : array_combine($published['record_ids'], $published['rows']);
-        $draft = self::draftRows($collection, $fields);
+        $draft = $fields === [] ? [] : self::draftRows($collection, $fields);
         $changes = $latest = [];
         foreach ($draft + $live as $id => $row) {
             $before = $live[$id] ?? null;
             $after = $draft[$id] ?? null;
-            if ($before === $after) continue;
+            if ($before === $after || ($before !== null && $after !== null
+                && count($before) === count($after) && array_replace($before, $after) === $before)) continue;
             $changes[$id] = ['before' => $before, 'after' => $after];
-            if (isset($collection['latest_import'][$id]) && $collection['latest_import'][$id] === self::fingerprint($collection['records'][$id])) $latest[] = $id;
+            if ($error === '' && isset($collection['latest_import'][$id]) && $collection['latest_import'][$id] === self::fingerprint($collection['records'][$id])) $latest[] = $id;
         }
-        return ['error' => '', 'fields' => $fields, 'changes' => $changes, 'latest' => $latest];
+        return $review + ['changes' => $changes, 'latest' => $latest];
     }
 
     public function publishRecords(string $id, string $revision, ?array $selection): array

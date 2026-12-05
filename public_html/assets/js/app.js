@@ -868,7 +868,7 @@ function refreshCollectionBlock(row, reset = false) {
     const id = panel.querySelector('[data-bp-collection]').value;
     const collections = JSON.parse(builder.dataset.bpCollectionFields || '{}');
     const fields = Object.hasOwn(collections, id) ? Object.entries(collections[id]) : [];
-    for (const [selector, label] of [['[data-bp-collection-filter]', 'All records'], ['[data-bp-collection-sort]', 'Entry order']]) {
+    for (const [selector, label] of [['[data-bp-collection-filter]', 'All records'], ['[data-bp-collection-sort]', 'Entry order'], ['[data-bp-collection-facet]', 'No visitor filter']]) {
         const field = panel.querySelector(selector);
         const selected = reset ? '' : field.value;
         field.replaceChildren(new Option(label, ''), ...fields.map(([key, name]) => new Option(name, key)));
@@ -880,7 +880,111 @@ function refreshCollectionBlock(row, reset = false) {
         filter.value = '';
         panel.querySelector('[data-bp-collection-selected-fields]').value = '';
     }
-    panel.querySelector('[data-bp-collection-field-hints]').textContent = fields.length ? 'Available keys: ' + fields.map(([key]) => key).join(', ') : '';
+    renderCollectionFieldPicker(panel, fields);
+}
+
+function renderCollectionFieldPicker(panel, fields) {
+    const picker = panel.querySelector('[data-bp-collection-field-picker]');
+    const source = panel.querySelector('[data-bp-collection-selected-fields]');
+    const names = new Map(fields);
+    const selected = source.value.split(',').map((key) => key.trim()).filter(Boolean);
+    if (fields.length === 0 && selected.length === 0) {
+        source.closest('label').hidden = false;
+        picker.hidden = true;
+        return;
+    }
+    source.closest('label').hidden = true;
+    picker.hidden = false;
+    const label = document.createElement('label');
+    const add = document.createElement('select');
+    add.add(new Option('Choose a field', ''));
+    for (const [key, name] of fields) if (!selected.includes(key)) add.add(new Option(name, key));
+    add.disabled = add.options.length === 1;
+    label.append('Add display field', add);
+    const save = (focusIndex = -1, action = '') => {
+        source.value = selected.join(',');
+        source.dispatchEvent(new Event('input', {bubbles: true}));
+        renderCollectionFieldPicker(panel, fields);
+        const row = picker.querySelectorAll('li')[focusIndex];
+        const button = row?.querySelector(`[data-action="${action}"]:not(:disabled)`);
+        (button || row?.querySelector('button:not(:disabled)') || picker.querySelector('select:not(:disabled)'))?.focus();
+    };
+    add.addEventListener('change', () => { if (add.value) { selected.push(add.value); save(selected.length - 1, 'remove'); } });
+    const title = document.createElement('strong');
+    title.textContent = 'Display fields';
+    picker.replaceChildren(title);
+    if (selected.length === 0) {
+        const help = document.createElement('p');
+        help.className = 'bp-field-help';
+        help.textContent = 'Showing all public fields. Add fields to choose what appears and in what order.';
+        picker.append(help);
+    } else {
+        const list = document.createElement('ol');
+        selected.forEach((key, index) => {
+            const row = document.createElement('li');
+            const name = names.get(key) || key + ' (saved)';
+            row.append(name + ' ');
+            for (const [action, text, target] of [['up', 'Move up', index - 1], ['down', 'Move down', index + 1], ['remove', 'Remove', index]]) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'bp-button bp-button-secondary';
+                button.dataset.action = action;
+                button.textContent = text;
+                button.setAttribute('aria-label', text + ' ' + name);
+                button.disabled = target < 0 || target >= selected.length;
+                button.addEventListener('click', () => {
+                    if (action === 'remove') selected.splice(index, 1);
+                    else [selected[index], selected[target]] = [selected[target], selected[index]];
+                    save(Math.min(target, selected.length - 1), action);
+                });
+                row.append(button, ' ');
+            }
+            list.append(row);
+        });
+        picker.append(list);
+    }
+    picker.append(label);
+}
+
+function enhancePublicCollections() {
+    document.querySelectorAll('[data-bp-public-collection]').forEach((section) => {
+        const controls = section.querySelector('[data-bp-collection-controls]');
+        const search = section.querySelector('[data-bp-public-collection-search]');
+        const facet = section.querySelector('[data-bp-public-collection-facet]');
+        const status = section.querySelector('[data-bp-public-collection-status]');
+        const navigation = section.querySelector('[data-bp-public-collection-pages]');
+        const previous = section.querySelector('[data-bp-public-collection-previous]');
+        const next = section.querySelector('[data-bp-public-collection-next]');
+        const rows = Array.from(section.querySelectorAll('[data-bp-collection-item]'));
+        const labels = rows.map((row) => row.textContent.trim().toLocaleLowerCase());
+        const size = Number(section.dataset.bpPublicCollection) || rows.length;
+        let page = 0;
+        const render = () => {
+            const query = search?.value.trim().toLocaleLowerCase() || '';
+            let count = 0;
+            rows.forEach((row, index) => {
+                const matches = labels[index].includes(query) && (!facet?.value || row.dataset.bpCollectionCategory === facet.value);
+                const position = matches ? count++ : -1;
+                row.hidden = position < page * size || position >= (page + 1) * size;
+            });
+            const first = page * size + 1;
+            const last = Math.min((page + 1) * size, count);
+            const range = first === last ? String(first) : `${first}–${last}`;
+            status.textContent = count === 0 ? 'No matching records.' : `Showing ${range} of ${count} ${count === 1 ? 'record' : 'records'}`;
+            if (navigation) {
+                navigation.hidden = count <= size;
+                previous.disabled = page === 0;
+                next.disabled = (page + 1) * size >= count;
+            }
+        };
+        const reset = () => { page = 0; render(); };
+        search?.addEventListener('input', reset);
+        facet?.addEventListener('change', reset);
+        previous?.addEventListener('click', () => { page--; render(); });
+        next?.addEventListener('click', () => { page++; render(); });
+        controls.hidden = false;
+        render();
+    });
 }
 
 function enhanceCollectionSchema() {
@@ -1457,6 +1561,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     enhanceMenuBuilder();
     enhanceCollectionSchema();
+    enhancePublicCollections();
     enhanceContentEditors();
     enhanceSourceEditors(); enhanceGalleryLists();
     window.requestAnimationFrame(enhanceContentEditors);

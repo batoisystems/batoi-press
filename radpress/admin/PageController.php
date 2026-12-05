@@ -353,7 +353,7 @@ final class PageController
             $value = (string)($block[$key] ?? $default);
             if ($value !== '' && !isset($options[$value])) $options[$value] = $value . ' (saved)';
             $items = '';
-            foreach ($options as $option => $name) $items .= '<option value="' . $this->e($option) . '"' . ($option === $value ? ' selected' : '') . '>' . $this->e($name) . '</option>';
+            foreach ($options as $option => $name) $items .= '<option value="' . $this->e((string)$option) . '"' . ((string)$option === $value ? ' selected' : '') . '>' . $this->e($name) . '</option>';
             return '<label>' . $label . '<select name="block_' . $key . '[]" data-bp-' . str_replace('_', '-', $key) . '>' . $items . '</select></label>';
         };
         $fields = $collections[$id]['fields'] ?? [];
@@ -364,7 +364,12 @@ final class PageController
             . '<label>Filter equals<input name="block_collection_value[]" maxlength="2000" value="' . $this->e((string)($block['collection_value'] ?? '')) . '" data-bp-collection-value></label>'
             . $select('Sort field', 'collection_sort', ['' => 'Entry order'] + $fields)
             . $select('Sort direction', 'collection_order', ['asc' => 'Ascending', 'desc' => 'Descending'], 'asc')
-            . '<label class="bp-field-wide">Display fields<input name="block_collection_fields[]" value="' . $this->e((string)($block['collection_fields'] ?? '')) . '" data-bp-collection-selected-fields placeholder="All public fields"><span class="bp-field-help">Enter comma-separated field keys in display order. <span data-bp-collection-field-hints></span></span></label>'
+            . '<label class="bp-field-wide">Display fields<input name="block_collection_fields[]" value="' . $this->e((string)($block['collection_fields'] ?? '')) . '" data-bp-collection-selected-fields placeholder="All public fields"><span class="bp-field-help">Enter comma-separated field keys in display order.</span></label>'
+            . '<div class="bp-field-wide" data-bp-collection-field-picker hidden></div>'
+            . $select('Visitor search', 'collection_search', ['0' => 'Off', '1' => 'On'], '0')
+            . $select('Visitor filter field', 'collection_facet', ['' => 'No visitor filter'] + $fields)
+            . $select('Records per page', 'collection_page_size', CollectionView::PAGE_SIZES, '0')
+            . '<small class="bp-field-wide bp-field-help">Cards, list, and table include visitor controls. Custom layouts can provide their own.</small>'
             . '</div></fieldset>';
     }
 

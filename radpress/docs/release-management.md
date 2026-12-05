@@ -16,11 +16,13 @@ From `1.0.0` onward, public content files, theme templates, installer behavior, 
 
 ## Release Checklist
 
+The release wrapper checks that the bundled Batoi UIF matches the latest stable release before signing. Run `php .github/scripts/sync-batoi-uif.php --check-latest` as a preflight. If a newer stable Batoi UIF is available, sync it and verify the Press browser workflows before committing the release.
+
 Build new releases with `php tools/build-committed-release.php` after committing
 tracked changes using the maintainer's private local tooling. The `tools/`
 directory is intentionally not distributed through GitHub. The build wrapper uses
 the local builder/manifest helpers against an archive of the committed source.
-Only the non-signing CI runner and verifier live under `.github/scripts/`.
+The non-signing CI tools live under `.github/scripts/`.
 
 The local wrapper requires committing
 tracked changes. It archives HEAD, excludes untracked files, keeps the offline key
@@ -66,6 +68,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 - [ ] Publish the GitHub release and public Batoi manifest/package.
 
 ## Current Release Track
+
+- `4.5.0` improves Data Collections imports, publication review, exports, and public directory controls, and bundles Batoi UIF 4.1.0. See the [4.5.0 release notes](releases/v4.5.0.md).
 
 - `4.4.1` makes post taxonomy choices explicit and shows the active stage and installed version during one-click upgrades. See the [4.4.1 release notes](releases/v4.4.1.md).
 

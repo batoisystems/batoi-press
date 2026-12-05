@@ -2,6 +2,22 @@
 
 ## Tasks
 
+### Follow-up fixes
+
+- [x] Reject malformed delimited rows with their physical line number while preserving valid multiline cells.
+- [x] Show schema and record differences together, identify affected published blocks, and require acknowledgement before applying a breaking schema change.
+- [x] Use the same typed ordering in the Admin grid and public views, with direction controls in Admin.
+- [x] Allow import cancellation and clear expired staged upload contents during normal Collections use.
+
+### Follow-up enhancements
+
+- [x] Default to Record ID matching for exports, remember mappings, and make complete row errors downloadable. Test a changed XLSX row through preview, apply, and reimport.
+- [x] Add ordered display field selection and optional public search, category filters, and pagination. Verify both live and static delivery.
+- [x] Offer clearly named active draft, all draft including archives, and published snapshot exports.
+- [x] Verify the follow-up workflows against the local Utkal Chamber collection and record the results.
+
+### Initial implementation
+
 - [x] Add versioned JSON storage, typed fields, stable record IDs, and conflict-safe draft and publication operations.
 - [x] Add the Collections admin area with field management, single-record editing, bulk entry, search, filtering, and archive controls.
 - [x] Add CSV and XLSX import with column mapping, worksheet selection, validation, revision-checked preview, and commit.
@@ -36,6 +52,10 @@ Use representative Members data with an L1 row missing a membership number, a pr
 ## Verification
 
 - `php radpress/tests/data_collections.php` exercises the representative workflow, stale writes, repeat submission, export safety, Theme Templates, backup, and static delivery.
+- Follow-up regression checks cover malformed and multiline CSV, numeric sorting, staged import cleanup, mapping reuse, downloadable row errors, scoped exports, and acknowledgement of affected published blocks.
+- The full regression runner, PHP syntax checks for changed files, and the JavaScript syntax check passed.
+- A private copy of the installed Utkal Chamber collection verified the Admin workflows, including a one-row XLSX update by Record ID and an unchanged reimport of all 12 records. Making the category field private in the copy listed the affected Chamber pages and blocked publication without acknowledgement. The installed collection data was preserved byte for byte.
+- In Chrome, the local Chamber directory and its static export both showed 11 published members across two pages. The S1 filter returned four records, and searching for Koshala narrowed the results to one. The Chamber Page editor rendered in an isolated fixture, where adding, removing, and reordering fields updated the saved field order input.
 - A local Chrome review covered the Admin sidebar and records grid, bulk paste, CSV upload, XLSX worksheet selection, and publication into a filtered public directory.
 - A synthetic collection with 2,000 rows and eight fields completed CSV import, publication, and table rendering with a 64 MiB PHP memory limit. Peak allocated memory was 16 MiB in that run.
 - An isolated package build included the Collection controller, spreadsheet library, and stylesheet. Site-owned collection JSON was excluded.

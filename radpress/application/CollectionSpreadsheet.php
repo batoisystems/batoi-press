@@ -54,14 +54,15 @@ final class CollectionSpreadsheet
             });
         }
         if (str_contains($bytes, "\0") || preg_match('//u', $bytes) !== 1) throw new InvalidArgumentException('Save the text as UTF-8 before importing.');
+        if (str_starts_with($bytes, "\xEF\xBB\xBF")) $bytes = substr($bytes, 3);
+        $delimiter = match ($format) { 'tsv' => "\t", 'semicolon' => ';', default => ',' };
+        self::validateDelimited($bytes, $delimiter);
         $stream = fopen('php://temp', 'w+b');
         if ($stream === false) throw new RuntimeException('Unable to prepare CSV import.');
         try {
-            if (str_starts_with($bytes, "\xEF\xBB\xBF")) $bytes = substr($bytes, 3);
             fwrite($stream, $bytes);
             rewind($stream);
-            return self::table((static function () use ($stream, $format): iterable {
-                $delimiter = match ($format) { 'tsv' => "\t", 'semicolon' => ';', default => ',' };
+            return self::table((static function () use ($stream, $delimiter): iterable {
                 $index = 0;
                 while (($row = fgetcsv($stream, null, $delimiter, '"', '')) !== false) yield ++$index => $row;
             })());
@@ -70,13 +71,51 @@ final class CollectionSpreadsheet
         }
     }
 
-    public static function export(array $collection, string $format): string
+    private static function validateDelimited(string $bytes, string $delimiter): void
     {
-        $headers = ['_record_id', ...array_keys($collection['fields'])];
-        $rows = (static function () use ($headers, $collection): iterable {
+        $line = $startLine = 1;
+        $state = 'start';
+        for ($offset = 0, $length = strlen($bytes); $offset < $length; $offset++) {
+            $char = $bytes[$offset];
+            if ($state === 'quoted') {
+                if ($char === "\n") $line++;
+                if ($char !== '"') continue;
+                if (($bytes[$offset + 1] ?? '') === '"') $offset++;
+                else $state = 'closed';
+                continue;
+            }
+            if ($char === $delimiter || $char === "\n" || ($char === "\r" && ($bytes[$offset + 1] ?? '') === "\n")) {
+                if ($char === "\r") $offset++;
+                if ($char !== $delimiter) $line++;
+                $state = 'start';
+            } elseif ($state === 'start' && $char === '"') {
+                $state = 'quoted';
+                $startLine = $line;
+            } elseif ($char === '"' || $char === "\r" || $state === 'closed') {
+                throw new InvalidArgumentException('Malformed delimited data on line ' . $line . '. Check field quotes and line endings.');
+            } else {
+                $state = 'plain';
+            }
+        }
+        if ($state === 'quoted') throw new InvalidArgumentException('Unclosed quoted field starting on line ' . $startLine . '.');
+    }
+
+    public static function export(array $collection, string $format, string $scope = 'active'): string
+    {
+        $published = $scope === 'published';
+        $includeArchived = $scope === 'all';
+        $fields = $published ? $collection['published']['fields'] : $collection['fields'];
+        $headers = [...($published ? [] : ['_record_id']), ...array_keys($fields), ...($includeArchived ? ['_archived'] : [])];
+        $rows = (static function () use ($headers, $fields, $collection, $published, $includeArchived): iterable {
             yield $headers;
+            if ($published) {
+                foreach ($collection['published']['rows'] as $row) yield array_map(static fn (string $key): ?string => $row[$key] ?? null, array_keys($fields));
+                return;
+            }
             foreach ($collection['records'] as $id => $record) {
-                if (!$record['archived']) yield [$id, ...array_values($record['values'])];
+                if (!$includeArchived && $record['archived']) continue;
+                $values = array_map(static fn (string $key): ?string => $record['values'][$key] ?? null, array_keys($fields));
+                yield [$id, ...$values, ...($includeArchived ? [$record['archived'] ? 'yes' : 'no'] : [])];
             }
         })();
         if ($format === 'xlsx') {
@@ -94,15 +133,28 @@ final class CollectionSpreadsheet
                 return $bytes;
             });
         }
+        return self::csv($rows, [...($published ? [] : ['text']), ...array_column($fields, 'type')]);
+    }
+
+    public static function errorReport(array $errors): string
+    {
+        $rows = (static function () use ($errors): iterable {
+            yield ['Row', 'Error'];
+            foreach ($errors as $row => $message) yield [$row ?: '', $message];
+        })();
+        return self::csv($rows, ['number', 'text']);
+    }
+
+    private static function csv(iterable $rows, array $types): string
+    {
         $stream = fopen('php://temp', 'w+b');
         if ($stream === false) throw new RuntimeException('Unable to prepare CSV export.');
         try {
             fwrite($stream, "\xEF\xBB\xBF");
-            $types = ['text', ...array_column($collection['fields'], 'type')];
             foreach ($rows as $row) {
                 $safe = array_map(static function ($value, int $index) use ($types): string {
                     $text = (string)$value;
-                    if ($types[$index] === 'number') return $text;
+                    if (($types[$index] ?? 'text') === 'number') return $text;
                     return preg_match('/^[\s\x00-\x20]*[=+@＝＋＠－-]/u', $text) ? "'" . $text : $text;
                 }, $row, array_keys($row));
                 fputcsv($stream, $safe, ',', '"', '');

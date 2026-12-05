@@ -1,6 +1,6 @@
 # Batoi UIF Components
 
-Batoi Press bundles Batoi UIF 3.0.0 for admin and installer screens.
+Batoi Press bundles the latest stable Batoi UIF for admin and installer screens. See [the runtime manifest](../manifest.json) for the exact version.
 
 Use these primitives in admin views:
 

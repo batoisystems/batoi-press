@@ -107,13 +107,14 @@ try {
     }
 
     $uifManifest = json_decode((string)file_get_contents($root . '/radpress/uif/manifest.json'), true);
-    if (($uifManifest['version'] ?? '') !== '3.0.0') {
-        throw new RuntimeException('Batoi UIF manifest must identify the bundled 3.0.0 release.');
+    $uifVersion = $uifManifest['version'] ?? '';
+    if (preg_match('/^\d+\.\d+\.\d+$/D', $uifVersion) !== 1 || ($uifManifest['source'] ?? '') !== 'batoi-uif@' . $uifVersion) {
+        throw new RuntimeException('Batoi UIF manifest must identify the bundled stable release.');
     }
     if (hash_file('sha256', $root . '/public_html/assets/uif/uif.iife.js') !== hash_file('sha256', $root . '/public_html/assets/uif/uif.life.js')
         || hash_file('sha256', $root . '/public_html/assets/uif/uif.iife.js') !== hash_file('sha256', $root . '/public_html/assets/uif/uif-core.js')
         || hash_file('sha256', $root . '/public_html/assets/uif/uif.css') !== hash_file('sha256', $root . '/public_html/assets/uif/uif-core.css')) {
-        throw new RuntimeException('Batoi UIF compatibility aliases must match the bundled 3.0.0 assets.');
+        throw new RuntimeException('Batoi UIF compatibility aliases must match the canonical bundles.');
     }
 
     // Test defaults independently of an installation's deliberately enabled AIF.

@@ -2,8 +2,7 @@
 
 ## Batoi UIF
 
-Batoi Press bundles Batoi UIF 3.0.0 from the neighboring `batoi-uif`
-repository for admin, installer, and default-theme screens.
+Batoi Press bundles the latest stable [Batoi UIF release](https://github.com/batoisystems/batoi-uif/releases/latest) for admin, installer, and default-theme screens. See `radpress/uif/manifest.json` for the installed bundle version, release URL, and checksums.
 
 Runtime files:
 
@@ -21,8 +20,10 @@ radpress/uif/components/
 
 `uif.css`, `uif.iife.js`, and `uif.esm.js` are copied from the upstream UIF
 distribution. `uif.life.js`, `uif-core.css`, and `uif-core.js` are compatibility
-aliases that serve the same 3.0.0 bundles at legacy Press URLs. `uif.js` is the
+aliases that serve the same bundles at legacy Press URLs. `uif.js` is the
 small Batoi Press initializer wrapper and is not replaced by the upstream build.
+
+`php .github/scripts/sync-batoi-uif.php --sync` downloads the latest stable release with the GitHub CLI and checks the browser bundles against its integrity manifest. Run `--check` for offline checksum verification or `--check-latest` to also verify that the installed bundle is current. The **Update Batoi UIF** workflow checks daily. When a new stable version is available, it tests the bundle and prepares a branch for review. It opens a pull request if the repository permits GitHub Actions to create one. Otherwise the run summary links to the tested branch for manual review.
 
 `public_html/assets/css/style.css` imports the UIF stylesheet and carries Batoi Press compatibility classes so existing admin and installer screens can adopt primitives incrementally.
 

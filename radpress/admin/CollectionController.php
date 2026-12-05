@@ -4,8 +4,8 @@ declare(strict_types=1);
 namespace Batoi\Press\Admin;
 
 use Batoi\Press\Application\{CollectionImport, CollectionSpreadsheet};
-use Batoi\Press\Content\{CollectionConflict, CollectionRepository, CollectionSchema};
-use Batoi\Press\Core\{AuditLog, CollectionView, Config, Request, Response, RuntimeCapabilities, ThemeManager};
+use Batoi\Press\Content\{CollectionConflict, CollectionRepository, CollectionSchema, PageRepository};
+use Batoi\Press\Core\{AuditLog, CollectionView, Config, FileStore, HtmlContent, Request, Response, RuntimeCapabilities, ThemeManager};
 use Batoi\Press\Security\{AdminAccess, Csrf};
 use InvalidArgumentException;
 use RuntimeException;
@@ -39,6 +39,7 @@ final class CollectionController
                 return $this->page('Collections', '<p>Only administrators can manage schemas, publication, and exports.</p>', 403);
             }
             if ($request->method === 'GET') {
+                $this->imports->pruneExpired();
                 if ($id === '' && $action === '') return $this->index();
                 if ($action === 'schema' && ($id === '' || $collection !== null)) return $this->schema($collection);
                 if ($collection === null) return $this->page('Collections', '<p>Collection not found.</p>', 404);
@@ -48,7 +49,7 @@ final class CollectionController
                     'import' => $this->importForm($collection),
                     'preview' => $this->preview($collection, $request->input('layout', 'cards')),
                     'review' => $this->publicationReview($collection, max(1, (int)$request->input('page', '1'))),
-                    'export' => $this->export($collection, $request->input('format', 'csv')),
+                    'export' => $this->export($collection, $request->input('format', 'csv'), $request->input('scope', 'active')),
                     default => $this->page('Collections', '<p>Unknown collection view.</p>', 404),
                 };
             }
@@ -67,6 +68,11 @@ final class CollectionController
                     $this->collections->archive($id, $revision, $request->input('record'), $action === 'archive');
                     return $this->saved($id, $action === 'archive' ? 'record_archived' : 'record_reactivated');
                 case 'publish':
+                    $review = CollectionRepository::publicationReview($collection);
+                    $impact = $this->publicationImpact($collection, $review);
+                    if ($impact !== [] && !hash_equals($this->impactToken($impact), $request->input('confirm_impact'))) {
+                        return $this->publicationReview($collection, 1, 'Review and confirm the affected pages before publishing.', 422);
+                    }
                     $this->collections->publish($id, $revision);
                     return $this->saved($id, 'published');
                 case 'publish_selected':
@@ -82,7 +88,11 @@ final class CollectionController
                 case 'map':
                 case 'inspect':
                 case 'apply_import':
+                case 'import_errors':
                     return $this->importStep($collection, $request, $action);
+                case 'cancel_import':
+                    if (!$this->imports->clear($request->input('token'))) throw new CollectionConflict('This import is no longer open.');
+                    return Response::redirect($this->path($id, ['notice' => 'import_cancelled']), 303);
                 default:
                     return $this->page('Collections', '<p>Unknown collection action.</p>', 404);
             }
@@ -155,6 +165,8 @@ final class CollectionController
         $filter = $request->input('field');
         $filterValue = $request->input('value');
         $sort = $request->input('sort');
+        $order = $request->input('order') === 'desc' ? 'desc' : 'asc';
+        $direction = $order === 'desc' ? -1 : 1;
         $state = $request->input('state', 'active');
         $records = array_filter($collection['records'], static function (array $record) use ($query, $filter, $filterValue, $state, $fields): bool {
             if ($state !== 'all' && $record['archived'] !== ($state === 'archived')) return false;
@@ -165,23 +177,23 @@ final class CollectionController
             }
             return false;
         });
-        if (isset($fields[$sort])) uasort($records, static fn (array $a, array $b): int => strnatcasecmp((string)$a['values'][$sort], (string)$b['values'][$sort]));
+        if (isset($fields[$sort])) uasort($records, static fn (array $a, array $b): int => CollectionView::compareValues($a['values'][$sort], $b['values'][$sort], $fields[$sort]['type'], $direction));
         $pages = max(1, (int)ceil(count($records) / 25));
         $page = min($pages, max(1, (int)$request->input('page', '1')));
         $visible = array_slice($fields, 0, 4, true);
         $body = AdminLayout::pageHeader($collection['title'], 'Edit draft records and review how they will appear on the site.',
             AdminLayout::buttonLink('Add record', $this->path($id, ['action' => 'record']), 'plus') . AdminLayout::buttonLink('Import or paste', $this->path($id, ['action' => 'import']), 'upload', true));
         $messages = ['schema_saved' => 'Collection saved.', 'record_saved' => 'Draft record saved.', 'record_archived' => 'Record archived in the draft.', 'record_reactivated' => 'Record reactivated in the draft.', 'published' => 'Collection published.', 'publication_restored' => 'Previous publication restored.', 'imported' => 'Import applied to the draft.'];
-        $messages += ['selected_published' => 'Selected records published.', 'import_published' => 'Pending records from the latest import published.'];
+        $messages += ['selected_published' => 'Selected records published.', 'import_published' => 'Pending records from the latest import published.',
+            'import_cancelled' => 'Import cancelled.'];
         $message = $messages[$request->input('notice')] ?? '';
         if ($message !== '') $body .= '<p class="bp-notice" role="status">' . self::e($message) . '</p>';
         $actions = AdminLayout::buttonLink('All collections', self::ROUTE, 'back', true) . AdminLayout::buttonLink('Preview draft', $this->path($id, ['action' => 'preview']), 'site', true);
         if ($this->manager) {
-            $actions .= AdminLayout::buttonLink('Edit fields', $this->path($id, ['action' => 'schema']), 'edit', true)
-                . AdminLayout::buttonLink('Export CSV', $this->path($id, ['action' => 'export']), 'download', true);
-            if (RuntimeCapabilities::available('collection_xlsx')) $actions .= AdminLayout::buttonLink('Export XLSX', $this->path($id, ['action' => 'export', 'format' => 'xlsx']), 'download', true);
+            $actions .= AdminLayout::buttonLink('Edit fields', $this->path($id, ['action' => 'schema']), 'edit', true);
         }
         $body .= '<div class="bp-form-actions bp-collection-toolbar">' . $actions . '</div>';
+        if ($this->manager) $body .= $this->exportForm($collection);
         $projection = CollectionRepository::projection($collection);
         $published = $collection['published'];
         $pending = $published === null || $projection !== array_intersect_key($published, $projection);
@@ -201,7 +213,7 @@ final class CollectionController
         $body .= '<form method="get" action="' . $this->url() . '" class="bp-collection-filters"><input type="hidden" name="id" value="' . self::e($id) . '">'
             . '<label>Search<input name="q" maxlength="160" value="' . self::e($query) . '"></label><label>Status<select name="state">' . $this->options(['active' => 'Active', 'archived' => 'Archived', 'all' => 'All'], $state) . '</select></label>'
             . '<label>Filter field<select name="field">' . $this->options(['' => 'Any field'] + $labels, $filter) . '</select></label><label>Equals<input name="value" maxlength="2000" value="' . self::e($filterValue) . '"></label>'
-            . '<label>Sort by<select name="sort">' . $this->options(['' => 'Entry order'] + $labels, $sort) . '</select></label><button class="bp-button bp-button-secondary">Apply</button></form>';
+            . '<label>Sort by<select name="sort">' . $this->options(['' => 'Entry order'] + $labels, $sort) . '</select></label><label>Sort direction<select name="order">' . $this->options(['asc' => 'Ascending', 'desc' => 'Descending'], $order) . '</select></label><button class="bp-button bp-button-secondary">Apply</button></form>';
         $body .= '<p>' . count($records) . ' matching records</p>';
         if ($records === []) return $this->page($collection['title'], $body . '<p class="bp-notice">No records match this view.</p>');
         $body .= '<div class="bp-table-wrap"><table class="bp-table"><thead><tr>';
@@ -213,7 +225,7 @@ final class CollectionController
             $body .= '<td>' . ($record['archived'] ? 'Archived' : 'Active') . '</td><td><a href="' . $this->url($id, ['action' => 'record', 'record' => $key]) . '">Edit</a></td></tr>';
         }
         $body .= '</tbody></table></div>';
-        $params = ['q' => $query, 'state' => $state, 'field' => $filter, 'value' => $filterValue, 'sort' => $sort];
+        $params = ['q' => $query, 'state' => $state, 'field' => $filter, 'value' => $filterValue, 'sort' => $sort, 'order' => $order];
         if ($pages > 1) {
             $body .= '<nav class="bp-form-actions" aria-label="Record pages">';
             if ($page > 1) $body .= '<a href="' . $this->url($id, $params + ['page' => $page - 1]) . '">Previous</a>';
@@ -224,7 +236,7 @@ final class CollectionController
         return $this->page($collection['title'], $body);
     }
 
-    private function publicationReview(array $collection, int $page): Response
+    private function publicationReview(array $collection, int $page, string $error = '', int $status = 200): Response
     {
         $id = $collection['id'];
         $review = CollectionRepository::publicationReview($collection);
@@ -232,26 +244,45 @@ final class CollectionController
         $pages = max(1, (int)ceil(count($changes) / 25));
         $page = min($page, $pages);
         $body = AdminLayout::pageHeader('Draft vs. Published', $collection['title'], AdminLayout::buttonLink('Back to records', $this->path($id), 'back', true));
-        if ($review['error'] !== '') $body .= '<p class="bp-notice">' . self::e($review['error']) . '</p>';
-        elseif ($changes === []) $body .= '<p>No pending changes to public records.</p>';
-        else {
+        $body .= $this->notice($error);
+        $impact = $this->publicationImpact($collection, $review);
+        if ($review['schema_changed']) {
+            $published = $collection['published'];
+            $body .= '<h2>Public schema changes</h2><dl><dt>Published</dt><dd>' . $this->schemaSummary($published['title'], $published['fields'])
+                . '</dd><dt>Draft</dt><dd>' . $this->schemaSummary($collection['title'], $review['fields']) . '</dd></dl>';
+        }
+        if ($impact !== []) {
+            $body .= '<h2>Affected published pages</h2><ul>';
+            foreach ($impact as $item) {
+                $body .= '<li><a href="' . self::e(\bp_url('/admin/pages/edit/' . rawurlencode($item['slug']))) . '">' . self::e($item['title'])
+                    . '</a> · ' . self::e($item['block'] . ' ' . implode(' ', $item['issues'])) . '</li>';
+            }
+            $body .= '</ul>';
+        }
+        $selective = $review['error'] === '';
+        if (!$selective) $body .= '<p class="bp-notice">' . self::e($review['error']) . '</p>';
+        if ($changes === [] && $review['identifiable']) $body .= '<p>No pending changes to public records.</p>';
+        elseif ($changes !== []) {
             $body .= '<p>' . count($changes) . (count($changes) === 1 ? ' pending record.' : ' pending records.')
-                . ' Choose changes from this page to publish. Other records keep their published values.</p>';
-            $body .= $this->form('publish_selected', $collection) . '<div class="bp-table-wrap"><table class="bp-table bp-collection-review"><thead><tr>'
-                . '<th scope="col">Select</th><th scope="col">Change</th><th scope="col">Published</th><th scope="col">Draft</th></tr></thead><tbody>';
+                . ($selective ? ' Choose changes from this page to publish.' : '') . '</p>';
+            if ($selective) $body .= $this->form('publish_selected', $collection);
+            $body .= '<div class="bp-table-wrap"><table class="bp-table bp-collection-review"><thead><tr>'
+                . ($selective ? '<th scope="col">Select</th>' : '') . '<th scope="col">Change</th><th scope="col">Published</th><th scope="col">Draft</th></tr></thead><tbody>';
             foreach (array_slice($changes, ($page - 1) * 25, 25, true) as $recordId => $change) {
                 $before = $change['before'];
                 $after = $change['after'];
-                $first = array_key_first($review['fields']);
+                $fields = $review['fields'] + ($collection['published']['fields'] ?? []);
+                $first = array_key_first($fields);
                 $label = $after[$first] ?? $before[$first] ?? $recordId;
-                $fields = $review['fields'];
                 if ($before !== null && $after !== null) $fields = array_filter($fields, static fn (string $key): bool => ($before[$key] ?? null) !== ($after[$key] ?? null), ARRAY_FILTER_USE_KEY);
                 $operation = $before === null ? 'Add' : ($after === null ? 'Remove' : 'Update');
-                $body .= '<tr><td><input type="checkbox" name="records[]" value="' . self::e($recordId) . '" aria-label="' . self::e('Select ' . $label) . '"></td>'
-                    . '<th scope="row">' . self::e($label) . '<br><small>' . $operation . (in_array($recordId, $review['latest'], true) ? ' · Latest import' : '') . '</small></th>'
+                $body .= '<tr>';
+                if ($selective) $body .= '<td><input type="checkbox" name="records[]" value="' . self::e($recordId) . '" aria-label="' . self::e('Select ' . $label) . '"></td>';
+                $body .= '<th scope="row">' . self::e($label) . '<br><small>' . $operation . (in_array($recordId, $review['latest'], true) ? ' · Latest import' : '') . '</small></th>'
                     . '<td>' . $this->reviewValues($before, $fields) . '</td><td>' . $this->reviewValues($after, $fields) . '</td></tr>';
             }
-            $body .= '</tbody></table></div>' . AdminLayout::submitButton('Publish selected records', 'check') . '</form>';
+            $body .= '</tbody></table></div>';
+            if ($selective) $body .= AdminLayout::submitButton('Publish selected records', 'check') . '</form>';
             if ($pages > 1) {
                 $body .= '<nav class="bp-form-actions" aria-label="Review pages">';
                 if ($page > 1) $body .= '<a href="' . $this->url($id, ['action' => 'review', 'page' => $page - 1]) . '">Previous</a>';
@@ -266,9 +297,56 @@ final class CollectionController
         }
         if (($review['error'] !== '' || $changes !== []) && ($review['fields'] !== [] || $collection['published'] !== null)) {
             $body .= $this->form('publish', $collection) . '<p>Publishes all pending public records and schema changes.</p>'
+                . ($impact === [] ? '' : '<label class="bp-checkbox-label"><input required type="checkbox" name="confirm_impact" value="' . $this->impactToken($impact) . '"> I reviewed the impact on these pages</label>')
                 . AdminLayout::submitButton('Publish entire draft', 'check', 'class="bp-button bp-button-secondary"') . '</form>';
         }
-        return $this->page('Draft vs. Published', $body);
+        return $this->page('Draft vs. Published', $body, $status);
+    }
+
+    private function schemaSummary(string $title, array $fields): string
+    {
+        $labels = array_map(static function (string $key, array $field): string {
+            $settings = [$field['type']];
+            if ($field['required']) $settings[] = 'required';
+            if ($field['unique']) $settings[] = 'unique';
+            if ($field['choices'] !== []) $settings[] = implode(' / ', $field['choices']);
+            return $field['label'] . ' [' . $key . '] (' . implode(', ', $settings) . ')';
+        }, array_keys($fields), $fields);
+        return self::e($title . ' · ' . ($labels === [] ? 'No public fields' : implode(' · ', $labels)));
+    }
+
+    private function publicationImpact(array $collection, array $review): array
+    {
+        if (!$review['schema_changed']) return [];
+        $pages = new PageRepository($this->config->paths(), new FileStore(), new HtmlContent());
+        $before = $collection['published']['fields'];
+        $impact = [];
+        foreach ($pages->allPublished(false) as $page) {
+            foreach (($page['blocks'] ?? []) as $index => $block) {
+                $blocks = ($block['type'] ?? '') === 'grid' ? ($block['cells'] ?? []) : [$block];
+                foreach ($blocks as $cell => $view) {
+                    if (($view['type'] ?? '') !== 'collection' || ($view['collection'] ?? '') !== $collection['id']) continue;
+                    $issues = array_values(array_diff(CollectionView::fieldIssues($view, $review['fields']), CollectionView::fieldIssues($view, $before)));
+                    $selected = array_filter(explode(',', (string)($view['collection_fields'] ?? '')));
+                    $added = array_diff_key($review['fields'], $before);
+                    if ($selected !== []) $added = array_intersect_key($added, array_fill_keys($selected, true));
+                    if ($added !== []) $issues[] = 'These fields will be displayed (' . implode(', ', array_column($added, 'label')) . ').';
+                    if ($selected === [] && $review['fields'] !== []) {
+                        $removed = array_diff_key($before, $review['fields']);
+                        if ($removed !== []) $issues[] = 'These displayed fields will be removed (' . implode(', ', array_column($removed, 'label')) . ').';
+                    }
+                    if ($issues === []) continue;
+                    $position = 'Block ' . ($index + 1) . (($block['type'] ?? '') === 'grid' ? ', cell ' . ($cell + 1) : '');
+                    $impact[] = ['slug' => $page['slug'], 'title' => $page['title'], 'block' => $position, 'issues' => $issues];
+                }
+            }
+        }
+        return $impact;
+    }
+
+    private function impactToken(array $impact): string
+    {
+        return hash('sha256', json_encode($impact, JSON_THROW_ON_ERROR));
     }
 
     private function reviewValues(?array $values, array $fields): string
@@ -340,7 +418,7 @@ final class CollectionController
         $stage = $this->imports->start($collection, $bytes, $format);
         if ($format !== 'xlsx') return $this->mapping($collection, $stage, 1);
         $body = $this->form('map', $collection) . $this->hidden('token', $stage['token']) . '<label>Worksheet<select name="sheet">' . $this->options($stage['sheets'], '') . '</select></label>' . AdminLayout::submitButton('Map columns', 'arrow-right') . '</form>';
-        return $this->importPage($collection, 'Choose worksheet', $body);
+        return $this->importPage($collection, 'Choose worksheet', $body . $this->cancelImportForm($collection, $stage));
     }
 
     private function importStep(array $collection, Request $request, string $action): Response
@@ -348,25 +426,35 @@ final class CollectionController
         $stage = $this->imports->read($collection, $request->input('token'));
         $sheet = (int)$request->input('sheet', (string)($stage['sheet'] ?? 1));
         if ($action === 'map') return $this->mapping($collection, $stage, $sheet);
-        if ($action === 'apply_import' && !isset($stage['mapping'], $stage['sheet'], $stage['match'])) throw new InvalidArgumentException('Review the import before applying it.');
-        $table = CollectionImport::table($stage, $action === 'apply_import' ? $stage['sheet'] : $sheet);
-        $mapping = $action === 'apply_import' ? $stage['mapping'] : (array)($request->post['mapping'] ?? []);
-        $match = $action === 'apply_import' ? $stage['match'] : $request->input('match');
+        $prepared = $action === 'apply_import' || $action === 'import_errors';
+        if ($prepared && !isset($stage['mapping'], $stage['sheet'], $stage['match'])) throw new InvalidArgumentException('Review the import before continuing.');
+        $table = CollectionImport::table($stage, $prepared ? $stage['sheet'] : $sheet);
+        $mapping = $prepared ? $stage['mapping'] : (array)($request->post['mapping'] ?? []);
+        $match = $prepared ? $stage['match'] : $request->input('match');
         $plan = CollectionImport::plan($collection, $table, $mapping, $match);
+        if ($action === 'import_errors') {
+            if ($plan['errors'] === []) throw new InvalidArgumentException('This preview has no errors.');
+            return $this->download(CollectionSpreadsheet::errorReport($plan['errors']), 'csv', $collection['id'] . '-import-errors');
+        }
         if ($action === 'apply_import') {
             if ($plan['errors'] !== [] || $plan['changes'] === []) throw new InvalidArgumentException('This import has no valid changes to apply.');
-            $this->collections->applyBatch($collection['id'], $stage['revision'], $plan['changes']);
-            try { $this->imports->clear($stage['token']); }
-            catch (RuntimeException) { error_log('Press could not clear a completed collection import.'); }
+            $this->imports->apply($stage['token'], fn () => $this->collections->applyBatch($collection['id'], $stage['revision'], $plan['changes']));
             return $this->saved($collection['id'], 'imported', ['added' => $plan['adds'], 'updated' => $plan['updates']]);
         }
         $stage = $this->imports->prepare($stage, $sheet, $mapping, $match);
+        if ($plan['errors'] === []) {
+            try { $this->imports->rememberMapping($stage, $table['headers']); }
+            catch (RuntimeException) { error_log('Press could not remember a collection import mapping.'); }
+        }
         $body = '<p>' . $plan['adds'] . ' to add · ' . $plan['updates'] . ' to update · ' . $plan['unchanged'] . ' unchanged</p>';
         $body .= $this->form('map', $collection) . $this->hidden('token', $stage['token']) . $this->hidden('sheet', (string)$sheet) . '<button class="bp-button bp-button-secondary">Back to mapping</button></form>';
+        $body .= $this->cancelImportForm($collection, $stage);
         if ($plan['errors'] !== []) {
             $body .= '<p class="bp-error" role="alert">Resolve ' . count($plan['errors']) . ' errors before importing. Showing up to 30.</p><ul>';
             foreach (array_slice($plan['errors'], 0, 30, true) as $line => $message) $body .= '<li>' . ($line ? 'Row ' . $line . ' — ' : '') . self::e($message) . '</li>';
-            return $this->importPage($collection, 'Import preview', $body . '</ul>', 422);
+            $body .= '</ul>' . $this->form('import_errors', $collection) . $this->hidden('token', $stage['token'])
+                . AdminLayout::submitButton('Download all row errors', 'download', 'class="bp-button bp-button-secondary"') . '</form>';
+            return $this->importPage($collection, 'Import preview', $body, 422);
         }
         if ($plan['changes'] === []) return $this->importPage($collection, 'Import preview', $body . '<p>No changes to apply.</p>');
         $body .= '<h2>Sample changes</h2><div class="bp-table-wrap"><table class="bp-table"><thead><tr><th scope="col">Row</th><th scope="col">Action</th>';
@@ -387,15 +475,27 @@ final class CollectionController
         $labels = ['_record_id' => 'Record ID (for matching)'] + array_combine(array_keys($collection['fields']), array_column($collection['fields'], 'label'));
         $match = ['' => 'Add new records only', '_record_id' => 'Record ID'];
         foreach ($collection['fields'] as $key => $field) if ($field['unique']) $match[$key] = $field['label'];
+        $previous = [];
+        $sameSheet = ($stage['sheet'] ?? null) === $sheet;
+        try { $previous = $sameSheet ? $stage : $this->imports->rememberedMapping($stage, $table['headers']); }
+        catch (RuntimeException) { error_log('Press could not read a remembered collection import mapping.'); }
+        $savedMapping = $previous['mapping'] ?? [];
+        $savedMatch = $previous['match'] ?? null;
+        $recordIdColumn = array_search('_record_id', array_map(static fn (string $label): string => strtolower(trim($label)), $table['headers']), true);
+        if (!$sameSheet && $recordIdColumn !== false) {
+            $savedMatch = '_record_id';
+            $savedMapping[$recordIdColumn] = '_record_id';
+        } elseif ($savedMatch === null || !isset($match[$savedMatch]) || ($savedMatch !== '' && !in_array($savedMatch, $savedMapping, true))) {
+            $savedMatch = '';
+        }
         $body = '<p>Map source columns to collection fields. During an update, unmapped fields keep their existing values and mapped blank cells clear optional values.</p>';
         $body .= $this->form('inspect', $collection) . $this->hidden('token', $stage['token']) . $this->hidden('sheet', (string)$sheet)
-            . '<label>Match existing records by<select name="match">' . $this->options($match, $stage['match'] ?? '') . '</select></label><fieldset class="bp-collection-fieldset"><legend>Column mapping</legend><div class="bp-form-grid">';
+            . '<label>Match existing records by<select name="match">' . $this->options($match, $savedMatch) . '</select></label><fieldset class="bp-collection-fieldset"><legend>Column mapping</legend><div class="bp-form-grid">';
         $used = [];
-        $savedMapping = ($stage['sheet'] ?? null) === $sheet ? $stage['mapping'] : [];
         foreach ($table['headers'] as $index => $label) {
             $candidate = strtolower(trim($label));
             $selected = $savedMapping[$index] ?? (isset($labels[$candidate]) ? $candidate : array_search($label, $labels, true));
-            if (!is_string($selected) || isset($used[$selected])) $selected = '';
+            if (!is_string($selected) || !isset($labels[$selected]) || isset($used[$selected])) $selected = '';
             elseif ($selected !== '') $used[$selected] = true;
             $body .= '<label>' . self::e($label) . ' <span class="bp-field-help">Column ' . ($index + 1) . '</span><select name="mapping[' . $index . ']">' . $this->options(['' => 'Skip'] + $labels, $selected) . '</select></label>';
         }
@@ -403,7 +503,13 @@ final class CollectionController
         if ($stage['format'] === 'xlsx' && count($stage['sheets']) > 1) {
             $body .= $this->form('map', $collection) . $this->hidden('token', $stage['token']) . '<label>Switch worksheet<select name="sheet">' . $this->options($stage['sheets'], (string)$sheet) . '</select></label><button class="bp-button bp-button-secondary">Load worksheet</button></form>';
         }
-        return $this->importPage($collection, 'Map columns', $body);
+        return $this->importPage($collection, 'Map columns', $body . $this->cancelImportForm($collection, $stage));
+    }
+
+    private function cancelImportForm(array $collection, array $stage): string
+    {
+        return $this->form('cancel_import', $collection) . $this->hidden('token', $stage['token'])
+            . '<button class="bp-button bp-button-secondary">Cancel import</button></form>';
     }
 
     private function preview(array $collection, string $layout): Response
@@ -418,13 +524,33 @@ final class CollectionController
         return $this->page('Preview draft', $body . ($markup ?: '<p class="bp-notice">Mark at least one field public to preview this collection.</p>'));
     }
 
-    private function export(array $collection, string $format): Response
+    private function exportForm(array $collection): string
+    {
+        $scopes = ['active' => 'Active draft records', 'all' => 'All draft records including archived'];
+        if (!empty($collection['published']['fields'])) $scopes['published'] = 'Published snapshot';
+        $formats = ['csv' => 'CSV'];
+        if (RuntimeCapabilities::available('collection_xlsx')) $formats['xlsx'] = 'XLSX';
+        return '<details><summary>Export records</summary><form method="get" action="' . $this->url() . '" class="bp-collection-filters">'
+            . $this->hidden('id', $collection['id']) . $this->hidden('action', 'export')
+            . '<label>Data<select name="scope">' . $this->options($scopes, 'active') . '</select></label>'
+            . '<label>Format<select name="format">' . $this->options($formats, 'csv') . '</select></label>'
+            . AdminLayout::submitButton('Download', 'download') . '</form><p class="bp-field-help">Draft exports include private fields and Record IDs. Published exports include only published fields and records.</p></details>';
+    }
+
+    private function export(array $collection, string $format, string $scope): Response
     {
         if (!in_array($format, ['csv', 'xlsx'], true)) throw new InvalidArgumentException('Choose CSV or XLSX export.');
-        $bytes = CollectionSpreadsheet::export($collection, $format);
-        $this->audit->record($this->user['username'], 'collection.export', $collection['id'], '', 'success', ['format' => $format]);
+        if (!in_array($scope, ['active', 'all', 'published'], true)) throw new InvalidArgumentException('Choose what to export.');
+        if ($scope === 'published' && empty($collection['published']['fields'])) throw new InvalidArgumentException('Publish at least one public field before exporting the published snapshot.');
+        $bytes = CollectionSpreadsheet::export($collection, $format, $scope);
+        $this->audit->record($this->user['username'], 'collection.export', $collection['id'], '', 'success', ['format' => $format, 'scope' => $scope]);
+        return $this->download($bytes, $format, $collection['id'] . ($scope === 'active' ? '' : '-' . $scope));
+    }
+
+    private function download(string $bytes, string $format, string $filename): Response
+    {
         return Response::body($bytes, $format === 'csv' ? 'text/csv; charset=UTF-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-            ->withHeader('Content-Disposition', 'attachment; filename="' . $collection['id'] . '.' . $format . '"')->withHeader('X-Content-Type-Options', 'nosniff')->withHeader('Cache-Control', 'private, no-store');
+            ->withHeader('Content-Disposition', 'attachment; filename="' . $filename . '.' . $format . '"')->withHeader('X-Content-Type-Options', 'nosniff')->withHeader('Cache-Control', 'private, no-store');
     }
 
     private function delimiter(string $value): string
