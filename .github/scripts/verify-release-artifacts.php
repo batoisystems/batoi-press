@@ -193,6 +193,7 @@ function requiredEntries(): array
         'radpress/autoload.php',
         'radpress/admin/CollectionController.php',
         'radpress/config/update.json',
+        'radpress/updates/deploy-theme.php',
         'radpress/theme/default/partials/collection.php',
         'radpress/vendor/openspout/openspout/src/Reader/XLSX/Reader.php',
         'radpress/vendor/openspout/openspout/src/Writer/XLSX/Writer.php',
@@ -268,6 +269,7 @@ function allowedManifestTargetPrefixes(): array
 
 function isExcludedEntry(string $entry): bool
 {
+    if ($entry === 'radpress/config/theme-deployment.json' || preg_match('#^radpress/theme/(?:press-deploy-|\.install-|\.rollback-)#', $entry) === 1) return true;
     if (str_starts_with($entry, 'radpress/app/plugins/') || str_starts_with($entry, 'radpress/content/forms/') || str_starts_with($entry, 'radpress/content/collections/')) return true;
     if (str_ends_with($entry, '.json.lock') || in_array(basename($entry), ['setup.lock','disabled.lock'], true) || str_contains(basename($entry), '.tmp-')) return true;
     if ($entry === 'radpress/tests' || str_starts_with($entry, 'radpress/tests/')) return true;
@@ -305,6 +307,7 @@ function excludedPrefixes(): array
         'radpress/data/forms/',
         'radpress/data/commerce/',
         'radpress/data/editor-recovery/',
+        'radpress/data/theme-deployments/',
         'radpress/data/plugins/',
         'radpress/data/tmp/',
         'radpress/data/versions/',

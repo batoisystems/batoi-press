@@ -14,11 +14,11 @@ use Batoi\Press\Core\Response;
 use Batoi\Press\Core\Theme;
 use Batoi\Press\Core\ThemeCompatibilityInspector;
 use Batoi\Press\Core\ThemeManager;
+use Batoi\Press\Core\ThemeInstaller;
 use Batoi\Press\Core\ThemePartial;
 use Batoi\Press\Security\Csrf;
 use Batoi\Press\Security\UploadGuard;
 use RuntimeException;
-use ZipArchive;
 
 final class ThemeTemplateController
 {
@@ -42,20 +42,6 @@ final class ThemeTemplateController
         'theme-js' => ['label' => 'Theme JavaScript', 'file' => 'assets/js/theme.js', 'type' => 'js', 'description' => 'Theme-owned public interactions and progressive enhancement.'],
     ];
 
-    private const REQUIRED_THEME_FILES = [
-        'theme.json',
-        'layouts/base.php',
-        'layouts/page.php',
-        'layouts/post.php',
-        'layouts/blog.php',
-        'layouts/archive.php',
-        'layouts/404.php',
-    ];
-
-    private const UPLOAD_EXTENSIONS = ['php', 'json', 'css', 'js', 'mjs', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'map', 'txt', 'md'];
-    private const MAX_THEME_FILES = 500;
-    private const MAX_THEME_FILE_BYTES = 5242880;
-    private const MAX_THEME_EXTRACTED_BYTES = 52428800;
     private array $collectionTemplates = [];
 
     public function __construct(
@@ -74,7 +60,10 @@ final class ThemeTemplateController
         }
 
         $active = $this->activeTheme();
-        $actions = AdminLayout::buttonLink('Edit active theme', '/admin/theme-templates', 'code', true) . AdminLayout::buttonLink('View site', '/', 'site', true);
+        $actions = AdminLayout::buttonLink('View site', '/', 'site', true);
+        if (!str_starts_with($active, ThemeInstaller::DEPLOYMENT_PREFIX)) {
+            $actions = AdminLayout::buttonLink('Edit active theme', '/admin/theme-templates', 'code', true) . $actions;
+        }
         if (($this->user['role'] ?? '') === 'owner') $actions = AdminLayout::buttonLink('Create UIF theme', '/admin/themes/uif-kit', 'plus') . $actions;
         $body = AdminLayout::pageHeader('Themes', 'Manage installed themes, inspect uploaded packages, and activate only reviewed Press themes.', $actions);
         $body .= AdminLayout::section('Theme operations', $this->themeOperations(), 'Every upload is inspected without executing its source. Compatible themes install inactive; other packages receive a conversion report.');
@@ -83,6 +72,7 @@ final class ThemeTemplateController
         foreach ($this->themesList() as $theme) {
             $slug = (string)$theme['slug'];
             $isActive = $slug === $active;
+            $managed = str_starts_with($slug, ThemeInstaller::DEPLOYMENT_PREFIX);
             $cards .= '<section class="bp-admin-action-card' . ($isActive ? ' is-active-theme' : '') . '"' . ($isActive ? ' aria-label="Active theme"' : '') . '>';
             $cards .= '<em>' . AdminLayout::icon($isActive ? 'check' : 'code') . '</em>';
             $cards .= '<strong>' . $this->e((string)$theme['name']) . '</strong>';
@@ -92,6 +82,10 @@ final class ThemeTemplateController
                 $cards .= '<span class="bp-error">' . $this->e(implode(' ', (array)$theme['errors'])) . '</span>';
             }
             $cards .= '<div class="bp-uif-toolbar">';
+            if ($managed) {
+                $cards .= '<span>Signed deployment</span>' . AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true) . '</div></section>';
+                continue;
+            }
             $cards .= AdminLayout::buttonLink('Edit', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true);
             $cards .= AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true);
             $cards .= '<form method="post" action="/admin/themes/duplicate" class="bp-inline-form bp-theme-copy-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '"><input type="text" name="name" aria-label="Duplicated theme name" placeholder="Copy name" required>' . AdminLayout::submitButton('Duplicate', 'copy') . '</form>';
@@ -124,6 +118,7 @@ final class ThemeTemplateController
         }
 
         $theme = $this->sanitizeSlug($request->input('theme'));
+        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
         if ($theme === '' || !$this->themeExists($theme)) {
             return Response::html($this->layout('Themes', '<p class="bp-error">Theme not found.</p><p>' . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true) . '</p>'), 404);
         }
@@ -173,7 +168,7 @@ final class ThemeTemplateController
                 );
                 return Response::html($this->layout('Theme Compatibility', $this->compatibilityReport($report)), 422);
             }
-            $slug = $this->installThemeZip((string)$file['tmp_name'], (string)$file['name']);
+            $slug = (new ThemeInstaller($this->config->paths(), $this->files))->install((string)$file['tmp_name'], (string)$file['name']);
         } catch (RuntimeException $exception) {
             return Response::html($this->layout('Themes', '<p class="bp-error">' . $this->e($exception->getMessage()) . '</p><p>' . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true) . '</p>'), 400);
         }
@@ -193,11 +188,12 @@ final class ThemeTemplateController
         $sourceSlug = $this->sanitizeSlug($request->input('theme'));
         $name = trim($request->input('name'));
         $slug = $this->sanitizeSlug($name);
+        if (str_starts_with($slug, ThemeInstaller::DEPLOYMENT_PREFIX) || str_starts_with($sourceSlug, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
         if ($sourceSlug === '' || !$this->themeExists($sourceSlug) || $slug === '' || is_dir($this->config->paths()->themePath($slug))) {
             return Response::html($this->layout('Themes', '<p class="bp-error">Choose a unique name for the duplicated theme.</p>'), 400);
         }
         $target = $this->config->paths()->themePath($slug);
-        $this->copyDirectory($this->config->paths()->themePath($sourceSlug), $target);
+        (new ThemeInstaller($this->config->paths(), $this->files))->copyDirectory($this->config->paths()->themePath($sourceSlug), $target);
         $manifest = $this->files->readJson($target . '/theme.json');
         $manifest['name'] = $name;
         $manifest['slug'] = $slug;
@@ -212,6 +208,14 @@ final class ThemeTemplateController
             return $blocked;
         }
 
+        $requestedTheme = $this->sanitizeSlug($theme);
+        if (str_starts_with($requestedTheme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
+            try {
+                (new \Batoi\Press\Application\ThemeDeployment($this->config, $this->files))->checkStaged($requestedTheme);
+            } catch (RuntimeException | \JsonException $exception) {
+                return Response::html($this->layout('Theme Preview', '<p class="bp-error">Unable to verify this staged theme for preview.</p>'), 409);
+            }
+        }
         $theme = $this->resolveTheme($theme);
         $site = $this->config->site();
         $site['theme'] = $theme;
@@ -301,6 +305,11 @@ final class ThemeTemplateController
         }
 
         $theme = $this->resolveTheme($theme);
+        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
+            $body = AdminLayout::pageHeader('Theme Templates', 'Manage this signed theme through the server deployment workflow.', AdminLayout::buttonLink('Themes', '/admin/themes', 'back', true));
+            $body .= AdminLayout::buttonLink('Preview theme', '/admin/themes/preview/' . rawurlencode($theme) . '?layout=home', 'site', true);
+            return Response::html($this->layout('Theme Templates', $body));
+        }
         $body = AdminLayout::pageHeader(
             'Theme Templates',
             'Edit approved source files for the selected theme.',
@@ -329,6 +338,7 @@ final class ThemeTemplateController
         }
 
         [$theme, $key] = $this->parseTarget($target);
+        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
         try {
             $template = $this->template($theme, $key);
         } catch (RuntimeException $exception) {
@@ -426,6 +436,7 @@ final class ThemeTemplateController
         }
 
         $theme = $this->resolveTheme($request->input('theme'));
+        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
         $key = $request->input('template');
         try {
             $template = $this->template($theme, $key);
@@ -476,6 +487,7 @@ final class ThemeTemplateController
         }
 
         $theme = $this->resolveTheme($request->input('theme'));
+        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
         $key = $request->input('template');
         $snapshot = $request->input('snapshot');
         try {
@@ -494,6 +506,11 @@ final class ThemeTemplateController
 
         $this->audit->record((string)($this->user['username'] ?? 'admin'), 'theme.template.restored', $theme . ':' . $key, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
         return Response::redirect('/admin/theme-templates/edit/' . rawurlencode($theme) . '/' . rawurlencode($key));
+    }
+
+    private function deploymentManaged(): Response
+    {
+        return Response::html('<p class="bp-error">Use the server-side signed theme deployment workflow for this theme.</p>', 409);
     }
 
     private function themesList(): array
@@ -549,219 +566,6 @@ final class ThemeTemplateController
             . '.bp-preview-banner nav{align-items:center;display:flex;flex-wrap:wrap;gap:4px}.bp-preview-banner nav a{background:transparent;border-color:transparent;color:#cbd5e1;margin:0;padding:5px 7px}.bp-preview-banner nav a.is-current{background:rgba(255,255,255,.14);color:#fff}'
             . '.bp-preview-banner a:hover{background:#e6f4ff;color:#07497c}'
             . '@media(max-width:720px){.bp-preview-banner-inner{align-items:flex-start;flex-direction:column;gap:6px}.bp-preview-banner a{margin-left:0}}';
-    }
-
-    private function installThemeZip(string $uploadPath, string $originalName): string
-    {
-        if (!class_exists(ZipArchive::class)) {
-            throw new RuntimeException('Theme uploads require the PHP Zip extension.');
-        }
-
-        $zip = new ZipArchive();
-        if ($zip->open($uploadPath) !== true) {
-            throw new RuntimeException('Unable to open theme ZIP.');
-        }
-        $zipOpen = true;
-
-        $tmp = $this->config->paths()->dataPath('tmp/theme-upload-' . bin2hex(random_bytes(4)));
-        if (!is_dir($tmp) && !mkdir($tmp, 0775, true) && !is_dir($tmp)) {
-            $zip->close();
-            throw new RuntimeException('Unable to prepare theme upload workspace.');
-        }
-
-        try {
-            if ($zip->numFiles < 1 || $zip->numFiles > self::MAX_THEME_FILES) {
-                throw new RuntimeException('Theme ZIP contains too many files.');
-            }
-            $seen = [];
-            $totalBytes = 0;
-            for ($i = 0; $i < $zip->numFiles; $i++) {
-                $name = (string)$zip->getNameIndex($i);
-                if ($this->isMacMetadata($name)) {
-                    continue;
-                }
-                $normalized = $this->validateZipEntry($name);
-                if (isset($seen[$normalized])) {
-                    throw new RuntimeException('Theme ZIP contains a duplicate path: ' . $normalized);
-                }
-                $seen[$normalized] = true;
-                $stat = $zip->statIndex($i);
-                $entryBytes = (int)($stat['size'] ?? 0);
-                if ($entryBytes > self::MAX_THEME_FILE_BYTES) {
-                    throw new RuntimeException('Theme ZIP entry is too large: ' . $normalized);
-                }
-                $totalBytes += $entryBytes;
-                if ($totalBytes > self::MAX_THEME_EXTRACTED_BYTES) {
-                    throw new RuntimeException('Theme ZIP extracted size is too large.');
-                }
-                $opsys = 0;
-                $attributes = 0;
-                $zip->getExternalAttributesIndex($i, $opsys, $attributes);
-                if (($attributes & 0xF0000000) === 0xA0000000) {
-                    throw new RuntimeException('Theme ZIP cannot contain symbolic links.');
-                }
-                if (isset($stat['encryption_method']) && (int)$stat['encryption_method'] !== 0) {
-                    throw new RuntimeException('Theme ZIP cannot contain encrypted entries.');
-                }
-                if (str_ends_with($name, '/')) {
-                    continue;
-                }
-                $target = $tmp . '/' . $normalized;
-                $dir = dirname($target);
-                if (!is_dir($dir)) {
-                    mkdir($dir, 0775, true);
-                }
-                $contents = $zip->getFromIndex($i);
-                if ($contents === false) {
-                    throw new RuntimeException('Unable to read ZIP entry: ' . $name);
-                }
-                $this->files->write($target, $contents);
-            }
-            $zip->close();
-            $zipOpen = false;
-
-            $source = $this->locateThemeRoot($tmp);
-            $this->validateThemeRoot($source);
-            $slug = $this->themeSlugFromUpload($source, $originalName);
-            $target = $this->config->paths()->themePath($slug);
-            $staging = $this->config->paths()->themePath('.install-' . $slug . '-' . bin2hex(random_bytes(3)));
-            $this->copyDirectory($source, $staging);
-            if (is_dir($target)) {
-                $backup = $this->config->paths()->dataPath('versions/theme-packages/' . $slug . '/' . date('Ymd-His'));
-                $this->copyDirectory($target, $backup);
-                $rollback = $this->config->paths()->themePath('.rollback-' . $slug . '-' . bin2hex(random_bytes(3)));
-                if (!rename($target, $rollback)) {
-                    $this->removeDirectory($staging);
-                    throw new RuntimeException('Unable to prepare the existing theme for upgrade.');
-                }
-                if (!rename($staging, $target)) {
-                    rename($rollback, $target);
-                    $this->removeDirectory($staging);
-                    throw new RuntimeException('Unable to publish the validated theme upgrade.');
-                }
-                $this->removeDirectory($rollback);
-            } elseif (!rename($staging, $target)) {
-                $this->removeDirectory($staging);
-                throw new RuntimeException('Unable to publish the validated theme.');
-            }
-        } finally {
-            if (($zipOpen ?? false) && isset($zip) && $zip instanceof ZipArchive) {
-                $zip->close();
-            }
-            $this->removeDirectory($tmp);
-        }
-
-        return $slug;
-    }
-
-    private function isMacMetadata(string $name): bool
-    {
-        $normalized = str_replace('\\', '/', $name);
-        return str_starts_with($normalized, '__MACOSX/') || basename($normalized) === '.DS_Store' || str_starts_with(basename($normalized), '._');
-    }
-
-    private function validateZipEntry(string $name): string
-    {
-        $normalized = str_replace('\\', '/', $name);
-        if ($normalized === '' || str_starts_with($normalized, '/') || preg_match('/^[a-z]:/i', $normalized) === 1 || preg_match('/[\x00-\x1f\x7f]/', $normalized) === 1) {
-            throw new RuntimeException('Theme ZIP contains an unsafe path.');
-        }
-        foreach (explode('/', rtrim($normalized, '/')) as $segment) {
-            if ($segment === '' || $segment === '.' || $segment === '..') {
-                throw new RuntimeException('Theme ZIP contains an unsafe path.');
-            }
-        }
-        if (str_ends_with($normalized, '/')) {
-            return $normalized;
-        }
-        $extension = strtolower(pathinfo($normalized, PATHINFO_EXTENSION));
-        if (!in_array($extension, self::UPLOAD_EXTENSIONS, true)) {
-            throw new RuntimeException('Theme ZIP contains an unsupported file type: ' . $extension);
-        }
-        $relative = preg_replace('#^[^/]+/(?=partials/blocks/)#', '', $normalized);
-        if ($extension === 'php' && preg_match('#(?:^|/)(?:layouts|partials)/[^/]+\.php$#', $normalized) !== 1
-            && !in_array($relative, ThemePartial::FILES, true)) {
-            throw new RuntimeException('Theme PHP files are restricted to layouts and partials.');
-        }
-        return $normalized;
-    }
-
-    private function locateThemeRoot(string $tmp): string
-    {
-        if (is_file($tmp . '/theme.json')) {
-            return $tmp;
-        }
-
-        $children = array_values(array_filter(glob($tmp . '/*') ?: [], 'is_dir'));
-        $matches = array_values(array_filter($children, static fn (string $dir): bool => is_file($dir . '/theme.json')));
-        if (count($matches) !== 1) {
-            throw new RuntimeException('Theme ZIP must contain one theme root with theme.json.');
-        }
-        return $matches[0];
-    }
-
-    private function validateThemeRoot(string $source): void
-    {
-        foreach (self::REQUIRED_THEME_FILES as $file) {
-            if (!is_file($source . '/' . $file)) {
-                throw new RuntimeException('Theme ZIP is missing required file: ' . $file);
-            }
-        }
-        $manifest = $this->files->readJson($source . '/theme.json');
-        $slug = $this->sanitizeSlug((string)($manifest['slug'] ?? $manifest['name'] ?? 'theme'));
-        $normalized = (new ThemeManager($this->config->paths(), $this->files))->normalizeManifest($slug, $manifest);
-        foreach (['styles', 'scripts'] as $group) {
-            foreach ($normalized['assets'][$group] as $entry) {
-                if (!is_file($source . '/assets/' . (string)$entry['file'])) {
-                    throw new RuntimeException('Theme ZIP is missing declared asset: assets/' . (string)$entry['file']);
-                }
-            }
-        }
-    }
-
-    private function themeSlugFromUpload(string $source, string $originalName): string
-    {
-        $manifest = $this->files->readJson($source . '/theme.json');
-        $base = (string)($manifest['slug'] ?? $manifest['name'] ?? pathinfo($originalName, PATHINFO_FILENAME));
-        $slug = $this->sanitizeSlug($base);
-        if ($slug === '' || $slug === 'default') {
-            $slug = 'theme-' . date('Ymd-His');
-        }
-        return $slug;
-    }
-
-    private function copyDirectory(string $source, string $target): void
-    {
-        if (!is_dir($target)) {
-            mkdir($target, 0775, true);
-        }
-        foreach (scandir($source) ?: [] as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-            $from = $source . '/' . $entry;
-            $to = $target . '/' . $entry;
-            if (is_dir($from)) {
-                $this->copyDirectory($from, $to);
-                continue;
-            }
-            $this->files->write($to, $this->files->read($from));
-        }
-    }
-
-    private function removeDirectory(string $dir): void
-    {
-        if (!is_dir($dir)) {
-            return;
-        }
-        foreach (scandir($dir) ?: [] as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-            $path = $dir . '/' . $entry;
-            is_dir($path) ? $this->removeDirectory($path) : unlink($path);
-        }
-        rmdir($dir);
     }
 
     private function codeEditor(string $source, string $type): string
@@ -829,8 +633,8 @@ final class ThemeTemplateController
             $handoff = '<ol><li>In Batoi Build, select a <strong>Batoi Press App</strong> and open <strong>Press Theme Converter</strong>.</li>'
                 . '<li>Under <strong>Start Conversion</strong>, upload the original ZIP. Save the JSON below as <code>compatibility-report.json</code> and upload it in the matching field. Build checks the ZIP against the report’s SHA-256.</li>'
                 . '<li>Run inspection and conversion, review the quality checks, and have an authorized reviewer approve and sign the result. Download the generated ZIP and its detached signature envelope.</li>'
-                . '<li>Have the installation owner verify the envelope and package digest against the trusted Build signing key before uploading the generated ZIP in <strong>Themes → Inspect and Upload</strong>. Preview the inactive theme before activation.</li></ol>'
-                . '<p>This upload form inspects the native ZIP structure. Signature-envelope verification takes place separately. If Build conversion or signing is unavailable, a theme developer can port the presentation into a copy of the bundled default theme and review it on a test installation.</p>'
+                . '<li>Ask the installation owner to stage the signed ZIP and envelope with <code>php radpress/updates/deploy-theme.php stage</code>. Choose a versioned conversion name beginning with <code>press-deploy-</code> before signing. Review the inactive theme in Preview before activation.</li></ol>'
+                . '<p>If Build conversion or signing is unavailable, a theme developer can port the presentation into a copy of the bundled default theme and review it on a test installation.</p>'
                 . '<p><a class="bp-button" href="https://www.batoi.com/platform/build" target="_blank" rel="noopener noreferrer">Open Batoi Platform Build</a></p>';
             $body .= AdminLayout::section('Convert the original ZIP', $handoff, 'The conversion starts in your selected Build App. Keep the exact source ZIP and its compatibility report.');
         }

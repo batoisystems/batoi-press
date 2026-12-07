@@ -85,6 +85,9 @@ final class SafeHtml
     {
         $attributes = self::galleryAttributes($element);
         $tag = strtolower($element->tagName);
+        if (in_array($tag, ['table','th','td'], true)) {
+            $attributes += self::tableAttributes($element, $tag);
+        }
         $icon = $element->getAttribute('data-uif-icon');
         if (in_array($tag, ['span', 'i'], true) && preg_match('/^[a-z][a-z0-9-]{0,63}$/D', $icon)) {
             $attributes['data-uif-icon'] = $icon;
@@ -96,6 +99,10 @@ final class SafeHtml
             if (preg_match('/^[1-9]\d{0,2}$/D', $size) && (int)$size <= 256) $attributes['data-uif-icon-size'] = $size;
             $hidden = $element->getAttribute('data-uif-icon-hidden');
             if (in_array($hidden, ['true', 'false'], true)) $attributes['data-uif-icon-hidden'] = $hidden;
+        }
+        if ($element->getAttribute('data-uif') === 'typed-text'
+            && in_array($tag, ['span','strong','b','em','i','p','div','h1','h2','h3','h4','h5','h6'], true)) {
+            return $attributes + self::typedTextAttributes($element);
         }
 
         $root = $element;
@@ -151,6 +158,65 @@ final class SafeHtml
                 $attributes['data-uif-role'] = 'panel';
                 if ($root->getAttribute('data-uif-state') !== 'expanded') $attributes['hidden'] = '';
             }
+        }
+        return $attributes;
+    }
+
+    private static function typedTextAttributes(\DOMElement $element): array
+    {
+        $attributes = ['data-uif' => 'typed-text'];
+        $strings = $element->getAttribute('data-uif-strings');
+        if ($strings !== '' && strlen($strings) <= 8192) {
+            $phrases = json_decode($strings, false, 3);
+            if (is_array($phrases) && count($phrases) <= 100 && count(array_filter($phrases, 'is_string')) === count($phrases)) {
+                $attributes['data-uif-strings'] = $strings;
+            }
+        }
+        foreach (['type-speed', 'delete-speed', 'pause', 'start-delay'] as $option) {
+            $name = 'data-uif-' . $option;
+            $value = $element->getAttribute($name);
+            if (preg_match('/^(?:0|[1-9]\d{0,5})$/D', $value) && (int)$value <= 300000) $attributes[$name] = $value;
+        }
+        $loop = $element->getAttribute('data-uif-loop');
+        if (in_array($loop, ['true', 'false'], true)) $attributes['data-uif-loop'] = $loop;
+        return $attributes;
+    }
+
+    /** Preserve local table presentation and sorting. Remote and action controls are excluded. */
+    private static function tableAttributes(\DOMElement $element, string $tag): array
+    {
+        $attributes = [];
+        if ($tag === 'table') {
+            $striped = $element->getAttribute('data-uif-striped');
+            if (in_array($striped, ['true', 'false'], true)) $attributes['data-uif-striped'] = $striped;
+            if ($element->getAttribute('data-uif') !== 'table') return $attributes;
+            $attributes['data-uif'] = 'table';
+            $options = [
+                'mode' => ['local'],
+                'responsive' => ['scroll', 'priority', 'stack'],
+                'resizable' => ['true', 'false'],
+                'direction' => ['asc', 'desc'],
+            ];
+        } else {
+            $table = $element->parentNode;
+            while ($table instanceof \DOMElement && strtolower($table->tagName) !== 'table') $table = $table->parentNode;
+            if (!$table instanceof \DOMElement || $table->getAttribute('data-uif') !== 'table') return $attributes;
+            $options = ['hide' => ['sm', 'md']];
+            if ($tag === 'th') {
+                $options['type'] = ['text', 'number', 'date', 'currency', 'status'];
+                $options['priority'] = ['1', '2', '3', '4', '5'];
+                $label = $element->getAttribute('data-uif-label');
+                if ($label !== '' && strlen($label) <= 256) $attributes['data-uif-label'] = $label;
+            }
+        }
+        foreach ($options as $option => $allowed) {
+            $name = 'data-uif-' . $option;
+            $value = $element->getAttribute($name);
+            if (in_array($value, $allowed, true)) $attributes[$name] = $value;
+        }
+        if ($tag !== 'td' && $element->hasAttribute('data-uif-sort')) {
+            $sort = $element->getAttribute('data-uif-sort');
+            if (preg_match('/^[a-z0-9_-]{0,64}$/iD', $sort)) $attributes['data-uif-sort'] = $sort;
         }
         return $attributes;
     }

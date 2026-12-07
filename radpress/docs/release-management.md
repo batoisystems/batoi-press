@@ -69,6 +69,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- `4.6.0` adds signed theme deployment with preview and rollback and preserves supported UIF Typed Text and table attributes on save. See the [4.6.0 release notes](releases/v4.6.0.md).
+
 - `4.5.0` improves Data Collections imports, publication review, exports, and public directory controls, and bundles Batoi UIF 4.1.0. See the [4.5.0 release notes](releases/v4.5.0.md).
 
 - `4.4.1` makes post taxonomy choices explicit and shows the active stage and installed version during one-click upgrades. See the [4.4.1 release notes](releases/v4.4.1.md).

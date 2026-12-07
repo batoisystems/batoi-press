@@ -72,6 +72,29 @@ try {
     $safe = $html->sanitize($hostile);
     presentationCheck(!preg_match('/onclick=|<script|data-uif-(?:url|options|step|items-per-slide|method|action|slide-to)=|data-uif="(?:ajax|route)"|data-uif-icon-(?:title|size|class|hidden|mounted)=|\.\.\/evil|data-uif-state="delete"/', $safe), 'Presentation support admitted active or invalid attributes.');
     presentationCheck(!str_contains($safe, '<span data-uif-role='), 'Roles outside a supported widget must stay filtered.');
+
+    $source = <<<'HTML'
+<p>Build interfaces that are <strong data-uif="typed-text" data-uif-strings='["server-rendered.","mobile-ready.","R&amp;D &lt;tests&gt;"]' data-uif-type-speed="55" data-uif-delete-speed="30" data-uif-pause="1200" data-uif-start-delay="0" data-uif-loop="true">Server-rendered.</strong></p>
+<table class="uif-table" data-uif="table" data-uif-mode="local" data-uif-striped="true" data-uif-responsive="scroll" data-uif-resizable="true"><thead><tr><th data-uif-sort="amount" data-uif-type="number">Amount</th></tr></thead><tbody><tr><td>20</td></tr><tr><td>10</td></tr></tbody></table>
+<table class="uif-table" data-uif-striped="true"><tr><td>Static stripes</td></tr></table>
+HTML;
+    $widgets = $html->sanitize($source);
+    foreach (['data-uif="typed-text"', 'data-uif-type-speed="55"', 'data-uif-delete-speed="30"', 'data-uif-pause="1200"', 'data-uif-start-delay="0"', 'data-uif-loop="true"', 'R&amp;D &lt;tests&gt;', 'data-uif="table"', 'data-uif-mode="local"', 'data-uif-striped="true"', 'data-uif-responsive="scroll"', 'data-uif-resizable="true"', 'data-uif-sort="amount"', 'data-uif-type="number"'] as $attribute) {
+        presentationCheck(str_contains($widgets, $attribute), 'Table or Typed Text setting lost: ' . $attribute);
+    }
+    presentationCheck(substr_count($widgets, 'data-uif-striped="true"') === 2, 'Static table striping must survive.');
+    presentationCheck($html->sanitize($widgets) === $widgets, 'Table and Typed Text sanitization must be idempotent.');
+    $rejected = $html->sanitize(<<<'HTML'
+<strong data-uif="typed-text" data-uif-strings='[{"text":"invalid"}]' data-uif-loop="other" data-uif-pause="-1" data-uif-type-speed="999999" data-uif-action="fetch" onclick="bad()">Fallback</strong>
+<table data-uif="table" data-uif-mode="remote" data-uif-src="/example" data-uif-striped="maybe"><tr><th data-uif-type="custom">Local rows</th></tr></table>
+<p data-uif-striped="true" data-uif-strings='["Wrong element"]'>Other text</p>
+HTML);
+    presentationCheck(!preg_match('/data-uif-(?:strings|loop|pause|type-speed|action|mode|src|striped|type)=|onclick=/', $rejected), 'Invalid or out-of-scope widget options survived.');
+    presentationCheck(str_contains($rejected, '>Fallback</strong>'), 'Invalid Typed Text settings must retain fallback text.');
+    foreach (['not JSON', '{"0":"object"}', '["valid",7]', json_encode(array_fill(0, 101, 'text')), json_encode([str_repeat('x', 8192)])] as $invalidStrings) {
+        $markup = '<span data-uif="typed-text" data-uif-strings="' . htmlspecialchars($invalidStrings, ENT_QUOTES) . '">Fallback</span>';
+        presentationCheck(!str_contains($html->sanitize($markup), 'data-uif-strings='), 'Invalid or oversized phrase lists must be dropped.');
+    }
     foreach (['background:url(javascript:alert(1))', 'background-image:url(data:text/html,evil)', 'background:url(//example.test/track)', 'background:url(https://example.test/a),url(javascript:evil)', 'color:expression(alert(1))', 'background:u\\72l(/evil)', 'background:/*x*/url(/evil)', 'position:fixed;z-index:999999'] as $style) {
         $safe = $html->sanitize('<div style="' . htmlspecialchars($style, ENT_QUOTES) . '">Safe text</div>');
         presentationCheck(!str_contains($safe, 'style='), 'Unsafe CSS admitted: ' . $style);

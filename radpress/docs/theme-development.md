@@ -176,17 +176,86 @@ governed Platform conversion record.
 3. Run inspection and conversion. Review the generated layouts, accessibility
    and rendering checks, and any discarded behavior. An authorized reviewer
    approves the exact result and signs it through the App’s configured signer.
-4. Download the ZIP and detached signature envelope. Verify the envelope and ZIP
-   digest against the trusted Build signing key separately. **Inspect and Upload**
-   in Press checks native theme structure and does not verify that envelope.
-5. Upload the verified native ZIP in **Admin → Themes → Inspect and Upload**.
-   Preview the inactive theme before activating it.
+4. Download the ZIP and its detached signature envelope. Use the server
+   deployment workflow below for signature verification, preview, and activation.
 
 If the App lacks conversion or signing access, port the template locally on a
 test installation. Duplicate the bundled default theme, retain its `theme.json`
 and required layout files, and adapt its markup and local assets. Reuse Press’s
 layout data and asset helpers. Review any template scripts before including them.
 Package the resulting theme and use the same inactive upload and preview flow.
+
+### Deploy a signed theme from the server
+
+Use a new versioned Build conversion name such as `press-deploy-uccil-1-0-1`.
+Build derives the manifest slug from that name. The `press-deploy-` prefix
+identifies themes managed by this workflow.
+
+For changes to an existing native theme, prepare a reviewed copy of the theme
+with its own versioned `press-deploy-` slug and ZIP the directory containing
+`theme.json`. For example, keep the current header, Blog Layout, and assets in
+that copy and apply only the reviewed changes. An installation owner can
+approve a separate offline Ed25519 theme signer for that installation.
+
+The installation owner pins the trusted Build workspace, Press App, and
+registered Ed25519 public key in `radpress/config/theme-deployment.json`. Get
+the key and validity dates from the workspace’s trusted key registration.
+Keep the file private to the site account. The signing key stays with Build.
+
+```json
+{
+  "workspace_uid": "<Build workspace UID>",
+  "app_uid": "<Build Press App UID>",
+  "keys": {
+    "<Build key ID>": {
+      "status": "active",
+      "public_key": "<Build base64url Ed25519 public key>",
+      "not_before": "<UTC validity start>",
+      "not_after": "<UTC validity end>"
+    }
+  }
+}
+```
+
+For an offline signer, add a separate key entry with `"source": "native"` and
+the same public key and date fields. Keep the private seed on the signing
+workstation in an owner-readable file containing the base64url-encoded
+32-byte Ed25519 seed. On that workstation, configure the same workspace, app,
+and public key, then sign the reviewed ZIP.
+
+```sh
+php radpress/updates/deploy-theme.php sign-native theme.zip native-key-id /private/theme-seed > theme.signature.json
+```
+
+Transfer the signed ZIP and envelope outside the public document root over
+SFTP or SSH. Run the commands as the site account from the Press installation
+root with PHP Zip and Sodium available.
+
+```sh
+php radpress/updates/deploy-theme.php stage /private/theme.zip /private/signature.json
+php radpress/updates/deploy-theme.php activate press-deploy-uccil-1-0-1
+php radpress/updates/deploy-theme.php rollback press-deploy-uccil-1-0-1
+```
+
+Run `stage` first. It verifies the envelope, archive digest, and compatibility
+and installs a separate theme version. Sign in to Press and open the
+`preview_path` returned by the command. Review the Public Header and Blog
+Layout there before running `activate`. Press checks the current signing trust
+and expiry again before activating an inactive theme. If the signature has
+expired, have the same ZIP signed again and restage it. Use a new slug whenever
+the ZIP contents change.
+
+Run `rollback` if verification after activation fails. It reselects the
+previous theme and retains both versions on disk. A previously activated
+signed theme can be restored after its envelope expires if approval is still
+trusted and the installed files match. Mark a compromised or withdrawn key
+`revoked` to block future previews, activations, and rollbacks that rely on it.
+If its theme is currently active, switch to a trusted theme separately.
+Stage, activate, and rollback events appear in the Press audit log. Menus,
+branding, and content can still be managed from Press Admin.
+Template source changes require staging a newly signed version. This workflow
+keeps template source out of browser save requests and works with ModSecurity
+enabled.
 
 ## Header and Footer Ownership
 
