@@ -6,6 +6,7 @@ use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\Paths;
+use Batoi\Press\Core\ThemeInstaller;
 use Batoi\Press\Core\ThemeManager;
 use Batoi\Press\Core\Request;
 use Batoi\Press\Core\BasePath;
@@ -151,11 +152,11 @@ try {
         assertTheme(str_contains($preview, $marker), 'preview should render the intended ' . $previewTarget . ' layout');
         assertTheme(str_contains($preview, 'custom-preview-body'), 'preview should preserve custom body classes');
     }
-    $installer = new ReflectionMethod(ThemeTemplateController::class, 'installThemeZip');
+    $installer = new ThemeInstaller($config->paths(), $files);
 
     $packageOne = $root . '/package-1.0.0.zip';
     createThemePackage($packageOne, '1.0.0', false);
-    assertTheme($installer->invoke($controller, $packageOne, 'package.zip') === 'package', 'valid theme package should install');
+    assertTheme($installer->install($packageOne, 'package.zip') === 'package', 'valid theme package should install');
     assertTheme(is_file($root . '/radpress/theme/package/layouts/base.php'), 'installed package should publish required layouts');
     $duplicate = $controller->duplicate(new Request('POST', '/admin/themes/duplicate', [], ['csrf_token' => $csrf->token(), 'theme' => 'package', 'name' => 'Package Copy'], []));
     assertTheme($duplicate->status() === 302, 'installed themes should be duplicable');
@@ -164,7 +165,7 @@ try {
 
     $packageTwo = $root . '/package-1.1.0.zip';
     createThemePackage($packageTwo, '1.1.0', false);
-    assertTheme($installer->invoke($controller, $packageTwo, 'package.zip') === 'package', 'existing theme slug should upgrade');
+    assertTheme($installer->install($packageTwo, 'package.zip') === 'package', 'existing theme slug should upgrade');
     assertTheme(str_contains((string)file_get_contents($root . '/radpress/theme/package/theme.json'), '1.1.0'), 'theme upgrade should publish the new manifest');
     assertTheme((glob($root . '/radpress/data/versions/theme-packages/package/*/theme.json') ?: []) !== [], 'theme upgrade should retain a package backup');
     $activation = $controller->activate(new Request('POST', '/admin/themes/activate', [], ['csrf_token' => $csrf->token(), 'theme' => 'package'], []));
@@ -176,8 +177,8 @@ try {
     createThemePackage($unsafePackage, '1.2.0', true);
     $unsafeRejected = false;
     try {
-        $installer->invoke($controller, $unsafePackage, 'package.zip');
-    } catch (ReflectionException|RuntimeException $exception) {
+        $installer->install($unsafePackage, 'package.zip');
+    } catch (RuntimeException $exception) {
         $unsafeRejected = str_contains($exception->getMessage(), 'restricted to layouts and partials');
     }
     assertTheme($unsafeRejected, 'theme package PHP outside approved directories should be rejected');
