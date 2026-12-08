@@ -119,9 +119,15 @@
 .uif-table-widths-adjusted > :is(thead, tbody, tfoot) > tr > :is(th, td) {
   overflow-wrap: anywhere;
 }
+.uif-table-widths :is(summary, select, input, button) {
+  min-block-size: 24px;
+}
+.uif-table-widths input {
+  inline-size: 6em;
+}
 .uif-table .uif-table-resize-header {
   position: relative;
-  padding-inline-end: 1.25rem;
+  padding-inline-end: max(24px, 1.5rem);
 }
 .uif-table-sticky-head thead .uif-table-resize-header {
   position: sticky;
@@ -131,8 +137,10 @@
   inset-block: 0;
   inset-inline-end: 0;
   display: grid;
-  place-items: center;
-  width: 1.125rem;
+  align-items: center;
+  justify-items: end;
+  inline-size: max(24px, 1.5rem);
+  padding-inline-end: 2px;
   cursor: col-resize;
   touch-action: none;
   user-select: none;
@@ -142,7 +150,7 @@
   height: 65%;
   border-inline-start: 2px solid var(--uif-text-muted);
 }
-.uif-table-resize-handle:is(:hover, :focus-visible)::after {
+.uif-table-resize-handle:is(:hover, :focus-visible, .is-resizing)::after {
   border-color: var(--uif-color-primary);
 }
 .uif-table-resize-handle:focus-visible {
