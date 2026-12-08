@@ -13,7 +13,8 @@ final class ThemeDeployment
 {
     private const CONTRACT = 'batoi-press-theme-result-signature/v1';
     private const NATIVE_CONTRACT = 'theme-artifact';
-    private const MAX_ARCHIVE = 10 * 1024 * 1024;
+    public const MAX_ARCHIVE = 10 * 1024 * 1024;
+    public const MAX_SIGNATURE = 65536;
     public const DRAFT_FILES = ['header' => 'partials/header.php', 'blog' => 'layouts/blog.php'];
     private const MAX_DRAFT_SOURCE = 524288;
 
@@ -38,7 +39,7 @@ final class ThemeDeployment
                 $path = stream_get_meta_data($copy)['uri'];
                 $digest = hash_file('sha256', $path);
                 if ($digest === false) throw new RuntimeException('Unable to hash staged ZIP.');
-                $envelope = $this->readSmallJson($signature);
+                $envelope = $this->readSmallJson($signature, self::MAX_SIGNATURE);
                 $proof = $this->verify($envelope, $digest, $bytes);
                 $report = (new ThemeCompatibilityInspector())->inspect($path, basename($archive));
                 if (!$report['installable']) throw new RuntimeException('Signed theme failed compatibility inspection (' . $report['classification'] . ').');
@@ -83,13 +84,16 @@ final class ThemeDeployment
         ], sodium_crypto_sign_secretkey($pair), $keyId, self::NATIVE_CONTRACT);
     }
 
-    public function activate(string $slug): array
+    public function activate(string $slug, ?string $expectedActive = null): array
     {
-        return $this->locked(function () use ($slug): array {
+        return $this->locked(function () use ($slug, $expectedActive): array {
             $paths = $this->config->paths();
             $store = new WebsiteDocumentStore($paths, $this->files);
             $site = $store->read('site');
             $previous = (new ThemeManager($paths, $this->files))->activeSlug($site);
+            if ($expectedActive !== null && $expectedActive !== $previous) {
+                throw new RuntimeException('The active theme changed. Review the current selection before activating.');
+            }
             $this->assertTheme($slug, true, $previous === $slug);
             if ($previous === $slug) return ['active' => $slug, 'changed' => false];
             $revision = ContentRevision::for($site);

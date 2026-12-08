@@ -227,7 +227,15 @@ and public key, then sign the reviewed ZIP.
 php radpress/updates/deploy-theme.php sign-native theme.zip native-key-id /private/theme-seed > theme.signature.json
 ```
 
-Transfer the signed ZIP and envelope outside the public document root over
+In Chrome, sign in as the site owner and open **Themes → Signed theme deployment**.
+Choose the signed ZIP and its matching signature JSON, then click **Stage signed
+theme**. In the staged theme card, preview **Home** and **Blog** before choosing
+**Activate signed theme**. The active signed theme card offers **Roll back theme**
+to restore the previous selection. Press rechecks signing trust during preview,
+activation, and rollback to a signed theme. Keep the private seed on the signing
+workstation. The admin forms require only the signed archive and its signature.
+
+For command-line deployments, transfer the signed ZIP and envelope outside the public document root over
 SFTP or SSH. Run the commands as the site account from the Press installation
 root with PHP Zip and Sodium available.
 

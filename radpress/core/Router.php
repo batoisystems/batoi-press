@@ -457,6 +457,16 @@ final class Router
             return (new ThemeTemplateController($this->config, $files, $csrf, $audit, $user))->upload();
         }
 
+        $deploymentAction = match ($request->path) {
+            '/admin/themes/deployments/stage' => 'stage',
+            '/admin/themes/deployments/activate' => 'activate',
+            '/admin/themes/deployments/rollback' => 'rollback',
+            default => null,
+        };
+        if ($deploymentAction !== null) {
+            return (new ThemeTemplateController($this->config, $files, $csrf, $audit, $user))->signedDeployment($request, $deploymentAction);
+        }
+
         if ($request->path === '/admin/themes/duplicate' && $request->method === 'POST') {
             return (new ThemeTemplateController($this->config, $files, $csrf, $audit, $user))->duplicate($request);
         }

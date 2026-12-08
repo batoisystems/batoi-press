@@ -69,6 +69,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- `4.7.0` adds signed theme staging, activation, and rollback in Press Admin. See the [4.7.0 release notes](releases/v4.7.0.md).
+
 - `4.6.1` fixes Save Template for Public Header and Blog Layout on signed themes. See the [4.6.1 release notes](releases/v4.6.1.md).
 
 - `4.6.0` adds signed theme deployment with preview and rollback and preserves supported UIF Typed Text and table attributes on save. See the [4.6.0 release notes](releases/v4.6.0.md).

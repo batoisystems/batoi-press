@@ -61,6 +61,7 @@ final class ThemeTemplateController
         }
 
         $active = $this->activeTheme();
+        $canDeploy = ($this->user['role'] ?? '') === 'owner';
         $actions = AdminLayout::buttonLink('View site', '/', 'site', true);
         if (!str_starts_with($active, ThemeInstaller::DEPLOYMENT_PREFIX)) {
             $actions = AdminLayout::buttonLink('Edit active theme', '/admin/theme-templates', 'code', true) . $actions;
@@ -69,6 +70,14 @@ final class ThemeTemplateController
         }
         if (($this->user['role'] ?? '') === 'owner') $actions = AdminLayout::buttonLink('Create UIF theme', '/admin/themes/uif-kit', 'plus') . $actions;
         $body = AdminLayout::pageHeader('Themes', 'Manage installed themes, inspect uploaded packages, and activate only reviewed Press themes.', $actions);
+        $notice = $this->csrf->session()->pull('theme_deployment_notice');
+        if (is_array($notice)) {
+            $body .= '<div class="bp-notice" role="status">' . $this->e($notice['message']);
+            if (isset($notice['staged'])) {
+                $body .= ' ' . AdminLayout::buttonLink('Preview staged theme', '/admin/themes/preview/' . rawurlencode($notice['staged']) . '?layout=home', 'site', true);
+            }
+            $body .= '</div>';
+        }
         $body .= AdminLayout::section('Theme operations', $this->themeOperations(), 'Every upload is inspected without executing its source. Compatible themes install inactive; other packages receive a conversion report.');
 
         $cards = '<div class="bp-admin-action-grid">';
@@ -86,7 +95,11 @@ final class ThemeTemplateController
             }
             $cards .= '<div class="bp-uif-toolbar">';
             if ($managed) {
-                $cards .= '<span>Signed deployment</span>' . AdminLayout::buttonLink('Template drafts', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true) . AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true) . '</div></section>';
+                $cards .= '<span>Signed deployment · ' . $this->e($slug) . '</span>' . AdminLayout::buttonLink('Template drafts', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true) . AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true);
+                if ($canDeploy) {
+                    $cards .= $this->signedThemeAction($slug, $active, $isActive);
+                }
+                $cards .= '</div></section>';
                 continue;
             }
             $cards .= AdminLayout::buttonLink('Edit', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true);
@@ -105,9 +118,88 @@ final class ThemeTemplateController
         $upload .= AdminLayout::submitButton('Inspect and Upload', 'upload') . '</form>';
 
         $body .= AdminLayout::section('Installed themes', $cards, 'Active theme: ' . $active);
+        if ($canDeploy) {
+            $form = '<form method="post" action="/admin/themes/deployments/stage" enctype="multipart/form-data" class="bp-form bp-compact-form">' . $this->csrf->field();
+            $form .= '<label for="signed-theme-zip">Signed theme ZIP <input id="signed-theme-zip" type="file" name="theme_zip" accept=".zip,application/zip" required><span class="bp-field-help">Maximum 10 MiB.</span></label>';
+            $form .= '<label for="signed-theme-signature">Theme signature JSON <input id="signed-theme-signature" type="file" name="theme_signature" accept=".json,application/json" required><span class="bp-field-help">Use the detached signature for this ZIP. Maximum 64 KiB.</span></label>';
+            $form .= AdminLayout::submitButton('Stage signed theme', 'upload') . '</form>';
+            $body .= AdminLayout::section('Signed theme deployment', $form, 'Upload the package and signature from your trusted signer. Press verifies both files and stages the theme for preview.');
+        }
         $body .= AdminLayout::section('Inspect or upload theme', $upload, 'Compatible packages install as inactive themes. Convertible packages must be processed through the governed Batoi Platform Build converter.');
 
         return Response::html($this->layout('Themes', $body));
+    }
+
+    private function signedThemeAction(string $slug, string $active, bool $isActive): string
+    {
+        $action = $isActive ? 'rollback' : 'activate';
+        $label = $isActive ? 'Roll back theme' : 'Activate signed theme';
+        $confirm = $isActive ? 'Restore the previous theme on the public site?' : 'Activate this signed theme on the public site?';
+        return '<form method="post" action="/admin/themes/deployments/' . $action . '" class="bp-inline-form" data-confirm="' . $this->e($confirm) . '">'
+            . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '">'
+            . '<input type="hidden" name="expected_active" value="' . $this->e($active) . '">'
+            . AdminLayout::submitButton($label, $isActive ? 'refresh' : 'check') . '</form>';
+    }
+
+    public function signedDeployment(Request $request, string $action): Response
+    {
+        if (($this->user['role'] ?? '') !== 'owner') return $this->deploymentError('Only the site owner can deploy signed themes.', 403);
+        if ($request->method !== 'POST') return $this->deploymentError('Submit this action from Themes.', 405)->withHeader('Allow', 'POST');
+        $token = $request->post['csrf_token'] ?? null;
+        if (!is_string($token) || !$this->csrf->validate($token)) return $this->deploymentError('Security token expired. Return to Themes and retry.', 400);
+
+        $deployment = new ThemeDeployment($this->config, $this->files);
+        try {
+            if ($action === 'stage') {
+                $zip = $this->deploymentUpload('theme_zip', 'zip', ThemeDeployment::MAX_ARCHIVE, 'signed theme ZIP');
+                $signature = $this->deploymentUpload('theme_signature', 'json', ThemeDeployment::MAX_SIGNATURE, 'theme signature JSON');
+                $theme = $deployment->stage($zip, $signature);
+                $details = ['staged' => $theme];
+                $message = 'Signed theme staged. Preview it before activation.';
+            } else {
+                $theme = is_string($request->post['theme'] ?? null) ? $request->post['theme'] : '';
+                $expected = is_string($request->post['expected_active'] ?? null) ? $request->post['expected_active'] : '';
+                $details = match ($action) {
+                    'activate' => $deployment->activate($theme, $expected),
+                    'rollback' => $deployment->rollback($theme),
+                    default => throw new RuntimeException('Unknown theme deployment action.'),
+                };
+                $message = ($action === 'rollback' ? 'Theme restored: ' : 'Active theme: ') . $details['active'];
+            }
+        } catch (\JsonException) {
+            return $this->deploymentError('The theme signature or verification record contains invalid JSON.', 422);
+        } catch (RuntimeException $error) {
+            return $this->deploymentError($error->getMessage(), $action === 'stage' ? 422 : 409);
+        }
+
+        try {
+            $this->audit->record((string)($this->user['username'] ?? 'owner'), 'theme.deployment.' . $action, $theme, (string)($request->server['REMOTE_ADDR'] ?? ''), details: $details);
+        } catch (RuntimeException) {
+            $message .= ' Press could not write the audit entry.';
+        }
+        $this->csrf->session()->set('theme_deployment_notice', ['message' => $message] + $details);
+        return Response::redirect('/admin/themes');
+    }
+
+    private function deploymentUpload(string $field, string $extension, int $limit, string $label): string
+    {
+        $file = $_FILES[$field] ?? [];
+        $path = $file['tmp_name'] ?? null;
+        $name = $file['name'] ?? null;
+        if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_string($path) || !is_uploaded_file($path)) {
+            throw new RuntimeException('Choose a ' . $label . ' within the hosting upload limit.');
+        }
+        $bytes = filesize($path);
+        if (!is_string($name) || strtolower(pathinfo($name, PATHINFO_EXTENSION)) !== $extension || $bytes === false || $bytes < 1 || $bytes > $limit) {
+            throw new RuntimeException('Check the file type and size of the ' . $label . '.');
+        }
+        return $path;
+    }
+
+    private function deploymentError(string $message, int $status): Response
+    {
+        return Response::html($this->layout('Signed theme deployment', '<p class="bp-error" role="alert">' . $this->e($message) . '</p>'
+            . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true)), $status);
     }
 
     public function activate(Request $request): Response
@@ -549,7 +641,7 @@ final class ThemeTemplateController
 
     private function deploymentManaged(): Response
     {
-        return Response::html('<p class="bp-error">Use the server-side signed theme deployment workflow for this theme.</p>', 409);
+        return Response::html('<p class="bp-error">Use the signed deployment controls in Themes for this theme.</p>', 409);
     }
 
     private function themesList(): array

@@ -102,6 +102,18 @@ try {
     $csrf = new Csrf(new Session('press_deployment_test', $paths->dataPath('sessions')));
     $controller = new ThemeTemplateController($config, $files, $csrf,
         new AuditLog($paths, $files), ['username' => 'owner', 'role' => 'owner']);
+    $other = new ThemeTemplateController($config, $files, $csrf,
+        new AuditLog($paths, $files), ['username' => 'admin', 'role' => 'admin']);
+    $activatePath = '/admin/themes/deployments/activate';
+    $ownerPost = ['csrf_token' => $csrf->token(), 'theme' => $slug, 'expected_active' => 'default'];
+    checkDeployment(str_contains($controller->themes()->content(), 'Stage signed theme')
+        && !str_contains($other->themes()->content(), 'Stage signed theme'), 'Only the owner sees deployment controls');
+    checkDeployment($other->signedDeployment(new Request('POST', $activatePath, [], $ownerPost, []), 'activate')->status() === 403, 'Admin without owner role cannot deploy');
+    checkDeployment($controller->signedDeployment(new Request('GET', $activatePath, $ownerPost, [], []), 'activate')->status() === 405, 'Signed deployment rejects GET');
+    checkDeployment($controller->signedDeployment(new Request('POST', $activatePath, $ownerPost, [], []), 'activate')->status() === 400, 'CSRF token must be submitted in the form body');
+    $stalePost = array_replace($ownerPost, ['expected_active' => 'stale-theme']);
+    checkDeployment($controller->signedDeployment(new Request('POST', $activatePath, [], $stalePost, []), 'activate')->status() === 409
+        && $store->read('site') === $site, 'A stale activation form preserves the current theme');
     $preview = $controller->preview($slug, 'blog');
     checkDeployment($preview->status() === 200 && str_contains($preview->content(), 'Signed blog fixture'), 'Preview renders the staged Blog Layout');
     foreach (['header', 'blog'] as $key) {
@@ -129,11 +141,13 @@ try {
     checkDeployment($store->read('site') === $site, 'Failed activation preserves the site');
     $files->write($layoutPath, $original);
 
-    checkDeployment($deployment->activate($slug)['previous'] === 'default', 'Activation records previous theme');
+    $activation = $controller->signedDeployment(new Request('POST', $activatePath, [], $ownerPost, []), 'activate');
+    checkDeployment($activation->status() === 302, 'Owner can activate the staged theme through Admin');
     checkDeployment($store->read('site') === array_replace($site, ['theme' => $slug]), 'Activation changes only theme selection');
     checkDeployment($deployment->activate($slug)['changed'] === false, 'Repeated activation preserves rollback');
     rejectDeployment(fn () => $deployment->rollback('press-deploy-fixture-2'), 'currently active');
-    checkDeployment($deployment->rollback($slug)['active'] === 'default', 'Rollback reselects previous theme');
+    $rollback = $controller->signedDeployment(new Request('POST', '/admin/themes/deployments/rollback', [], $ownerPost, []), 'rollback');
+    checkDeployment($rollback->status() === 302, 'Owner can roll back through Admin');
     checkDeployment($store->read('site') === $site && is_file($layoutPath), 'Rollback preserves settings and staged version');
 
     // Directly authored themes use a separate offline signing key.
