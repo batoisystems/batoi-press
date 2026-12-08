@@ -5,7 +5,7 @@ use Batoi\Press\Admin\ThemeTemplateController;
 use Batoi\Press\Application\ContentRevision;
 use Batoi\Press\Application\ThemeDeployment;
 use Batoi\Press\Content\WebsiteDocumentStore;
-use Batoi\Press\Core\{AuditLog, Config, FileStore, ThemeInstaller};
+use Batoi\Press\Core\{AuditLog, Config, FileStore, Request, ThemeInstaller};
 use Batoi\Press\Security\{Csrf, Session};
 
 require dirname(__DIR__) . '/autoload.php';
@@ -39,6 +39,7 @@ try {
     $zip->addFromString('theme.json', json_encode(['schema' => 1, 'slug' => $slug, 'name' => 'Deployment Fixture',
         'version' => '1.0.0', 'author' => 'Test', 'supports' => ['pages', 'posts', 'menus']], JSON_THROW_ON_ERROR));
     $zip->addFromString('layouts/base.php', '<!doctype html><html><head></head><body><?php echo $content; ?></body></html>');
+    $zip->addFromString('partials/header.php', '<header>Signed header fixture</header>');
     foreach (['page','post','blog','archive','404'] as $layout) {
         $zip->addFromString('layouts/' . $layout . '.php', '<main>Signed ' . $layout . ' fixture</main>');
     }
@@ -98,11 +99,20 @@ try {
     checkDeployment($deployment->stage($archive, $signature) === $slug, 'Repeated staging is safe');
     checkDeployment($store->read('site') === $site, 'Staging preserves active theme and settings');
 
-    $controller = new ThemeTemplateController($config, $files, new Csrf(new Session('press_deployment_test', $paths->dataPath('sessions'))),
+    $csrf = new Csrf(new Session('press_deployment_test', $paths->dataPath('sessions')));
+    $controller = new ThemeTemplateController($config, $files, $csrf,
         new AuditLog($paths, $files), ['username' => 'owner', 'role' => 'owner']);
     $preview = $controller->preview($slug, 'blog');
     checkDeployment($preview->status() === 200 && str_contains($preview->content(), 'Signed blog fixture'), 'Preview renders the staged Blog Layout');
-    checkDeployment($controller->edit($slug . '/blog')->status() === 409, 'Signed theme is protected from browser editing');
+    foreach (['header', 'blog'] as $key) {
+        $editor = $controller->edit($slug . '/' . $key);
+        checkDeployment($editor->status() === 200 && str_contains($editor->content(), 'data-bp-template-draft')
+            && !str_contains($editor->content(), 'data-bp-code-submit'), 'Signed editor downloads a draft without posting source');
+    }
+    $attempt = new Request('POST', '/admin/theme-templates/save', [], [
+        'theme' => $slug, 'template' => 'blog', 'csrf_token' => $csrf->token(), 'source' => '<main>Edited</main>',
+    ], ['HTTP_X_PRESS_EDITOR' => '1']);
+    checkDeployment($controller->save($attempt)->status() === 409, 'Direct POST cannot change a signed template');
 
     $revoked = $trust;
     $revoked['keys']['test-key']['status'] = 'revoked';
@@ -137,15 +147,32 @@ try {
     $files->writeJson($paths->configPath('theme-deployment.json'), $trust);
     $nativeSlug = 'press-deploy-fixture-2';
     $nativeArchive = $root . '/native.zip';
-    copy($archive, $nativeArchive);
-    checkDeployment($zip->open($nativeArchive) === true, 'Open native fixture ZIP');
-    $manifest = json_decode($zip->getFromName('theme.json'), true, 16, JSON_THROW_ON_ERROR);
-    $manifest['slug'] = $nativeSlug;
-    $zip->addFromString('theme.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    $draftPaths = [];
+    foreach (['header' => '<header>New Header</header>', 'blog' => '<main>New Blog</main>'] as $key => $source) {
+        $draft = $deployment->templateDraft($slug, $key);
+        $draft['source'] = $source;
+        $draftPaths[] = $root . '/' . $key . '.json';
+        $files->writeJson(end($draftPaths), $draft);
+    }
+    $wrongBase = $root . '/wrong.json';
+    $files->writeJson($wrongBase, array_replace($draft, ['base_sha256' => str_repeat('0', 64)]));
+    rejectDeployment(fn () => $deployment->prepare($nativeSlug, $nativeArchive, [$wrongBase]), 'verified base version');
+    rejectDeployment(fn () => $deployment->prepare($nativeSlug, $nativeArchive, [$draftPaths[0], $draftPaths[0]]), 'duplicate');
+    $files->writeJson($wrongBase, array_replace($draft, ['source' => '<?php if ( ?>']));
+    rejectDeployment(fn () => $deployment->prepare($nativeSlug, $nativeArchive, [$wrongBase]), 'compatibility');
+    checkDeployment($deployment->prepare($nativeSlug, $nativeArchive, $draftPaths) === $nativeArchive, 'Prepare both drafts as one ZIP');
+    rejectDeployment(fn () => $deployment->prepare($nativeSlug, $nativeArchive, $draftPaths), 'unused output');
+    rejectDeployment(fn () => $deployment->stage($nativeArchive, $signature), 'digest');
+    checkDeployment($zip->open($nativeArchive) === true, 'Open prepared ZIP');
+    checkDeployment($zip->getFromName('partials/header.php') === '<header>New Header</header>' &&
+        $zip->getFromName('layouts/blog.php') === '<main>New Blog</main>' &&
+        $zip->getFromName(ThemeInstaller::RECEIPT) === false, 'Both drafts are packaged without the old receipt');
     $zip->close();
+    checkDeployment($files->read($layoutPath) === $original && $store->read('site') === $site, 'Prepare preserves the base and site selection');
     rejectDeployment(fn () => $deployment->signNative($nativeArchive, 'test-key', $seedFile), 'lifetime or scope');
     $files->writeJson($signature, $deployment->signNative($nativeArchive, 'native-key', $seedFile));
     checkDeployment($deployment->stage($nativeArchive, $signature) === $nativeSlug, 'Stage the offline-signed native ZIP');
+    checkDeployment(str_contains($controller->preview($nativeSlug, 'blog')->content(), 'New Blog'), 'Preview renders the new Blog Layout');
     checkDeployment($deployment->activate($nativeSlug)['active'] === $nativeSlug, 'Activate the native theme');
     checkDeployment($deployment->rollback($nativeSlug)['active'] === 'default', 'Roll back the native theme');
 

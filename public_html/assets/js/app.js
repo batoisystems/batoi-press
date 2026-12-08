@@ -1443,6 +1443,34 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
+    document.querySelectorAll('[data-bp-template-draft]').forEach((editor) => {
+        const source = editor.querySelector('textarea[name="source"]');
+        const status = editor.querySelector('[data-bp-draft-status]');
+        editor.querySelector('[data-bp-draft-save]').addEventListener('click', () => {
+            if (!source.value.trim() || new TextEncoder().encode(source.value).length > 524288) {
+                status.textContent = 'Enter template source no larger than 512 KiB.';
+                source.focus();
+                return;
+            }
+            try {
+                const draft = JSON.parse(editor.dataset.bpTemplateDraft);
+                draft.source = source.value;
+                const url = URL.createObjectURL(new Blob([JSON.stringify(draft)], {type: 'application/json'}));
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `${draft.base_theme}-${draft.template}.press-draft.json`;
+                try {
+                    link.click();
+                    status.textContent = 'Draft download started. Prepare and sign the package to deploy it.';
+                } finally {
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }
+            } catch {
+                status.textContent = 'Unable to download the draft. Your edits are still in the editor.';
+            }
+        });
+    });
+
     document.querySelectorAll('form[data-bp-code-submit]').forEach((form) => {
         const source = form.querySelector('textarea[name="source"]');
         const status = document.querySelector('[data-bp-save-status]');

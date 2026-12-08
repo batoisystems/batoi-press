@@ -253,9 +253,21 @@ trusted and the installed files match. Mark a compromised or withdrawn key
 If its theme is currently active, switch to a trusted theme separately.
 Stage, activate, and rollback events appear in the Press audit log. Menus,
 branding, and content can still be managed from Press Admin.
-Template source changes require staging a newly signed version. This workflow
-keeps template source out of browser save requests and works with ModSecurity
-enabled.
+
+For **Public Header** and **Blog Layout** on an installed signed theme, open
+**Themes → Template drafts**. **Save Template** downloads a local
+`.press-draft.json` file tied to that signed version. Give the draft to the
+deployment operator through the same private channel used for theme packages.
+The browser keeps PHP source out of save requests.
+
+```sh
+php radpress/updates/deploy-theme.php prepare press-deploy-uccil-1-0-2 /private/theme-next.zip /private/header.press-draft.json /private/blog.press-draft.json
+```
+
+You can prepare one draft or both drafts from the same signed base. Review the
+new ZIP, sign it using the trusted workflow above, then stage it and preview
+Home and Blog before activation. The previous theme remains available for
+rollback.
 
 ## Header and Footer Ownership
 

@@ -4,6 +4,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const app = fs.readFileSync(require('node:path').join(__dirname, '../../public_html/assets/js/app.js'), 'utf8');
 const sourceCode = app.slice(app.indexOf("    document.querySelectorAll('form[data-bp-code-submit]')"), app.indexOf("    document.querySelectorAll('[data-bp-reorder-list]')"));
+const draftCode = app.slice(app.indexOf("    document.querySelectorAll('[data-bp-template-draft]')"), app.indexOf("    document.querySelectorAll('form[data-bp-code-submit]')"));
 const source = {value: 'café source', disabled: false};
 const status = {textContent: ''};
 let submit, download, payload, navigated, clicked = false;
@@ -18,6 +19,26 @@ const sandbox = {document, window, TextEncoder, Blob, URL: {createObjectURL: () 
 vm.runInNewContext(sourceCode, sandbox);
 const event = () => ({submitter:{hasAttribute:()=>false}, prevented:false, preventDefault(){this.prevented=true;}});
 (async () => {
+    const metadata = {schema: 1, base_theme: 'press-deploy-fixture-1', template: 'blog', base_sha256: 'original-digest'};
+    const draftSource = {value: '<main>Café</main>', focus() { this.focused = true; }};
+    const draftStatus = {textContent: ''};
+    let saveDraft, draftBlob, downloaded;
+    const draftEditor = {dataset: {bpTemplateDraft: JSON.stringify(metadata)}, querySelector: selector => {
+        if (selector.startsWith('textarea')) return draftSource;
+        if (selector === '[data-bp-draft-status]') return draftStatus;
+        return {addEventListener: (event, handler) => { saveDraft = handler; }};
+    }};
+    vm.runInNewContext(draftCode, {...sandbox, document: {querySelectorAll: () => [draftEditor], createElement: () => ({click() { downloaded = this.download; }})},
+        URL: {createObjectURL: blob => { draftBlob = blob; return 'blob:draft'; }, revokeObjectURL() {}}, fetch() { throw new Error('Unexpected network request'); }});
+    saveDraft();
+    assert.equal(downloaded, 'press-deploy-fixture-1-blog.press-draft.json');
+    assert.deepEqual(JSON.parse(await draftBlob.text()), {...metadata, source: draftSource.value});
+    assert.match(draftStatus.textContent, /download started/);
+    draftSource.value = ' ';
+    saveDraft();
+    assert.equal(draftSource.focused, true);
+    assert.match(draftStatus.textContent, /Enter template source/);
+
     reply = () => ({ok:false, status:404, headers:{get:name=> name === 'Content-Type' ? 'text/html' : 'reference-404'}, json:async()=> {throw new SyntaxError('HTML response');}});
     await submit(event());
     assert.equal(source.value,'café source'); assert.equal(source.disabled,false);

@@ -14,6 +14,8 @@ final class ThemeDeployment
     private const CONTRACT = 'batoi-press-theme-result-signature/v1';
     private const NATIVE_CONTRACT = 'theme-artifact';
     private const MAX_ARCHIVE = 10 * 1024 * 1024;
+    public const DRAFT_FILES = ['header' => 'partials/header.php', 'blog' => 'layouts/blog.php'];
+    private const MAX_DRAFT_SOURCE = 524288;
 
     public function __construct(private readonly Config $config, private readonly FileStore $files = new FileStore()) {}
 
@@ -100,8 +102,106 @@ final class ThemeDeployment
 
     public function checkStaged(string $slug): void
     {
+        $this->verifiedReceipt($slug);
+    }
+
+    private function verifiedReceipt(string $slug): array
+    {
         $site = (new WebsiteDocumentStore($this->config->paths(), $this->files))->read('site');
-        $this->assertTheme($slug, true, ($site['theme'] ?? null) === $slug);
+        return $this->assertTheme($slug, true, ($site['theme'] ?? null) === $slug);
+    }
+
+    public function templateDraft(string $slug, string $template): array
+    {
+        $receipt = $this->verifiedReceipt($slug);
+        $path = self::DRAFT_FILES[$template] ?? '';
+        if (!isset($receipt['files'][$path])) throw new RuntimeException('Template is missing from the verified theme.');
+        return [
+            'schema' => 1,
+            'base_theme' => $slug,
+            'base_archive_sha256' => $receipt['archive_sha256'],
+            'template' => $template,
+            'base_sha256' => $receipt['files'][$path],
+            'source' => $this->readVerifiedFile($slug, $path, $receipt['files'][$path]),
+        ];
+    }
+
+    public function prepare(string $slug, string $output, array $draftPaths): string
+    {
+        if (!preg_match('/^press-deploy-[a-z0-9][a-z0-9-]{0,78}$/D', $slug)
+            || count($draftPaths) < 1 || count($draftPaths) > count(self::DRAFT_FILES)) {
+            throw new RuntimeException('Use a new signed deployment slug and one or two template drafts.');
+        }
+        return $this->locked(function () use ($slug, $output, $draftPaths): string {
+            $target = $this->config->paths()->themePath($slug);
+            if (file_exists($target) || is_link($target)) throw new RuntimeException('Choose an unused deployment slug.');
+            if (file_exists($output) || is_link($output)) throw new RuntimeException('Choose an unused output ZIP path.');
+            $base = null;
+            $receipt = [];
+            $changes = [];
+            foreach ($draftPaths as $draftPath) {
+                $draft = $this->readSmallJson($draftPath, 6 * self::MAX_DRAFT_SOURCE + 4096);
+                $theme = $draft['base_theme'] ?? null;
+                $key = $draft['template'] ?? null;
+                $path = is_string($key) ? (self::DRAFT_FILES[$key] ?? '') : '';
+                $source = $draft['source'] ?? null;
+                if (($draft['schema'] ?? null) !== 1 || !is_string($theme) || $theme === $slug || $path === ''
+                    || isset($changes[$path]) || !is_string($source) || trim($source) === '' || strlen($source) > self::MAX_DRAFT_SOURCE) {
+                    throw new RuntimeException('Invalid or duplicate template draft.');
+                }
+                if ($base === null) {
+                    $base = $theme;
+                    $receipt = $this->verifiedReceipt($base);
+                }
+                if ($base !== $theme || $receipt['archive_sha256'] !== ($draft['base_archive_sha256'] ?? null)
+                    || !isset($receipt['files'][$path]) || $receipt['files'][$path] !== ($draft['base_sha256'] ?? null)) {
+                    throw new RuntimeException('Template draft does not match the verified base version.');
+                }
+                $changes[$path] = $source;
+            }
+            return $this->writeDraftArchive($base, $receipt['files'], $changes, $slug, $output);
+        });
+    }
+
+    private function readVerifiedFile(string $theme, string $path, string $digest): string
+    {
+        $source = $this->files->read($this->config->paths()->themePath($theme . '/' . $path));
+        if (!hash_equals($digest, hash('sha256', $source))) throw new RuntimeException('The signed base changed while it was being read.');
+        return $source;
+    }
+
+    private function writeDraftArchive(string $base, array $inventory, array $changes, string $slug, string $output): string
+    {
+        $directory = realpath(dirname($output));
+        $temporary = $directory === false ? false : tempnam($directory, '.press-theme-');
+        if ($temporary === false) throw new RuntimeException('Unable to create the output ZIP.');
+        try {
+            $zip = new \ZipArchive();
+            if ($zip->open($temporary, \ZipArchive::OVERWRITE) !== true) throw new RuntimeException('Unable to open the output ZIP.');
+            try {
+                foreach ($inventory as $path => $digest) {
+                    $source = $changes[$path] ?? $this->readVerifiedFile($base, $path, $digest);
+                    if ($path === 'theme.json') {
+                        $manifest = json_decode($source, true, 32, JSON_THROW_ON_ERROR);
+                        $manifest['slug'] = $slug;
+                        $source = json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+                    }
+                    if (!$zip->addFromString($path, $source)) throw new RuntimeException('Unable to add a theme file to the ZIP.');
+                }
+            } finally {
+                if (!$zip->close()) throw new RuntimeException('Unable to write the theme ZIP.');
+            }
+            $report = (new ThemeCompatibilityInspector())->inspect($temporary, basename($output));
+            if (filesize($temporary) > self::MAX_ARCHIVE) throw new RuntimeException('Draft ZIP exceeds 10 MiB.');
+            if (!$report['installable']) {
+                $issues = array_filter($report['checks'], static fn (array $check): bool => $check['status'] === 'fail');
+                throw new RuntimeException('Draft ZIP failed compatibility inspection. ' . implode(' ', array_column($issues, 'message')));
+            }
+            if (!link($temporary, $output)) throw new RuntimeException('Unable to publish the ZIP at the unused output path.');
+            return $output;
+        } finally {
+            unlink($temporary);
+        }
     }
 
     public function rollback(string $slug): array
@@ -126,7 +226,7 @@ final class ThemeDeployment
         });
     }
 
-    private function assertTheme(string $slug, bool $requireSigned = false, bool $historical = false): void
+    private function assertTheme(string $slug, bool $requireSigned = false, bool $historical = false): array
     {
         $paths = $this->config->paths();
         $manager = new ThemeManager($paths, $this->files);
@@ -135,6 +235,7 @@ final class ThemeDeployment
         }
         $signed = str_starts_with($slug, ThemeInstaller::DEPLOYMENT_PREFIX);
         if ($requireSigned && !$signed) throw new RuntimeException('Use the slug of a staged signed deployment.');
+        $receipt = [];
         if ($signed) {
             $receipt = $this->readSmallJson($paths->themePath($slug . '/' . ThemeInstaller::RECEIPT), 524288);
             if (!in_array($receipt['contract'] ?? null, [self::CONTRACT, self::NATIVE_CONTRACT], true)
@@ -151,6 +252,7 @@ final class ThemeDeployment
         }
         $result = $manager->validate($slug);
         if (!$result['ok']) throw new RuntimeException('Theme is incompatible: ' . implode(' ', $result['errors']));
+        return $receipt;
     }
 
     private function verify(array $envelope, string $digest, int $bytes, bool $historical = false): array

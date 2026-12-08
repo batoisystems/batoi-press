@@ -16,11 +16,12 @@ try {
     $deployment = new ThemeDeployment($config);
     $command = $argv[1] ?? '';
     $result = match ([$command, $argc]) {
+        ['prepare', 5], ['prepare', 6] => ['prepared' => $deployment->prepare($argv[2], $argv[3], array_slice($argv, 4))],
         ['stage', 4] => ['staged' => $deployment->stage($argv[2], $argv[3])],
         ['activate', 3] => $deployment->activate($argv[2]),
         ['rollback', 3] => $deployment->rollback($argv[2]),
         ['sign-native', 5] => $deployment->signNative($argv[2], $argv[3], $argv[4]),
-        default => throw new InvalidArgumentException("Usage: php radpress/updates/deploy-theme.php stage ZIP ENVELOPE.json\n       php radpress/updates/deploy-theme.php activate SLUG\n       php radpress/updates/deploy-theme.php rollback SLUG\n       php radpress/updates/deploy-theme.php sign-native ZIP KEY_ID OFFLINE_SEED_FILE"),
+        default => throw new InvalidArgumentException("Usage: php radpress/updates/deploy-theme.php prepare NEW_SLUG OUTPUT.zip DRAFT.json [DRAFT.json]\n       php radpress/updates/deploy-theme.php stage ZIP ENVELOPE.json\n       php radpress/updates/deploy-theme.php activate SLUG\n       php radpress/updates/deploy-theme.php rollback SLUG\n       php radpress/updates/deploy-theme.php sign-native ZIP KEY_ID OFFLINE_SEED_FILE"),
     };
     if (isset($result['staged'])) {
         $route = '/admin/themes/preview/' . rawurlencode($result['staged']) . '?layout=home';

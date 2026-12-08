@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Admin;
 
+use Batoi\Press\Application\ThemeDeployment;
 use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
 use Batoi\Press\Core\AuditLog;
@@ -63,6 +64,8 @@ final class ThemeTemplateController
         $actions = AdminLayout::buttonLink('View site', '/', 'site', true);
         if (!str_starts_with($active, ThemeInstaller::DEPLOYMENT_PREFIX)) {
             $actions = AdminLayout::buttonLink('Edit active theme', '/admin/theme-templates', 'code', true) . $actions;
+        } else {
+            $actions = AdminLayout::buttonLink('Template drafts', '/admin/theme-templates', 'code', true) . $actions;
         }
         if (($this->user['role'] ?? '') === 'owner') $actions = AdminLayout::buttonLink('Create UIF theme', '/admin/themes/uif-kit', 'plus') . $actions;
         $body = AdminLayout::pageHeader('Themes', 'Manage installed themes, inspect uploaded packages, and activate only reviewed Press themes.', $actions);
@@ -83,7 +86,7 @@ final class ThemeTemplateController
             }
             $cards .= '<div class="bp-uif-toolbar">';
             if ($managed) {
-                $cards .= '<span>Signed deployment</span>' . AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true) . '</div></section>';
+                $cards .= '<span>Signed deployment</span>' . AdminLayout::buttonLink('Template drafts', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true) . AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true) . '</div></section>';
                 continue;
             }
             $cards .= AdminLayout::buttonLink('Edit', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true);
@@ -211,7 +214,7 @@ final class ThemeTemplateController
         $requestedTheme = $this->sanitizeSlug($theme);
         if (str_starts_with($requestedTheme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
             try {
-                (new \Batoi\Press\Application\ThemeDeployment($this->config, $this->files))->checkStaged($requestedTheme);
+                (new ThemeDeployment($this->config, $this->files))->checkStaged($requestedTheme);
             } catch (RuntimeException | \JsonException $exception) {
                 return Response::html($this->layout('Theme Preview', '<p class="bp-error">Unable to verify this staged theme for preview.</p>'), 409);
             }
@@ -306,7 +309,12 @@ final class ThemeTemplateController
 
         $theme = $this->resolveTheme($theme);
         if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
-            $body = AdminLayout::pageHeader('Theme Templates', 'Manage this signed theme through the server deployment workflow.', AdminLayout::buttonLink('Themes', '/admin/themes', 'back', true));
+            $body = AdminLayout::pageHeader('Theme Templates', 'Save template drafts for review and signed deployment.', AdminLayout::buttonLink('Themes', '/admin/themes', 'back', true));
+            foreach (ThemeDeployment::DRAFT_FILES as $key => $path) {
+                if (is_file($this->config->paths()->themePath($theme . '/' . $path))) {
+                    $body .= AdminLayout::buttonLink(self::EDITABLE_FILES[$key]['label'], '/admin/theme-templates/edit/' . rawurlencode($theme) . '/' . $key, 'code', true) . ' ';
+                }
+            }
             $body .= AdminLayout::buttonLink('Preview theme', '/admin/themes/preview/' . rawurlencode($theme) . '?layout=home', 'site', true);
             return Response::html($this->layout('Theme Templates', $body));
         }
@@ -338,7 +346,10 @@ final class ThemeTemplateController
         }
 
         [$theme, $key] = $this->parseTarget($target);
-        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
+        if (!$this->validExplicitTheme($theme)) return Response::html($this->layout('Theme Templates', '<p class="bp-error">Theme not found.</p>'), 404);
+        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
+            return isset(ThemeDeployment::DRAFT_FILES[$key]) ? $this->editSignedDraft($theme, $key) : $this->deploymentManaged();
+        }
         try {
             $template = $this->template($theme, $key);
         } catch (RuntimeException $exception) {
@@ -357,6 +368,10 @@ final class ThemeTemplateController
             AdminLayout::buttonLink('Back to templates', '/admin/theme-templates?theme=' . rawurlencode($theme), 'back', true) . AdminLayout::buttonLink('View site', '/', 'site', true)
         );
         $body .= '<p role="status" data-bp-save-status>' . $this->e($message) . '</p>';
+        $active = $this->activeTheme();
+        if (str_starts_with($active, ThemeInstaller::DEPLOYMENT_PREFIX) && isset(ThemeDeployment::DRAFT_FILES[$key])) {
+            $body .= '<p class="bp-field-help">Theme: ' . $this->e($theme) . ' (inactive). For live-site changes, open the signed theme draft.</p>' . AdminLayout::buttonLink('Edit signed theme draft', '/admin/theme-templates/edit/' . rawurlencode($active) . '/' . $key, 'code', true);
+        }
         // Submit to a real entry point so pretty URL rewrites cannot turn a save into a GET.
         $body .= '<form method="post" action="/admin.php?route=%2Fadmin%2Ftheme-templates%2Fsave" class="bp-form bp-admin-editor bp-template-editor" autocomplete="off" data-bp-code-submit>';
         $body .= '<p class="bp-field-help">Changes are applied only after Save Template succeeds. Use Download source to keep a copy of your edits if the server cannot confirm the save.</p>';
@@ -369,6 +384,27 @@ final class ThemeTemplateController
         $body .= '<div class="bp-form-actions">' . AdminLayout::buttonLink('Cancel', '/admin/theme-templates?theme=' . rawurlencode($theme), 'back', true) . '<button type="button" class="bp-button bp-button-secondary" data-bp-source-download>Download source</button>' . AdminLayout::submitButton('Save Template', 'save') . '</div></form>';
 
         return Response::html($this->layout((string)$template['label'], $body));
+    }
+
+    private function editSignedDraft(string $theme, string $key): Response
+    {
+        $label = self::EDITABLE_FILES[$key]['label'];
+        $back = AdminLayout::buttonLink('Back to templates', '/admin/theme-templates?theme=' . rawurlencode($theme), 'back', true);
+        try {
+            $draft = (new ThemeDeployment($this->config, $this->files))->templateDraft($theme, $key);
+        } catch (RuntimeException | \JsonException) {
+            return Response::html($this->layout($label, $back . '<p class="bp-error">Unable to verify the signed theme or read its template. Check the deployment before retrying.</p>'), 409);
+        }
+        $source = $draft['source'];
+        unset($draft['source']);
+        $preview = AdminLayout::buttonLink('Preview signed version', '/admin/themes/preview/' . rawurlencode($theme) . '?layout=' . ($key === 'blog' ? 'blog' : 'home'), 'site', true);
+        $body = AdminLayout::pageHeader($label, self::EDITABLE_FILES[$key]['description'], $back . $preview);
+        $body .= '<div class="bp-form bp-template-editor" data-bp-template-draft="' . $this->e(json_encode($draft, JSON_THROW_ON_ERROR)) . '">';
+        $body .= '<p class="bp-field-help">Save Template downloads a draft for this signed version. A deployment operator prepares and signs the new package before preview and activation.</p>';
+        $body .= '<p role="status" data-bp-draft-status></p><noscript><p>Enable JavaScript to download the template draft.</p></noscript>';
+        $body .= $this->editorPanel('Template code', $this->codeEditor($source, 'php'), 'Signed base version: ' . $theme);
+        $body .= '<div class="bp-form-actions"><button type="button" class="bp-button bp-button-primary" data-bp-draft-save>Save Template</button></div></div>';
+        return Response::html($this->layout($label, $body));
     }
 
     public function save(Request $request): Response
@@ -398,9 +434,10 @@ final class ThemeTemplateController
                 $decoded = base64_decode($request->input('source_encoded'), true);
                 if (is_string($decoded)) $source = $decoded;
             }
-            if (strlen($source) <= 2097152) {
+            $theme = $request->input('theme');
+            if (strlen($source) <= 2097152 && $this->validExplicitTheme($theme) && !str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
                 try {
-                    $editor = $this->edit($this->resolveTheme($request->input('theme')) . '/' . $request->input('template'), $source, $message);
+                    $editor = $this->edit($theme . '/' . rawurlencode($request->input('template')), $source, $message);
                     $response = Response::html($editor->content(), $response->status());
                 } catch (\Throwable $exception) { /* Keep the original failure for an invalid target. */ }
             }
@@ -435,7 +472,8 @@ final class ThemeTemplateController
             return Response::html($this->layout('Theme Templates', '<p class="bp-error">Security token expired.</p>'), 400);
         }
 
-        $theme = $this->resolveTheme($request->input('theme'));
+        $theme = $request->input('theme');
+        if (!$this->validExplicitTheme($theme)) return Response::html('<p class="bp-error">Theme not found.</p>', 404);
         if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
         $key = $request->input('template');
         try {
@@ -486,7 +524,8 @@ final class ThemeTemplateController
             return Response::html($this->layout('Theme Templates', '<p class="bp-error">Security token expired.</p>'), 400);
         }
 
-        $theme = $this->resolveTheme($request->input('theme'));
+        $theme = $request->input('theme');
+        if (!$this->validExplicitTheme($theme)) return Response::html('<p class="bp-error">Theme not found.</p>', 404);
         if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
         $key = $request->input('template');
         $snapshot = $request->input('snapshot');
@@ -922,7 +961,7 @@ final class ThemeTemplateController
     {
         $parts = array_values(array_filter(explode('/', trim($target, '/')), static fn (string $part): bool => $part !== ''));
         if (count($parts) >= 2) {
-            return [$this->resolveTheme(rawurldecode($parts[0])), rawurldecode($parts[1])];
+            return [rawurldecode($parts[0]), rawurldecode($parts[1])];
         }
         return [$this->activeTheme(), rawurldecode($parts[0] ?? '')];
     }
@@ -946,6 +985,11 @@ final class ThemeTemplateController
     private function themeExists(string $theme): bool
     {
         return is_dir($this->config->paths()->themePath($theme)) && is_file($this->config->paths()->themePath($theme . '/theme.json'));
+    }
+
+    private function validExplicitTheme(string $theme): bool
+    {
+        return $theme !== '' && $this->sanitizeSlug($theme) === $theme && $this->themeExists($theme);
     }
 
     private function sanitizeSlug(string $value): string
