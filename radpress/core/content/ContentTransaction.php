@@ -43,7 +43,7 @@ final class ContentTransaction
             $currentRevision = null;
             if (is_file($base . '/' . $source . '/meta.json') && is_file($base . '/' . $source . '/body.html')) {
                 $current = $this->files->readJson($base . '/' . $source . '/meta.json');
-                $current['body'] = (new HtmlContent())->sanitize($this->files->read($base . '/' . $source . '/body.html'));
+                $current['body'] = (new HtmlContent($this->paths))->sanitize($this->files->read($base . '/' . $source . '/body.html'));
                 $currentRevision = ContentRevision::for($current);
             }
             if (!array_key_exists('base_revision', $prepared) || $prepared['base_revision'] !== $currentRevision) {

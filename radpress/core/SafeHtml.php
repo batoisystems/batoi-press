@@ -6,11 +6,49 @@ namespace Batoi\Press\Core;
 /** Rebuild an allowlisted tree; never return unparsed source attributes. */
 final class SafeHtml
 {
-    private const TAGS = ['main','header','footer','nav','section','article','aside','p','div','span','br','h1','h2','h3','h4','h5','h6','ul','ol','li','strong','b','em','i','del','mark','small','sub','sup','abbr','a','blockquote','code','pre','img','iframe','figure','figcaption','hr','table','thead','tbody','tfoot','tr','th','td','form','fieldset','legend','label','input','button','select','option','textarea','video','audio','source','track'];
+    private const TAGS = ['main','header','footer','nav','section','article','aside','p','div','span','br','h1','h2','h3','h4','h5','h6','ul','ol','li','strong','b','em','i','del','mark','small','sub','sup','abbr','a','blockquote','code','pre','img','iframe','figure','figcaption','hr','table','caption','thead','tbody','tfoot','tr','th','td','form','fieldset','legend','label','input','button','select','option','textarea','video','audio','source','track'];
     private const DROP = ['script','style','object','embed','svg','math','template'];
     private const VOID = ['br','hr','img','input','source','track'];
+    private const TABLE_VIEW_WRAPPERS = ['article','aside','div','figure','section'];
 
-    public static function sanitize(string $source): string
+    /** Normalize the optional content_data_attributes section of a trusted theme manifest. */
+    public static function normalizeThemeAttributes(mixed $rules): array
+    {
+        if (!is_array($rules) || count($rules) > 32) {
+            throw new \RuntimeException('Theme content data attributes must define at most 32 rules.');
+        }
+        foreach ($rules as $name => $rule) {
+            if (!is_string($name) || strlen($name) > 80 || !preg_match('/^data-theme-[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/D', $name)
+                || !is_array($rule) || array_diff(array_keys($rule), ['elements', 'type', 'values']) !== []) {
+                throw new \RuntimeException('Invalid theme content data attribute declaration.');
+            }
+            $elements = $rule['elements'] ?? null;
+            if (!is_array($elements) || !array_is_list($elements) || $elements === [] || count($elements) > 16) {
+                throw new \RuntimeException('Theme content data attributes must name 1 to 16 supported HTML elements.');
+            }
+            foreach ($elements as $tag) {
+                if (!in_array($tag, self::TAGS, true)) throw new \RuntimeException('Invalid theme content data attribute element.');
+            }
+            $type = $rule['type'] ?? null;
+            if (!in_array($type, ['token', 'integer', 'boolean', 'enum', 'text'], true)) {
+                throw new \RuntimeException('Invalid theme content data attribute value type.');
+            }
+            if ($type === 'enum') {
+                $values = $rule['values'] ?? null;
+                if (!is_array($values) || !array_is_list($values) || $values === [] || count($values) > 32) {
+                    throw new \RuntimeException('Theme content data attribute enums must define 1 to 32 allowed tokens.');
+                }
+                foreach ($values as $value) {
+                    if (!is_string($value) || !self::themeToken($value)) throw new \RuntimeException('Invalid theme content data attribute enum token.');
+                }
+            } elseif (array_key_exists('values', $rule)) {
+                throw new \RuntimeException('Only theme content data attribute enums may declare allowed values.');
+            }
+        }
+        return $rules;
+    }
+
+    public static function sanitize(string $source, array $themeAttributes = []): string
     {
         if (!class_exists(\DOMDocument::class)) {
             return nl2br(htmlspecialchars(strip_tags($source), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false);
@@ -21,14 +59,14 @@ final class SafeHtml
             $dom = new \DOMDocument();
             $dom->loadHTML('<?xml encoding="UTF-8"><!doctype html><html><body>' . $source . '</body></html>', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
             $body = $dom->getElementsByTagName('body')->item(0);
-            return $body === null ? '' : trim(self::children($body, 0));
+            return $body === null ? '' : trim(self::children($body, 0, $themeAttributes));
         } finally {
             libxml_clear_errors();
             libxml_use_internal_errors($previous);
         }
     }
 
-    private static function children(\DOMNode $node, int $depth): string
+    private static function children(\DOMNode $node, int $depth, array $themeAttributes): string
     {
         if ($depth > 80) return '';
         $html = '';
@@ -37,7 +75,7 @@ final class SafeHtml
             if (!$child instanceof \DOMElement) continue;
             $tag = strtolower($child->tagName);
             if (in_array($tag, self::DROP, true)) continue;
-            if (!in_array($tag, self::TAGS, true)) { $html .= self::children($child, $depth + 1); continue; }
+            if (!in_array($tag, self::TAGS, true)) { $html .= self::children($child, $depth + 1, $themeAttributes); continue; }
             $attributes = '';
             foreach ($child->attributes as $attribute) {
                 $name = strtolower($attribute->name);
@@ -50,6 +88,8 @@ final class SafeHtml
                     if ($value === '') continue;
                 } elseif ($name === 'target') {
                     if (!in_array($value, ['_blank','_self'], true)) continue;
+                } elseif (str_starts_with($name, 'data-theme-')) {
+                    if (!isset($themeAttributes[$name]) || !self::validThemeAttribute($themeAttributes[$name], $tag, $value)) continue;
                 } elseif (!in_array($name, ['class','id','title','alt','width','height','name','type','value','placeholder','for','rows','cols','maxlength','minlength','min','max','step','pattern','autocomplete','method','enctype','role','tabindex','colspan','rowspan','scope','datetime','lang','dir','label','kind','srclang','preload','controls','muted','loop','playsinline','default','required','checked','selected','disabled','multiple','loading','allowfullscreen'], true) && !preg_match('/^aria-[a-z-]+$/D', $name)) {
                     continue;
                 }
@@ -74,10 +114,27 @@ final class SafeHtml
             }
             $html .= '<' . $tag . $attributes . '>';
             // Libxml's HTML4 parser can nest fallback content below HTML5 void tags.
-            $html .= self::children($child, $depth + 1);
+            $html .= self::children($child, $depth + 1, $themeAttributes);
             if (!in_array($tag, self::VOID, true)) $html .= '</' . $tag . '>';
         }
         return $html;
+    }
+
+    private static function themeToken(string $value): bool
+    {
+        return preg_match('/^[a-z0-9_][a-z0-9_-]{0,63}$/iD', $value) === 1;
+    }
+
+    private static function validThemeAttribute(array $rule, string $tag, string $value): bool
+    {
+        if (!in_array($tag, $rule['elements'], true)) return false;
+        return match ($rule['type']) {
+            'token' => self::themeToken($value),
+            'integer' => preg_match('/^-?(?:0|[1-9]\d{0,5})$/D', $value) === 1,
+            'boolean' => in_array($value, ['true', 'false'], true),
+            'enum' => in_array($value, $rule['values'], true),
+            'text' => strlen($value) <= 256 && preg_match('/[\x00-\x1f\x7f<>]/u', $value) === 0,
+        };
     }
 
     /** Native presentation only: never admit arbitrary UIF actions or configuration. */
@@ -87,6 +144,9 @@ final class SafeHtml
         $tag = strtolower($element->tagName);
         if (in_array($tag, ['table','th','td'], true)) {
             $attributes += self::tableAttributes($element, $tag);
+        }
+        if ($element->hasAttribute('data-uif-table-view') || $element->hasAttribute('data-uif-table-expand')) {
+            $attributes += self::tableViewAttributes($element, $tag);
         }
         $icon = $element->getAttribute('data-uif-icon');
         if (in_array($tag, ['span', 'i'], true) && preg_match('/^[a-z][a-z0-9-]{0,63}$/D', $icon)) {
@@ -201,7 +261,11 @@ final class SafeHtml
             $table = $element->parentNode;
             while ($table instanceof \DOMElement && strtolower($table->tagName) !== 'table') $table = $table->parentNode;
             if (!$table instanceof \DOMElement || $table->getAttribute('data-uif') !== 'table') return $attributes;
-            $options = ['hide' => ['sm', 'md']];
+            $options = ['hide' => ['sm', 'md'], 'align' => ['end']];
+            if ($tag === 'td' && $element->hasAttribute('data-uif-value')) {
+                $value = $element->getAttribute('data-uif-value');
+                if (strlen($value) <= 256) $attributes['data-uif-value'] = $value;
+            }
             if ($tag === 'th') {
                 $options['type'] = ['text', 'number', 'date', 'currency', 'status'];
                 $options['priority'] = ['1', '2', '3', '4', '5'];
@@ -219,6 +283,28 @@ final class SafeHtml
             if (preg_match('/^[a-z0-9_-]{0,64}$/iD', $sort)) $attributes['data-uif-sort'] = $sort;
         }
         return $attributes;
+    }
+
+    private static function tableViewAttributes(\DOMElement $element, string $tag): array
+    {
+        $isButton = $tag === 'button';
+        if ($isButton && (!$element->hasAttribute('data-uif-table-expand') || strtolower($element->getAttribute('type')) !== 'button')) {
+            return [];
+        }
+        $wrapper = $isButton ? $element->parentNode : $element;
+        while ($isButton && $wrapper instanceof \DOMElement && !$wrapper->hasAttribute('data-uif-table-view')) {
+            $wrapper = $wrapper->parentNode;
+        }
+        if (!$wrapper instanceof \DOMElement || !$wrapper->hasAttribute('data-uif-table-view')
+            || !in_array(strtolower($wrapper->tagName), self::TABLE_VIEW_WRAPPERS, true)) {
+            return [];
+        }
+        $tables = $wrapper->getElementsByTagName('table');
+        if ($tables->length !== 1 || $tables->item(0)->getAttribute('data-uif') !== 'table') return [];
+        if (!$isButton) return ['data-uif-table-view' => ''];
+
+        $restoreLabel = $element->getAttribute('data-uif-table-expand');
+        return ['data-uif-table-expand' => strlen($restoreLabel) <= 256 ? $restoreLabel : ''];
     }
 
     private static function presentationRoot(\DOMElement $element): ?string

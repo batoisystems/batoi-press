@@ -11,6 +11,7 @@ use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PublicationState;
 use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\Config;
+use Batoi\Press\Core\HtmlContent;
 use Batoi\Press\Core\Request;
 use Batoi\Press\Core\Response;
 use Batoi\Press\Core\Slug;
@@ -78,11 +79,11 @@ final class PostController
     public function edit(?string $slug = null): Response
     {
         $post = $slug ? $this->posts->findBySlug($slug) : null;
-        if ($slug !== null && $post === null) return Response::html($this->layout('Posts','<p>Post not found.</p>'),404);
+        if ($slug !== null && $post === null) return Response::html(AdminLayout::message('Post not found', 'Check the address or return to Posts.', true), 404);
         if ($post !== null && !AdminAccess::canManagePost($this->user, $post)) {
             return $this->forbiddenPost((string)($post['slug'] ?? $slug));
         }
-        if (($post['status'] ?? '') === 'trashed') return Response::html($this->layout('Trash', '<p>Restore this post as a draft before editing.</p>' . $this->trashAction($post)));
+        if (($post['status'] ?? '') === 'trashed') return Response::html($this->layout('Trash', AdminLayout::pageHeader('Post in Trash', 'Restore this post as a draft before editing.') . $this->trashAction($post)));
         try { return Response::html($this->layout($slug ? 'Edit Post' : 'Create Post', $this->form($post))); }
         catch (\Batoi\Press\Application\ContentMutationException $error) { return Response::html($this->layout('Recovery unavailable','<p class="bp-error">' . $this->e($error->getMessage()) . '</p>' . AdminLayout::buttonLink('Review recovery','/admin/editor-recovery/list?' . http_build_query(['type'=>'post','identifier'=>$slug ?? '','format'=>'html']),'edit',true)),$error->httpStatus()); }
     }
@@ -174,7 +175,7 @@ final class PostController
         $originalSlug = (string)($source['slug'] ?? '');
         $baseRevision = $source === null ? '' : ContentRevision::for($source);
         $recovered = is_string($_GET['recovery'] ?? null) && $_GET['recovery'] !== '';
-        if ($recovered) $post = \Batoi\Press\Application\EditorRecovery::values($source,(new \Batoi\Press\Application\EditorRecovery($this->config,$this->user))->forEditor('post',$originalSlug,$_GET['recovery']),'post');
+        if ($recovered) $post = \Batoi\Press\Application\EditorRecovery::values($source,(new \Batoi\Press\Application\EditorRecovery($this->config,$this->user))->forEditor('post',$originalSlug,$_GET['recovery']),'post',new HtmlContent($this->config->paths(), $this->config->site()));
         $slug = (string)($post['slug'] ?? '');
         $requestedParent = Slug::normalize((string)($post['parent_slug'] ?? $_GET['parent'] ?? ''));
         $postType = (string)($post['post_type'] ?? $this->posts->findBySlug($requestedParent)['post_type'] ?? 'blog');
@@ -210,6 +211,10 @@ final class PostController
         $categoryField = $this->taxonomySelect('Category', 'category', 'category', (string)($post['category'] ?? 'General'), $categories);
         $publishing = $this->select((string)($post['status'] ?? 'draft')) . $this->publishDateInput((string)($post['publish_at'] ?? $post['published_at'] ?? '')) . $this->dateTimeInput('Unpublish date', 'unpublish_at', (string)($post['unpublish_at'] ?? ''), 'Optional automatic public visibility cutoff.') . $this->input('Reviewer', 'reviewer', (string)($post['reviewer'] ?? ''), false) . '<label>Workflow note <textarea name="workflow_note" rows="3" maxlength="500"></textarea><span class="bp-field-help">Saved to workflow history; never displayed publicly.</span></label>' . $this->parentSelect($requestedParent, $slug) . $categoryField . $this->layoutSelect((string)($post['layout'] ?? 'full')) . $this->input('Tags', 'tags', implode(', ', (array)($post['tags'] ?? [])), false) . '<p class="bp-field-help">Separate tags with commas.</p>' . $this->workflowHistory($post) . $this->metaList($post);
         $media = $this->input('Featured image URL', 'featured_image', (string)($post['featured_image'] ?? ''), false) . $this->input('Featured image alt text', 'featured_image_alt', (string)($post['featured_image_alt'] ?? ''), false) . '<p class="bp-field-help">Use a public image URL from <a href="/admin/media?type=images" target="_blank" rel="noopener">Media</a>. Describe meaningful images for screen-reader users; leave alt text blank only for decorative images.</p>';
+        $commentsClosed = ($source['comments_closed'] ?? false) === true;
+        $publishing .= '<label for="bp-post-comments-setting">Comments</label><select id="bp-post-comments-setting" name="comments_closed" aria-describedby="bp-post-comments-help">'
+            . '<option value="0"' . (!$commentsClosed ? ' selected' : '') . '>Use site setting</option><option value="1"' . ($commentsClosed ? ' selected' : '') . '>Off for this post</option></select>'
+            . '<p id="bp-post-comments-help" class="bp-field-help">Turning comments off hides the discussion and keeps existing comments in moderation.</p>';
         $seo = $this->input('SEO Title', 'seo_title', (string)($post['seo_title'] ?? ''), false) . '<label>SEO Description <textarea name="seo_description">' . $this->e((string)($post['seo_description'] ?? '')) . '</textarea><span class="bp-field-help">Short article summary for search snippets and social previews.</span></label>';
         $seo .= '<details><summary>Social sharing metadata</summary><p>Leave blank to use post defaults. Images and OG URL require absolute HTTPS URLs. Twitter card accepts summary or summary_large_image.</p>';
         foreach (\Batoi\Press\Core\SocialMetadata::FIELDS as $field) {

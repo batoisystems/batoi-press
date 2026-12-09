@@ -273,7 +273,7 @@ final class AuditLog
         $entry['target'] = (string)($entry['target'] ?? '');
         $entry['outcome'] = (string)($entry['outcome'] ?? 'success');
         $entry['ip'] = (string)($entry['ip'] ?? '');
-        $entry['details'] = is_array($entry['details'] ?? null) ? $entry['details'] : [];
+        $entry['details'] = is_array($entry['details'] ?? null) ? $this->safeDetails($entry['details']) : [];
         return $entry;
     }
 

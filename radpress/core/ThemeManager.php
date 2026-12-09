@@ -101,6 +101,9 @@ final class ThemeManager
             'menu_locations' => $this->normalizeMenuLocations((array)($raw['menu_locations'] ?? [])),
             'page_templates' => $this->normalizePageTemplates((array)($raw['page_templates'] ?? [])),
             'collection_layouts' => $this->normalizeCollectionLayouts($raw['collection_layouts'] ?? []),
+            'content_data_attributes' => SafeHtml::normalizeThemeAttributes(
+                array_key_exists('content_data_attributes', $raw) ? $raw['content_data_attributes'] : []
+            ),
             'assets' => [
                 'styles' => $this->normalizeEntries((array)($assets['styles'] ?? []), 'style'),
                 'scripts' => $this->normalizeEntries((array)($assets['scripts'] ?? []), 'script'),

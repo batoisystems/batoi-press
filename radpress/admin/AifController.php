@@ -137,7 +137,7 @@ final class AifController
             ? 'AIF is enabled and the configured provider reports available. Keep reviewing audit logs for each assist action.'
             : 'AIF is not active. The default installation makes no AI provider calls and assist actions remain unavailable.';
 
-        return '<section class="bp-command-hero bp-aif-readiness"><div><p class="bp-section-kicker">AIF readiness</p><h1>' . $this->e($state) . '</h1><p>' . $this->e($message) . '</p></div><span class="bp-status-badge ' . ($enabled && $available ? 'is-published' : 'is-draft') . '">' . $this->e($state) . '</span></section>';
+        return '<section class="bp-command-hero bp-aif-readiness"><div><p class="bp-section-kicker">AIF readiness</p><h2>' . $this->e($state) . '</h2><p>' . $this->e($message) . '</p></div><span class="bp-status-badge ' . ($enabled && $available ? 'is-published' : 'is-draft') . '">' . $this->e($state) . '</span></section>';
     }
 
     private function trustBoundary(): string

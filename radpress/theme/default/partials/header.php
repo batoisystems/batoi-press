@@ -58,7 +58,16 @@ $branchIsCurrent = function (string $id, array $trail = []) use (&$branchIsCurre
     return false;
 };
 
-$renderMenu = function (string $parent = '', int $depth = 0, array $trail = [], string $parentPresentation = 'link') use (&$renderMenu, $menuChildren, $branchIsCurrent): void {
+$searchUrl = bp_url('/search');
+$showSearchLink = ($site['search_enabled'] ?? false) === true && ($localizedAssets ?? true);
+foreach ($menuItems as $item) {
+    if (($item['url'] ?? '') !== '' && bp_url((string)$item['url']) === $searchUrl) {
+        $showSearchLink = false;
+        break;
+    }
+}
+
+$renderMenu = function (string $parent = '', int $depth = 0, array $trail = [], string $parentPresentation = 'link') use (&$renderMenu, $menuChildren, $branchIsCurrent, $showSearchLink, $searchUrl): void {
     if ($depth >= MenuRepository::MAX_DEPTH || empty($menuChildren[$parent])) {
         return;
     }
@@ -122,6 +131,11 @@ $renderMenu = function (string $parent = '', int $depth = 0, array $trail = [], 
             echo '</div>';
         }
         echo '</li>';
+    }
+    if ($depth === 0 && $showSearchLink) {
+        $current = bp_is_current_url('/search');
+        echo '<li class="bp-menu-item"><div class="bp-menu-item-control"><a href="' . bp_attr($searchUrl) . '"'
+            . ($current ? ' aria-current="page"' : '') . '>Search</a></div></li>';
     }
     echo '</ul>';
 };

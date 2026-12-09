@@ -34,7 +34,7 @@ final class App
         }
 
         $files = new FileStore();
-        $html = new HtmlContent();
+        $html = new HtmlContent($config->paths(), $site);
         $theme = new Theme($config->paths(), $site, PHP_SAPI !== 'cli' && $request->method === 'GET'
             && PublicDelivery::isPublicRead($request));
         $pages = new PageRepository($config->paths(), $files, $html);

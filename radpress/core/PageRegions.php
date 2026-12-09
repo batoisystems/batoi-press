@@ -10,15 +10,21 @@ use RuntimeException;
 final class PageRegions
 {
     public const FIELDS = ['header' => 'header_variant', 'footer' => 'footer_variant'];
+    private const MAX_TEMPLATE_BYTES = 65536;
 
-    public function __construct(private readonly Paths $paths) {}
+    private readonly HtmlContent $html;
+
+    public function __construct(private readonly Paths $paths, ?array $site = null)
+    {
+        $this->html = new HtmlContent($paths, $site);
+    }
 
     public function library(): array
     {
         return (new WebsiteDocumentStore($this->paths))->read('page-regions');
     }
 
-    public function save(array $input, string $revision): void
+    public function save(array $input, string $revision): string
     {
         $store = new WebsiteDocumentStore($this->paths);
         $library = $store->read('page-regions');
@@ -34,6 +40,9 @@ final class PageRegions
         }
 
         $name = $this->text($input, 'name', 100);
+        $existing = $library[$kind][$id] ?? [];
+        $templateSource = $this->text($input + ['template_html' => $existing['template_html'] ?? ''], 'template_html', self::MAX_TEMPLATE_BYTES);
+        $templateHtml = $this->template($kind, $templateSource);
         $title = $this->text($input, 'title', 150);
         $description = $this->text($input, 'description', 1000);
         $links = [];
@@ -46,12 +55,29 @@ final class PageRegions
             }
             $links[] = ['label' => $label, 'url' => $url];
         }
-        if ($name === '' || ($title === '' && $description === '' && $links === [])) {
-            throw new RuntimeException('Enter a name and add a title, text, or a link.');
+        if ($name === '' || ($title === '' && $description === '' && $links === [] && $templateHtml === '')) {
+            throw new RuntimeException('Enter a name and add a title, text, a link, or a custom HTML template.');
         }
         $id = $id !== '' ? $id : 'region-' . bin2hex(random_bytes(8));
         $library[$kind][$id] = compact('name', 'title', 'description', 'links');
+        if ($templateHtml !== '') $library[$kind][$id]['template_html'] = $templateHtml;
         $store->commit('page-regions', $library, $revision);
+        return $id;
+    }
+
+    private function template(string $kind, string $source): string
+    {
+        if ($source === '') return '';
+        if (str_contains($source, '<?')) throw new RuntimeException('Enter HTML markup in the template field.');
+        $html = $this->html->sanitize($source);
+        if ($html === '') throw new RuntimeException('Add supported HTML to the template.');
+        if (strlen($html) > self::MAX_TEMPLATE_BYTES) throw new RuntimeException('Shorten the HTML template to 64 KiB or less.');
+        $other = $kind === 'header' ? 'footer' : 'header';
+        if (preg_match('~<(?:main|' . $other . ')\b~i', $html)
+            || (preg_match('~<' . $kind . '\b~i', $html) && $this->landmark($html, $kind) !== [0, strlen($html)])) {
+            throw new RuntimeException('Use a single outer <' . $kind . '> element or enter its inner markup.');
+        }
+        return $html;
     }
 
     public function selections(array $input, array $existing = []): array
@@ -139,6 +165,16 @@ final class PageRegions
 
     private function markup(string $kind, array $region): string
     {
+        $source = $region['template_html'] ?? '';
+        if (is_string($source) && $source !== '' && strlen($source) <= self::MAX_TEMPLATE_BYTES) {
+            try {
+                $template = $this->template($kind, $source);
+                $html = $this->landmark($template, $kind) === [0, strlen($template)] ? $template : '<' . $kind . '>' . $template . '</' . $kind . '>';
+                return function_exists('bp_localize_markup_urls') ? \bp_localize_markup_urls($html) : $html;
+            } catch (RuntimeException) {
+                // Older or imported templates can fall back to the structured fields.
+            }
+        }
         $e = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $html = '<' . $kind . ' class="bp-page-region bp-page-region-' . $kind . '">';
         if (($region['title'] ?? '') !== '') $html .= '<strong>' . $e($region['title']) . '</strong>';

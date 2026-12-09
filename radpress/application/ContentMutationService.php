@@ -123,6 +123,9 @@ final class ContentMutationService
                 $clean['original_slug'] = (string)$existing['slug'];
             }
             $clean['status'] = PublicationState::normalize($input['status'] ?? 'draft');
+            if ($type === 'post' && isset($input['comments_closed'])) {
+                $clean['comments_closed'] = $input['comments_closed'] === '1';
+            }
             $saved = $this->repository($type)->save($clean, $actor);
             $record = $this->find($type, (string)$saved['slug']);
             $result = $this->result($type, $existing === null ? 'created' : 'updated', $existing, $record);

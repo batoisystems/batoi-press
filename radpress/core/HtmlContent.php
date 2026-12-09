@@ -31,9 +31,36 @@ final class HtmlContent
     ];
     private const VOID_TAGS = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'];
 
+    private ?array $themeAttributes = null;
+
+    public function __construct(private readonly ?Paths $paths = null, private readonly ?array $site = null)
+    {
+    }
+
+    public function scopedTo(Paths $paths): self
+    {
+        return $this->paths === $paths ? $this : new self($paths);
+    }
+
     public function sanitize(string $html): string
     {
-        return SafeHtml::sanitize($html);
+        return SafeHtml::sanitize($html, stripos($html, 'data-theme-') === false ? [] : $this->themeAttributes());
+    }
+
+    private function themeAttributes(): array
+    {
+        if ($this->paths === null) return [];
+        if ($this->themeAttributes !== null) return $this->themeAttributes;
+        try {
+            $files = new FileStore();
+            $sitePath = $this->paths->configPath('site.json');
+            $site = $this->site ?? (is_file($sitePath) ? $files->readJson($sitePath) : []);
+            $themes = new ThemeManager($this->paths, $files);
+            return $this->themeAttributes = $themes->manifest($themes->activeSlug($site))['content_data_attributes'];
+        } catch (\RuntimeException) {
+            // Content remains available with the standard sanitizer if the theme declaration is unavailable.
+            return $this->themeAttributes = [];
+        }
     }
 
     /** Safe summaries only: never include removed source or attribute values. */

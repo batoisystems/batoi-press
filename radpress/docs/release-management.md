@@ -69,6 +69,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- `4.9.0` adds public website search, moderated post comments, reusable HTML headers and footers, and admin usability improvements. See the [4.9.0 release notes](releases/v4.9.0.md).
+
 - `4.8.0` adds per-page header and footer selections, a reusable library, and private page previews. See the [4.8.0 release notes](releases/v4.8.0.md).
 
 - `4.7.0` adds signed theme staging, activation, and rollback in Press Admin. See the [4.7.0 release notes](releases/v4.7.0.md).

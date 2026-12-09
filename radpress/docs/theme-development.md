@@ -70,6 +70,43 @@ Template keys and layout names use lowercase letters, numbers, underscores, and 
 
 Bundled files resolve from `/theme-assets/{theme}/{path}`. Use `bp_theme_asset('images/example.webp')` inside a template instead of calculating filesystem or public paths. Keep site-owned logos and content images in the typed site asset store, and keep reusable third-party packages in Media Libraries.
 
+### Data attributes in saved HTML
+
+Press preserves CSS class names on supported HTML elements. Built-in UIF
+presentation attributes are accepted according to their component's element
+and value rules. For example, an expandable table uses a
+`data-uif-table-view` wrapper with one `data-uif="table"` and a
+`type="button"` control with `data-uif-table-expand`.
+
+A theme can declare additional content attributes in `theme.json`:
+
+```json
+"content_data_attributes": {
+  "data-theme-example-layout": {
+    "elements": ["section", "article"],
+    "type": "enum",
+    "values": ["wide", "compact"]
+  },
+  "data-theme-example-columns": {
+    "elements": ["section"],
+    "type": "integer"
+  }
+}
+```
+
+Use a stable `data-theme-<namespace>-<name>` name across theme versions.
+Each rule lists the supported elements explicitly. Value types are `enum`
+(one of the declared tokens), `token` (up to 64 letters, digits, underscores,
+or hyphens), `integer` (up to six digits, optionally negative), `boolean`
+(`true` or `false`), and `text` (up to 256 UTF-8 bytes of plain text).
+Theme scripts should treat these values as content input and use text or
+typed DOM APIs when consuming them.
+
+The active theme's declarations apply when content is saved and rendered.
+Copy the declarations to successor themes that use the same markup. The
+theme namespace keeps UIF actions, endpoints, and Press runtime attributes
+under their existing validation rules.
+
 ## Versioned compatibility contract
 
 `contract` defaults to `1.0.0` for legacy manifests; other contract versions are rejected until supported. Optional `compatibility.php` and `compatibility.press` use three-component `min` and `max_exclusive` bounds. An incompatible theme remains available for inspection but public rendering returns 503 before executing its layouts. Review compatibility in Themes and preview before activation.
@@ -85,6 +122,38 @@ For an existing custom theme, first retain its layouts/assets and omit new optio
 `$theme` includes normalized manifest metadata, declared assets, validation status, and errors. The renderer injects declared asset tags; layouts should not duplicate those entry points.
 
 Page layouts also receive `$latestPosts`. It is an empty array unless the page enables its Latest posts section; otherwise it contains up to the page's configured limit of newest published posts. Custom themes can render this collection directly. The bundled Standard and Landing layouts use `partials/latest-posts.php`.
+
+### Website search
+
+Website search is enabled on fresh browser installations. On an existing site,
+open **Settings → Website search**, enable it, and save. Versatile adds a Search
+link to the main navigation. For a custom theme that uses Press menus, add a
+link to `/search` under **Menus**. In a custom PHP header, use
+`bp_url('/search')` to build the link. Press renders the bundled results layout
+inside the active theme. A theme can override it with `layouts/search.php`,
+which receives `$search` with `query`, `results`, `count`, `page`, and
+`lastPage`. Each result has a `title`, `type`, `excerpt`, and site-relative
+`path`.
+
+The implementation uses a server-rendered GET form and searches live pages,
+posts, and published products. Titles rank above matches in the summary, body,
+or headings of standard page blocks and grid cells. Search works with
+subdirectory installations and requires a running Press installation. Static
+exports omit Versatile's built-in Search link.
+
+Implementation and verification plan:
+
+1. Add an installation setting with a check for existing pages, archives, and
+   public files at `/search`.
+2. Build the public route from the existing repositories and visibility rules,
+   with ranked, paginated results and no indexing of query URLs.
+3. Add the Versatile navigation link and a reusable results layout. Verify
+   enabled and disabled states, custom themes, nested URLs, and draft exclusion.
+
+Chrome verification covered desktop, mobile dark mode, JavaScript disabled,
+pagination, and enabling and disabling search from Settings. PHP regression
+coverage includes the custom theme fallback, subdirectory links, published
+content rules, and existing `/search` routes.
 
 The Admin Themes preview supports home, standard, landing, ecommerce, post, blog, archive, and 404 layouts without activating the candidate theme. Static export uses the same page-template resolver and copies active-theme assets to matching public paths.
 
@@ -278,6 +347,7 @@ Home and Blog before activation. The previous theme remains available for
 rollback.
 
 ## Header and Footer Ownership
+
 Site owners and administrators can create reusable alternatives under **Pages →
 Manage headers and footers**. Editors choose **Site default**, a named alternative,
 or **Hide** independently for each region in the page editor. **Preview page**
@@ -289,6 +359,13 @@ theme has ambiguous or missing landmarks, the preview identifies the affected
 region and Press retains that theme markup. Existing pages use the theme’s
 default regions. Editing a shared alternative updates every page using it.
 
+Open **Custom HTML template** on an alternative to supply HTML with your own
+classes, navigation, and logo images. Copy the logo URL from Media and use it
+in an <code>&lt;img src="…" alt="…"&gt;</code> element. You can enter one matching
+outer `<header>` or `<footer>`, or let Press supply the landmark. Press sanitizes
+the HTML using the active theme's declared content attributes. After saving,
+the editor reopens the saved alternative. Clear the HTML field to use the
+saved title, text, and links again.
 
 Use the canonical Batoi header/footer knowledge base at
 `https://www.batoi.com/resources/docs/press/header-footer-standards` for shared

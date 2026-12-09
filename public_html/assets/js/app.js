@@ -333,7 +333,9 @@ function enhanceEditorRecovery() {
             await save();
             clearTimeout(timer);
             submitting = true;
-            form.requestSubmit(event.submitter instanceof HTMLElement ? event.submitter : undefined);
+            // A publishing-only change can finish recovery before the browser exits the original submit.
+            const submitter = event.submitter instanceof HTMLElement ? event.submitter : undefined;
+            window.setTimeout(() => form.requestSubmit(submitter), 0);
         });
         window.addEventListener('beforeunload', (event) => {
             if (!submitting && (dirty || snapshot().full !== initial)) { event.preventDefault(); event.returnValue = ''; }
@@ -1221,7 +1223,41 @@ function enhancePublicCodeBlocks() {
         header.append(label, copy);
         pre.before(wrapper);
         wrapper.append(header, pre);
-        pre.setAttribute('tabindex', '0');
+    });
+}
+
+function enhanceScrollableContent() {
+    const scrollables = document.querySelectorAll(
+        '.bp-table-wrap, .bp-collection-table, .bp-admin-body pre, .bp-public-body .bp-prose pre'
+    );
+    const listeners = new WeakMap();
+    const observer = new ResizeObserver((entries) => entries.forEach(({target}) => listeners.get(target)?.()));
+    scrollables.forEach((element) => {
+        if (element.hasAttribute('tabindex')) return;
+        const table = element.querySelector(':scope > table');
+        const attributes = { tabindex: '0' };
+        if (!element.hasAttribute('role')) attributes.role = 'region';
+        if (!element.hasAttribute('aria-label') && !element.hasAttribute('aria-labelledby')) {
+            const section = element.closest('section');
+            const heading = section?.querySelector(':scope > header h2, :scope > h2')
+                ?? element.closest('main')?.querySelector('h1');
+            const title = heading?.textContent.trim();
+            const caption = table?.caption?.textContent.trim();
+            attributes['aria-label'] = caption || (title ? title + (table ? ' table' : ' code sample') : (table ? 'Table' : 'Code sample'));
+        }
+        const refresh = () => {
+            const scrolls = element.clientWidth > 0 && element.clientHeight > 0
+                && (element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight);
+            for (const [name, value] of Object.entries(attributes)) {
+                if (scrolls && !element.hasAttribute(name)) element.setAttribute(name, value);
+                if (!scrolls && element.getAttribute(name) === value) element.removeAttribute(name);
+            }
+        };
+        refresh();
+        for (const target of [element, table].filter(Boolean)) {
+            listeners.set(target, refresh);
+            observer.observe(target);
+        }
     });
 }
 
@@ -1599,6 +1635,7 @@ document.addEventListener('DOMContentLoaded', () => {
     enhanceEditorMedia();
     enhanceAifPanels();
     enhancePublicCodeBlocks();
+    enhanceScrollableContent();
     loadMathJaxWhenNeeded();
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') {
@@ -1612,15 +1649,39 @@ document.addEventListener('DOMContentLoaded', () => {
 // Navigation remains visible when JavaScript is unavailable.
 document.addEventListener('DOMContentLoaded', () => {
     const toggle = document.querySelector('[data-bp-admin-nav-toggle]');
-    if (!toggle) return;
+    const sidebar = document.getElementById('bp-admin-navigation');
+    if (!toggle || !sidebar) return;
     const small = window.matchMedia('(max-width: 720px)');
     const close = document.querySelector('[data-bp-admin-nav-close]');
-    close?.addEventListener('click', () => { document.body.classList.remove('bp-admin-nav-open'); toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); });
+    const firstLink = () => sidebar.querySelector('a[aria-current]') ?? sidebar.querySelector('a');
+    const setOpen = (open) => {
+        document.body.classList.toggle('bp-admin-nav-open', open);
+        toggle.setAttribute('aria-expanded', String(open));
+    };
+    const dismiss = () => {
+        setOpen(false);
+        toggle.focus();
+    };
+    const sync = () => {
+        const focused = document.activeElement;
+        toggle.hidden = !small.matches;
+        if (close) close.hidden = !small.matches;
+        setOpen(false);
+        if (small.matches && sidebar.contains(focused)) toggle.focus();
+        if (!small.matches && (focused === toggle || focused === close)) firstLink()?.focus();
+    };
+    close?.addEventListener('click', dismiss);
     document.body.classList.add('bp-admin-nav-ready');
-    const sync = () => { toggle.hidden = !small.matches; if (close) close.hidden = !small.matches; if (!small.matches) { document.body.classList.remove('bp-admin-nav-open'); toggle.setAttribute('aria-expanded', 'false'); } };
-    toggle.addEventListener('click', () => { const open = document.body.classList.toggle('bp-admin-nav-open'); toggle.setAttribute('aria-expanded', String(open)); if (open) document.querySelector('#bp-admin-navigation a[aria-current]')?.focus(); });
-    document.addEventListener('keydown', event => { if (event.key === 'Escape' && document.body.classList.contains('bp-admin-nav-open')) { document.body.classList.remove('bp-admin-nav-open'); toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); } });
-    small.addEventListener('change', sync); sync();
+    toggle.addEventListener('click', () => {
+        const open = toggle.getAttribute('aria-expanded') === 'false';
+        setOpen(open);
+        if (open) (firstLink() ?? close)?.focus();
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && document.body.classList.contains('bp-admin-nav-open')) dismiss();
+    });
+    small.addEventListener('change', sync);
+    sync();
 });
 
 // Field IDs are authored explicitly; adding a row never changes existing submission keys.

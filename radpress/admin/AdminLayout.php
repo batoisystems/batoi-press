@@ -41,7 +41,7 @@ final class AdminLayout
     public static function message(string $title, string $message, bool $error = false): string
     {
         $class = $error ? 'bp-error bp-uif-danger' : 'bp-notice bp-uif-notice';
-        return self::render($title, '<p class="' . $class . '">' . self::e($message) . '</p>');
+        return self::render($title, self::pageHeader($title) . '<p class="' . $class . '">' . self::e($message) . '</p>');
     }
 
     public static function e(string $value): string
@@ -156,6 +156,7 @@ final class AdminLayout
                 ['label' => 'Menus', 'href' => '/admin/menus', 'icon' => 'menu'],
                 ['label' => 'Widgets', 'href' => '/admin/widgets', 'icon' => 'dashboard'],
                 ['label' => 'Forms', 'href' => '/admin/forms', 'icon' => 'file'],
+                ['label' => 'Comments', 'href' => '/admin/comments', 'icon' => 'file'],
             ],
             'Site' => [
                 ['label' => 'Settings', 'href' => '/admin/settings', 'icon' => 'settings'],

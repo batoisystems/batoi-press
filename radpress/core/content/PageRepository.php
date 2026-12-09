@@ -12,11 +12,14 @@ use RuntimeException;
 
 final class PageRepository
 {
+    private readonly HtmlContent $html;
+
     public function __construct(
         private readonly Paths $paths,
         private readonly FileStore $files,
-        private readonly HtmlContent $html
+        HtmlContent $html
     ) {
+        $this->html = $html->scopedTo($paths);
     }
 
     public function findBySlug(string $slug): ?array
@@ -49,7 +52,9 @@ final class PageRepository
 
     public function allPublished(bool $withBody = true): array
     {
-        return array_values(array_filter($withBody ? $this->all() : $this->metadata(), static fn (array $page): bool => PublicationState::isPublic($page)));
+        return (new ContentTransaction($this->paths, $this->files))->read(
+            'page', fn (): array => $this->loadFrom($this->paths->contentPath('pages'), $withBody, true)
+        );
     }
 
     public function all(): array
@@ -100,6 +105,10 @@ final class PageRepository
         }
         $parentSlug = Slug::normalize((string)($input['parent_slug'] ?? $existing['parent_slug'] ?? ''));
         $retainsExistingPath = $existing !== null && ($existing['slug'] ?? '') === $slug && empty($existing['parent_slug']);
+        if (!$retainsExistingPath && $parentSlug === '' && $slug === 'search'
+            && ((new WebsiteDocumentStore($this->paths, $this->files))->read('site')['search_enabled'] ?? false) === true) {
+            throw new RuntimeException('The /search path is reserved while website search is enabled.');
+        }
         if (!$retainsExistingPath && $parentSlug === '' && in_array($slug, (new PostRepository($this->paths, $this->files, $this->html))->types(), true)) {
             throw new RuntimeException('This page path is reserved for a post archive.');
         }
@@ -275,7 +284,7 @@ final class PageRepository
         return $dir;
     }
 
-    private function loadFrom(string $base, bool $withBody = true): array
+    private function loadFrom(string $base, bool $withBody = true, bool $publicOnly = false): array
     {
         if (!is_dir($base)) {
             return [];
@@ -290,6 +299,7 @@ final class PageRepository
             }
 
             $meta = $this->files->readJson($metaFile);
+            if ($publicOnly && !PublicationState::isPublic($meta)) continue;
             if ($withBody) $meta['body'] = $this->html->sanitize($this->files->read($bodyFile));
             $items[] = $meta;
         }

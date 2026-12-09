@@ -215,6 +215,22 @@ try {
     assertTemplate(str_contains($body, 'Default header') && str_contains($body, 'Event information') && !str_contains($body, 'Default footer'), 'Preview uses the same renderer and independent region selections');
     $home = $app->handle(new \Batoi\Press\Core\Request('GET', '/', [], [], []))->content();
     assertTemplate(str_contains($home, 'Default header') && str_contains($home, 'Default footer'), 'Other pages preserve site defaults');
+    $manifest['content_data_attributes'] = ['data-theme-campaign-color' => ['elements' => ['nav'], 'type' => 'enum', 'values' => ['blue']]];
+    $files->writeJson($paths->themePath('demo/theme.json'), $manifest);
+    $regions = new \Batoi\Press\Core\PageRegions($paths);
+    $regions->save(['kind' => 'header', 'id' => $header, 'name' => 'Campaign', 'title' => 'Campaign <2026>',
+        'template_html' => '<header class="campaign-shell"><nav aria-label="Campaign" data-theme-campaign-color="blue" data-theme-campaign-extra="unused"><a href="/"><img src="/assets/logo.png" width="120" height="40" alt="Campaign logo" onerror="blocked"></a></nav><script>ignored</script></header>'], $revision());
+    $regions->save(['kind' => 'footer', 'id' => $footer, 'name' => 'Event footer', 'description' => 'Event information',
+        'template_html' => '<div class="campaign-footer"><img src="https://example.test/logo.png" alt="Partner logo"><a href="/contact">Contact</a></div>'], $revision());
+    $pages->save(['title' => 'Campaign', 'slug' => 'campaign', 'status' => 'published', 'footer_variant' => $footer], 'owner');
+    $body = $app->handle(new \Batoi\Press\Core\Request('GET', '/campaign', [], [], []))->content();
+    assertTemplate(str_contains($body, '<header class="campaign-shell"><nav aria-label="Campaign" data-theme-campaign-color="blue">') && str_contains($body, 'width="120" height="40" alt="Campaign logo"')
+        && str_contains($body, '<footer><div class="campaign-footer">') && str_contains($body, 'alt="Partner logo"')
+        && !str_contains($body, 'Campaign &lt;2026&gt;') && !str_contains($body, 'data-theme-campaign-extra') && !str_contains($body, 'onerror=') && !str_contains($body, '<script>ignored'),
+        'Custom templates retain logos, classes, and a single landmark per region while stripping executable markup');
+    $regions->save(['kind' => 'header', 'id' => $header, 'name' => 'Campaign', 'title' => 'Campaign <2026>', 'template_html' => ''], $revision());
+    $body = $app->handle(new \Batoi\Press\Core\Request('GET', '/campaign', [], [], []))->content();
+    assertTemplate(str_contains($body, 'Campaign &lt;2026&gt;') && !str_contains($body, 'campaign-shell'), 'Clearing the custom template restores the basic presentation');
     $export = (new \Batoi\Press\Core\StaticExporter($paths, $pages, $posts, $site, $products))->export();
     assertTemplate($export['ok'] ?? false, 'Custom block export must succeed');
     $zip = new ZipArchive();

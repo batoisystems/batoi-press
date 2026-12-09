@@ -165,6 +165,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errors === []) {
             'tagline' => 'A secure flat-file CMS and publishing engine aligned with Batoi RAD.',
             'base_url' => rtrim($baseUrl, '/'),
             'theme' => 'default',
+            'search_enabled' => true,
             'brand_display' => 'text',
             'brand_logo_alt' => $siteName,
             'locale' => 'en',
@@ -199,11 +200,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errors === []) {
 
 $body = '<section class="bp-installer-hero"><div><div class="bp-section-kicker">Batoi Press</div><h1>Install Batoi Press</h1><p>Configure a secure flat-file publishing site and create the first owner account.</p></div><div class="bp-installer-badge">PHP ' . bp_install_esc(PHP_VERSION) . '</div></section>';
 if ($errors !== []) {
-    $body .= '<div class="bp-error"><strong>Review required:</strong><ul>';
+    $body .= '<section class="bp-error" aria-labelledby="bp-install-errors" tabindex="-1" autofocus><h2 id="bp-install-errors">Review required</h2><ul>';
     foreach ($errors as $error) {
         $body .= '<li>' . bp_install_esc($error) . '</li>';
     }
-    $body .= '</ul></div>';
+    $body .= '</ul></section>';
 }
 if ($hasLock && !$hasOwner) {
     $body .= '<div class="bp-notice"><strong>Setup lock will be refreshed:</strong> <code>radpress/config/installed.lock</code> exists, but no owner account was found. Complete the form below to repair setup and create the first owner.</div>';
@@ -224,7 +225,9 @@ if ($errors === [] || $_SERVER['REQUEST_METHOD'] === 'POST') {
     $body .= '<form method="post" class="bp-form bp-installer-form bp-uif-surface">';
     $body .= $setupCsrf->field();
     $body .= '<div class="bp-form-section"><div><h2>Site</h2><p>Name the site and confirm the public URL used for links and feeds.</p></div><div class="bp-form-grid"><label>Site Name <input type="text" name="site_name" value="' . $siteValue . '" required></label><label>Base URL <input type="url" name="base_url" value="' . $baseValue . '" required></label></div></div>';
-    $body .= '<div class="bp-form-section"><div><h2>Owner</h2><p>Create the first owner account. Use a strong password of at least 10 characters.</p></div><div class="bp-form-grid"><label>Owner Username <input type="text" name="username" value="' . $usernameValue . '" autocomplete="username" required></label><label>Owner Email <input type="email" name="email" value="' . $emailValue . '" autocomplete="email"></label><label class="bp-field-wide">Owner Password <input type="password" name="password" autocomplete="new-password" required minlength="10"></label></div></div>';
+    $body .= '<div class="bp-form-section"><div><h2>Owner</h2><p>Create the first owner account. Use a strong password of at least 10 characters.</p></div><div class="bp-form-grid">'
+        . '<div><label for="bp-install-username">Owner Username</label><input type="text" id="bp-install-username" name="username" value="' . $usernameValue . '" autocomplete="username" required minlength="3" maxlength="64" pattern="[a-zA-Z0-9._\-]{3,64}" aria-describedby="bp-install-username-help"><span class="bp-field-help" id="bp-install-username-help">Use 3–64 letters, numbers, dots, underscores, or dashes.</span></div>'
+        . '<label>Owner Email <input type="email" name="email" value="' . $emailValue . '" autocomplete="email"></label><label class="bp-field-wide">Owner Password <input type="password" name="password" autocomplete="new-password" required minlength="10"></label></div></div>';
     $body .= '<div class="bp-form-actions"><button type="submit">Install Batoi Press</button></div>';
     $body .= '</form>';
 }

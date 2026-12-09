@@ -42,6 +42,41 @@ The admin console uses UIF-backed layout primitives for:
 - status and role badges
 - notices, empty states, and danger-zone actions
 
+### UI review and implementation plan
+
+1. Verify the official stable UIF version and the bundled asset checksums.
+2. Review the admin navigation, editors, management screens, and role-specific
+   routes in Chrome at desktop and narrow viewport widths. Include the installer,
+   authentication, public pages, and theme previews in the shared UI review.
+3. Apply Google Modern Web Guidance to verified navigation, form, table, focus,
+   and responsive layout issues. Fix shared patterns first, then address defects
+   specific to a screen.
+4. Repeat the browser checks and run the relevant PHP and JavaScript regressions.
+   Record the routes and states covered, including any conditions that need a
+   separate hosting or integration fixture.
+
+### Review findings
+
+- Synced and verified Batoi UIF 4.2.0. The bundled assets already matched the
+  latest stable release.
+- Kept long paths, endpoints, and XML examples within the page. Stacked
+  guidance cards on narrow screens and allowed form fieldsets to shrink.
+- Made scrollable tables and code samples reachable by keyboard and gave
+  their scroll regions accessible names. The mobile menu sends focus to an
+  available navigation link on open and returns it to the menu button on close.
+- Added headings to shared admin messages and Trash views, and corrected the
+  heading level of the AIF readiness panel. The installer now explains its
+  username constraints and focuses the error summary after failed validation.
+
+Chrome review at 360 and 1440 pixels covered the 24 owner navigation entries,
+representative editor and management routes, theme previews, public pages, and
+empty or missing states. The review also covered login and password recovery
+at 360 pixels. Editor, author, and viewer accounts each saw role-specific
+navigation and the Access Restricted screen when opening Settings. A fresh
+installer was tested through validation, completion, and the post-install
+lock in a disposable local copy. Live provider flows and commerce checkout
+require separate enabled fixtures.
+
 ## Batoi AIF
 
 Batoi AIF is an integrated Press feature and remains opt-in. It owns the

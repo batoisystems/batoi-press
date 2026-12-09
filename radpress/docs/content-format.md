@@ -67,6 +67,35 @@ Posts use `post_type` as their URL prefix: `blog` (the default for existing reco
 
 Post page blocks accept boolean `show_image`, `show_date`, and `show_read_more` options. Missing options default to false to preserve old blocks. Default-theme archives support `posts_per_page` and opt-in `posts_load_more`; Previous/Next links work without JavaScript. Static exports contain complete type archives rather than client-side pagination.
 
+### Post comments
+
+Comments are off until enabled under **Settings → Post comments**. Visitors can
+leave a plain-text comment on a public post with a display name. Submissions
+enter moderation and require a running Press site. In the post editor, use
+**Publishing → Comments** to follow the site setting or turn comments off
+for an individual post. Closing a discussion keeps its comments in the queue.
+
+Implementation plan:
+
+1. Attach discussions to stable post identifiers and retain them in private
+   storage so that changing a post address preserves its comments.
+2. Add an accessible submission form with session-bound tokens, submission
+   limits, and approval before publication.
+3. Add a **Comments** queue under **Publish**. Owners, administrators, and
+   editors can approve, hide, mark spam, or return comments to pending.
+4. Verify visibility, moderation, post renames, and the disabled state.
+
+Comment records live under `radpress/content/comments/`, outside the public
+document root, and are included in installation backups. The public post shows
+the five newest approved comments. Its discussion view shows all approved
+comments in pages and contains the submission form.
+
+Chrome verification covered mobile submissions with JavaScript disabled,
+validation focus, repeat submissions, moderation, and the site and post
+controls. PHP regression tests cover role restrictions, stale moderation
+after a comment returns to its previous status, and preserving comments
+when a post's address changes.
+
 ## XML import
 
 The additive native format uses a `<batoi-press>` root with `pages/page`, `posts/post`, and optional `media/file` children. Content fields include `title`, `slug`, `status`, `body` (HTML in CDATA), `parent_slug`, category, tags and SEO fields. Posts also accept `post_type`, `published_at`, `featured_image`, and `featured_image_alt`. Unknown XML formats, including WordPress exports and sitemap XML, require conversion; they are not accepted as backups.

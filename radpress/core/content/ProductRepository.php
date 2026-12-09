@@ -13,8 +13,11 @@ use RuntimeException;
 
 final class ProductRepository
 {
-    public function __construct(private readonly Paths $paths, private readonly FileStore $files, private readonly HtmlContent $html)
+    private readonly HtmlContent $html;
+
+    public function __construct(private readonly Paths $paths, private readonly FileStore $files, HtmlContent $html)
     {
+        $this->html = $html->scopedTo($paths);
     }
 
     public function all(): array
@@ -22,13 +25,14 @@ final class ProductRepository
         return (new ContentTransaction($this->paths, $this->files))->read('product', fn(): array => $this->loadAll());
     }
 
-    private function loadAll(bool $withBody = true): array
+    private function loadAll(bool $withBody = true, bool $publicOnly = false): array
     {
         $base = $this->paths->contentPath('products');
         $items = [];
         foreach (is_dir($base) ? (glob($base . '/*', GLOB_ONLYDIR) ?: []) : [] as $dir) {
             if (!is_file($dir . '/meta.json') || !is_file($dir . '/body.html')) continue;
             $item = $this->files->readJson($dir . '/meta.json');
+            if ($publicOnly && ($item['status'] ?? '') !== 'published') continue;
             if ($withBody) $item['body'] = $this->html->sanitize($this->files->read($dir . '/body.html'));
             $items[] = $item;
         }
@@ -43,7 +47,7 @@ final class ProductRepository
 
     public function published(): array
     {
-        return array_values(array_filter($this->all(), static fn(array $product): bool => ($product['status'] ?? 'draft') === 'published'));
+        return (new ContentTransaction($this->paths, $this->files))->read('product', fn (): array => $this->loadAll(true, true));
     }
 
     public function findBySlug(string $slug): ?array

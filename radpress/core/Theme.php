@@ -16,7 +16,11 @@ final class Theme
     {
         $manager = new ThemeManager($this->paths);
         $slug = $manager->activeSlug($this->site);
+        $isSearchResults = $layout === 'search' && isset($data['search']);
         $layoutFile = $this->paths->themePath($slug . '/layouts/' . $layout . '.php');
+        if ($isSearchResults && !is_file($layoutFile)) {
+            $layoutFile = $this->paths->themePath('default/layouts/search.php');
+        }
         if (!is_file($layoutFile)) {
             $layoutFile = $this->paths->themePath($slug . '/layouts/404.php');
             $status = 404;
@@ -43,7 +47,7 @@ final class Theme
         foreach ($theme['tokens'] ?? [] as $mode => $palette) $site['palette_' . $mode] = array_replace($palette, (array)($site['palette_' . $mode] ?? []));
         $branding = (new BrandAssetManager($this->paths))->branding($site);
         $localizedAssets = (bool)($options['localized_assets'] ?? true);
-        $regions = new PageRegions($this->paths);
+        $regions = new PageRegions($this->paths, $site);
         $regionMarkup = $status === 200 ? $regions->replacements((array)($data['page'] ?? [])) : [];
         $missingRegions = [];
         $previousDates = $GLOBALS['bp_date_settings'] ?? null;
@@ -55,6 +59,9 @@ final class Theme
             ob_start();
             require $layoutFile;
             $content = (string)ob_get_clean();
+            if ($layout === 'post' && isset($data['discussionHtml'])) {
+                $content .= $data['discussionHtml'];
+            }
             $mediaSettings = isset($data['page']) ? (array)$data['page'] + ['lazy_images' => true] : [];
             $content = (new MediaPerformance($this->paths))->markup($content, $mediaSettings, $localizedAssets,
                 $status === 200 && $localizedAssets && $this->warmImages && empty($options['preview_banner']));
@@ -108,7 +115,7 @@ final class Theme
         $integrations = is_file($integrationsPath) ? (new FileStore())->readJson($integrationsPath) : [];
         $measurementId = strtoupper((string)($integrations['analytics_measurement_id'] ?? ''));
         $inlineScripts = [];
-        if (preg_match('/^G-[A-Z0-9]{4,20}$/', $measurementId) === 1) {
+        if (!$isSearchResults && preg_match('/^G-[A-Z0-9]{4,20}$/', $measurementId) === 1) {
             $encodedId = rawurlencode($measurementId);
             $jsonId = json_encode($measurementId, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
             $analyticsScript = 'window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag("js",new Date());gtag("config",' . $jsonId . ');';

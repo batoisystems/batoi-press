@@ -49,9 +49,21 @@ final class SettingsController
         $body .= $this->section('Branding', 'Control the public header identity and browser favicon.', $this->brandingField($site));
         $body .= $this->section('Appearance', 'Set public color mode, brand colors, typography, and footer text.', $this->appearanceFields($site));
         $body .= $this->section('URLs', 'Canonical public URL used for links, feeds, and update metadata.', $this->input('Base URL', 'base_url', (string)($site['base_url'] ?? '')));
+        $searchEnabled = ($site['search_enabled'] ?? false) === true;
+        $body .= $this->section('Website search', 'Let visitors search published pages, posts, and products.',
+            '<label for="bp-search-enabled">Public search</label><select id="bp-search-enabled" name="search_enabled" aria-describedby="bp-search-setting-help">'
+            . '<option value="0"' . (!$searchEnabled ? ' selected' : '') . '>Off</option><option value="1"' . ($searchEnabled ? ' selected' : '') . '>On</option></select>'
+            . '<p class="bp-field-help" id="bp-search-setting-help">Versatile adds a Search link automatically. For other themes, add a link to /search under Menus.</p>'
+            . ($searchEnabled ? '<p>' . AdminLayout::buttonLink('Open website search', \bp_url('/search'), 'site', true, newTab: true) . '</p>' : ''));
         $body .= $this->section('Localization', 'Choose the timezone and display formats used for site dates and times.', '<div class="bp-form-grid">' . $this->input('Locale', 'locale', (string)($site['locale'] ?? 'en')) . $this->timezoneSelect((string)($site['timezone'] ?? 'UTC')) . '</div>' . $this->dateFormatFields($site));
         $body .= $this->section('Posts', 'Control the public blog listing without changing individual posts.', '<div class="bp-form-grid"><label>Posts per page <input type="number" name="posts_per_page" min="1" max="48" value="' . $this->e((string)max(1, min(48, (int)($site['posts_per_page'] ?? 12)))) . '" required><span class="bp-field-help">The blog adds Previous and Next navigation when more posts are available.</span></label></div>');
         $body .= $this->section('Archive widgets', 'Choose a configured widget independently for each post archive.', $this->archiveWidgetFields($site));
+        $commentsEnabled = ($site['comments_enabled'] ?? false) === true;
+        $body .= $this->section('Post comments', 'Visitors can comment on public posts. Each comment needs approval before it appears.',
+            '<label for="bp-comments-enabled">Public comments</label><select id="bp-comments-enabled" name="comments_enabled" aria-describedby="bp-comments-setting-help">'
+            . '<option value="0"' . (!$commentsEnabled ? ' selected' : '') . '>Off</option><option value="1"' . ($commentsEnabled ? ' selected' : '') . '>On</option></select>'
+            . '<p class="bp-field-help" id="bp-comments-setting-help">Turning comments off hides the discussion and stops submissions. Saved comments stay in the moderation queue.</p>'
+            . '<p>' . AdminLayout::buttonLink('Moderate comments', '/admin/comments', 'file', true) . '</p>');
         $body .= $this->section('Maintenance mode', 'Temporarily replace public pages. Signed-in owners and administrators can preview the normal site.', $this->maintenanceFields($site));
         $body .= $this->section('Editor', 'Configure the body editor used by pages and posts.', '<div class="bp-form-grid">' . $this->editorSelect((string)($editor['body_editor'] ?? 'rich_html')) . $this->input('Editor Height', 'editor_html_height', (string)($editor['html_height'] ?? '24rem')) . '<label class="bp-field-wide">HTML Toolbar <input type="text" name="editor_html_toolbar" value="' . $this->e((string)($editor['html_toolbar'] ?? 'undo redo bold italic underline strike heading quote code ul ol task link image table hr preview source')) . '" required><span class="bp-field-help">Space-separated Batoi UIF editor commands.</span></label></div>');
         $body .= $this->section('Mail and integrations', 'Configure contact delivery, human verification, and analytics.', $this->integrationFields($integrations));
@@ -84,12 +96,20 @@ final class SettingsController
         }
         $widgetTitles = array_column((new \Batoi\Press\Content\WidgetRepository($this->config->paths()))->load()['widgets'], 'title');
         $postTypes = (new \Batoi\Press\Content\PostRepository($this->config->paths(), $this->files, new \Batoi\Press\Core\HtmlContent()))->types();
+        $site['search_enabled'] = $request->input('search_enabled', ($original['search_enabled'] ?? false) === true ? '1' : '0') === '1';
+        if ($site['search_enabled'] && ($original['search_enabled'] ?? false) !== true
+            && ($availablePages->findByPath('/search') !== null || in_array('search', $postTypes, true)
+                || file_exists($this->config->paths()->publicPath('search')))) {
+            return Response::html($this->layout('Settings', $this->form($site, $this->config->editor(),
+                'The /search address is already in use. Move the existing page, post archive, or public file before enabling website search.')), 422);
+        }
         $site['archive_widgets'] = [];
         foreach ($postTypes as $postType) {
             $title = $request->input('archive_widget_' . $postType);
             if ($title !== '' && in_array($title, $widgetTitles, true)) $site['archive_widgets'][$postType] = $title;
         }
         $site['posts_per_page'] = max(1, min(48, (int)$request->input('posts_per_page', '12')));
+        $site['comments_enabled'] = $request->input('comments_enabled', ($original['comments_enabled'] ?? false) === true ? '1' : '0') === '1';
         $site['appearance_mode'] = in_array($request->input('appearance_mode'), ['light', 'dark', 'system'], true) ? $request->input('appearance_mode') : 'system';
         $site['show_theme_toggle'] = $request->input('show_theme_toggle') === '1';
         $site['posts_load_more'] = $request->input('posts_load_more') === '1';

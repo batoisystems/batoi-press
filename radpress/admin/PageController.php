@@ -82,8 +82,8 @@ final class PageController
     public function edit(?string $slug = null): Response
     {
         $page = $slug ? $this->pages->findBySlug($slug) : null;
-        if ($slug !== null && $page === null) return Response::html($this->layout('Pages','<p>Page not found.</p>'),404);
-        if (($page['status'] ?? '') === 'trashed') return Response::html($this->layout('Trash', '<p>Restore this page as a draft before editing.</p>' . $this->trashAction($page)));
+        if ($slug !== null && $page === null) return Response::html(AdminLayout::message('Page not found', 'Check the address or return to Pages.', true), 404);
+        if (($page['status'] ?? '') === 'trashed') return Response::html($this->layout('Trash', AdminLayout::pageHeader('Page in Trash', 'Restore this page as a draft before editing.') . $this->trashAction($page)));
         try { return Response::html($this->layout($slug ? 'Edit Page' : 'Create Page', $this->form($page))); }
         catch (\Batoi\Press\Application\ContentMutationException $error) { return Response::html($this->layout('Recovery unavailable','<p class="bp-error">' . $this->e($error->getMessage()) . '</p>' . AdminLayout::buttonLink('Review recovery','/admin/editor-recovery/list?' . http_build_query(['type'=>'page','identifier'=>$slug ?? '','format'=>'html']),'edit',true)),$error->httpStatus()); }
     }
@@ -144,7 +144,7 @@ final class PageController
 
         try {
             $input = $this->editorInput($request->post, $originalSlug !== '' ? $originalSlug : $slug);
-            $sanitizerWarnings = (new HtmlContent())->removedMarkup((string)($input['body'] ?? ''));
+            $sanitizerWarnings = (new HtmlContent($this->config->paths(), $this->config->site()))->removedMarkup((string)($input['body'] ?? ''));
             (new ContentMutationService($this->config, $this->pages, $this->posts, $this->audit, new IdempotencyStore($this->config->paths())))->saveFromAdmin(
                 'page',
                 $input,
@@ -218,7 +218,8 @@ final class PageController
         $baseRevision = $source === null ? '' : ContentRevision::for($source);
         $recovered = is_string($_GET['recovery'] ?? null) && $_GET['recovery'] !== '';
         $recovery = $recovered ? (new \Batoi\Press\Application\EditorRecovery($this->config,$this->user))->forEditor('page',$originalSlug,$_GET['recovery']) : null;
-        if ($recovery !== null) $page = \Batoi\Press\Application\EditorRecovery::values($source,$recovery,'page');
+        $htmlContent = new HtmlContent($this->config->paths(), $this->config->site());
+        if ($recovery !== null) $page = \Batoi\Press\Application\EditorRecovery::values($source, $recovery, 'page', $htmlContent);
         $slug = (string)($page['slug'] ?? '');
         $requestedParent = Slug::normalize((string)($page['parent_slug'] ?? $_GET['parent'] ?? ''));
         if ($requestedParent !== '' && $this->pages->findBySlug($requestedParent) === null) {
@@ -242,7 +243,6 @@ final class PageController
         $body .= '<input type="hidden" name="expected_revision" value="' . $this->e($baseRevision) . '">';
 
         $bodyValue = (string)($page['body'] ?? '');
-        $htmlContent = new HtmlContent();
         $textSegments = $isEdit ? $htmlContent->editableTextSegments($bodyValue) : [];
         $requestedEditor = strtolower(trim((string)($_GET['editor'] ?? '')));
         if ($recovery !== null && ($recovery['body_edit_mode'] ?? '') !== 'text_only') $requestedEditor = 'html';

@@ -2,8 +2,11 @@
 declare(strict_types=1);
 
 use Batoi\Press\Admin\ContentEditor;
-use Batoi\Press\Core\Config;
-use Batoi\Press\Core\HtmlContent;
+use Batoi\Press\Admin\PageController;
+use Batoi\Press\Application\ContentRevision;
+use Batoi\Press\Content\{PageRepository, PostRepository, ProductRepository};
+use Batoi\Press\Core\{AuditLog, Config, FileStore, HtmlContent, PageBlockRenderer, Request, ThemeManager};
+use Batoi\Press\Security\{Csrf, Session};
 
 require dirname(__DIR__) . '/autoload.php';
 require dirname(__DIR__) . '/helpers/url.php';
@@ -74,6 +77,89 @@ try {
     assertEditor(str_contains($sourceHtml, '&lt;iframe src=&quot;https://example.com/embed&quot;&gt;'), 'explicit source mode should retain supported embed markup in the textarea');
     $blockHtml = ContentEditor::render(Config::load($root), '<p>Block</p>', 'Block HTML.', 'bp-block-body', true, 'block_body[]');
     assertEditor(str_contains($blockHtml, 'name="block_body[]"'), 'the content editor should support aligned page-block field names');
+
+    $tableSource = <<<'HTML'
+<article class="custom-layout md:gap-4" data-theme-demo-layout="wide" data-theme-demo-count="-12" data-theme-demo-enabled="true" data-theme-demo-label="Quoted &quot;name&quot; &amp; details" data-uif-table-view aria-labelledby="table-title">
+  <h2 id="table-title">Accounts</h2>
+  <button type="button" data-uif-table-expand="Restore &amp; close" aria-label="Expand table" disabled>Expand</button>
+  <table data-uif="table"><caption>Accounts by amount</caption><thead><tr><th data-uif-align="end" data-uif-sort="amount">Amount</th></tr></thead><tbody><tr><td data-theme-demo-key="amount_1" data-uif-value="42000">$42,000</td></tr></tbody></table>
+</article>
+<div data-uif-table-view><button type="button" data-uif-table-expand disabled>Expand</button><table data-uif="table"><tr><td>One</td></tr></table></div>
+HTML;
+    $files = new FileStore();
+    $manifest = ['slug'=>'demo', 'name'=>'Demo', 'version'=>'1.0.0', 'author'=>'Fixture', 'content_data_attributes'=>[
+        'data-theme-demo-layout' => ['elements'=>['article'], 'type'=>'enum', 'values'=>['wide', 'compact']],
+        'data-theme-demo-count' => ['elements'=>['article'], 'type'=>'integer'],
+        'data-theme-demo-enabled' => ['elements'=>['article'], 'type'=>'boolean'],
+        'data-theme-demo-label' => ['elements'=>['article'], 'type'=>'text'],
+        'data-theme-demo-key' => ['elements'=>['td'], 'type'=>'token'],
+    ]];
+    $files->writeJson($root . '/radpress/config/site.json', ['theme'=>'demo']);
+    $files->writeJson($root . '/radpress/theme/demo/theme.json', $manifest);
+    $config = Config::load($root);
+    $paths = $config->paths();
+    $pages = new PageRepository($paths, $files, $htmlContent);
+    $posts = new PostRepository($paths, $files, $htmlContent);
+    $csrf = new Csrf(new Session('batoi_press_editor_experience', $paths->dataPath('sessions')));
+    $controller = new PageController($config, $pages, $posts, $csrf, new AuditLog($paths, $files), ['username'=>'owner', 'role'=>'owner']);
+    $sourceFields = [
+        'csrf_token'=>$csrf->token(), 'title'=>'Expandable Table', 'slug'=>'expandable-table', 'status'=>'draft',
+        'block_type'=>['html'], 'block_body'=>[$tableSource],
+    ];
+    $save = $controller->save(new Request('POST', '/admin/pages/save', [], $sourceFields, []));
+    assertEditor($save->status() === 302, 'HTML source form should save the draft through the admin action');
+    $stored = $pages->findBySlug('expandable-table')['blocks'][0]['body'] ?? '';
+    $previousQuery = $_GET;
+    $_GET['editor'] = 'html';
+    try {
+        $reopened = $controller->edit('expandable-table')->content();
+    } finally {
+        $_GET = $previousQuery;
+    }
+    $preserved = ['class="custom-layout md:gap-4"', 'data-theme-demo-layout="wide"', 'data-theme-demo-count="-12"',
+        'data-theme-demo-enabled="true"', 'data-theme-demo-label="Quoted &quot;name&quot; &amp; details"', 'data-theme-demo-key="amount_1"',
+        'data-uif-table-view=""', 'data-uif-table-expand=""', 'data-uif-table-expand="Restore &amp; close"',
+        'data-uif-align="end"', 'data-uif-value="42000"', '<caption>Accounts by amount</caption>'];
+    foreach ($preserved as $markup) {
+        assertEditor(str_contains($stored, $markup), 'Saved HTML block lost: ' . $markup);
+        assertEditor(str_contains($reopened, htmlspecialchars($markup, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')), 'Reopened source editor lost: ' . $markup);
+    }
+    $savedPage = $pages->findBySlug('expandable-table');
+    $resave = $controller->save(new Request('POST', '/admin/pages/save', [], array_replace($sourceFields, [
+        'original_slug'=>'expandable-table', 'expected_revision'=>ContentRevision::for($savedPage), 'block_body'=>[$stored],
+    ]), []));
+    assertEditor($resave->status() === 302 && $pages->findBySlug('expandable-table')['blocks'][0]['body'] === $stored, 'The same attribute policy must apply to revision checks and repeated saves');
+
+    $renderer = new PageBlockRenderer($paths, $posts, new ProductRepository($paths, $files, $htmlContent), $config->site());
+    assertEditor(str_contains($renderer->render($savedPage['blocks']), 'data-theme-demo-layout="wide"'), 'Theme-defined attributes must render in HTML blocks');
+    $defaultRenderer = new PageBlockRenderer($paths, $posts, new ProductRepository($paths, $files, $htmlContent), ['theme'=>'default']);
+    assertEditor(!str_contains($defaultRenderer->render($savedPage['blocks']), 'data-theme-demo-layout'), 'Switching to a theme without a declaration must filter the attribute on output');
+
+    $invalid = (new HtmlContent($paths))->sanitize(<<<'HTML'
+<article data-theme-demo-layout="unknown" data-theme-demo-count="1234567" data-theme-demo-enabled="yes" data-theme-demo-label="&lt;strong&gt;" data-theme-demo-unknown="x" data-uif-action="fetch"><span data-theme-demo-layout="wide">Body</span></article>
+HTML);
+    assertEditor(!preg_match('/data-theme-|data-uif-action/', $invalid), 'HTML must filter values, elements, and attributes outside the policy');
+    $themes = new ThemeManager($paths);
+    foreach ([
+        ['data-uif-action'=>['elements'=>['button'], 'type'=>'token']],
+        ['data-theme-demo-test'=>['elements'=>['script'], 'type'=>'text']],
+        ['data-theme-demo-test'=>['elements'=>['div'], 'type'=>'enum', 'values'=>['javascript:']]],
+        ['data-theme-demo-test'=>['elements'=>['div'], 'type'=>'url']],
+    ] as $rules) {
+        try {
+            $themes->normalizeManifest('demo', array_replace($manifest, ['content_data_attributes'=>$rules]));
+            throw new LogicException('Invalid theme attribute declaration was accepted');
+        } catch (RuntimeException $expected) {
+        }
+    }
+    $rejectedTable = $htmlContent->sanitize(<<<'HTML'
+<button type="button" data-uif-table-expand="Outside">Outside</button>
+<section data-uif-table-view><button type="button" data-uif-table-expand>Plain table</button><table><tr><td>One</td></tr></table></section>
+<section data-uif-table-view><button type="button" data-uif-table-expand>Multiple tables</button><table data-uif="table"><tr><td>One</td></tr></table><table><tr><td>Two</td></tr></table></section>
+<section data-uif-table-view><button type="submit" data-uif-table-expand="Submit" data-uif-table-action="delete" onclick="bad()">Submit</button><table data-uif="table" data-uif-src="/admin/pages"><tr><td>One</td></tr></table></section>
+HTML);
+    assertEditor(substr_count($rejectedTable, 'data-uif-table-view=') === 1, 'Only a wrapper for one enhanced table may expand');
+    assertEditor(!preg_match('/data-uif-table-expand|data-uif-table-action|data-uif-src|onclick/', $rejectedTable), 'Out-of-scope or unsafe table controls must stay filtered');
 
     $textOnlyHtml = ContentEditor::renderTextOnly($protectedHtml, $segments, 'bp-protected-body');
     assertEditor(str_contains($textOnlyHtml, 'name="body_edit_mode" value="text_only"'), 'protected editor should identify its save mode');

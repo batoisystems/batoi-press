@@ -9,6 +9,7 @@ use Batoi\Press\Admin\AifController;
 use Batoi\Press\Admin\AuditController;
 use Batoi\Press\Admin\AuthController;
 use Batoi\Press\Admin\CacheController;
+use Batoi\Press\Admin\CommentController;
 use Batoi\Press\Admin\ConnectionController;
 use Batoi\Press\Admin\ExportController;
 use Batoi\Press\Admin\MediaController;
@@ -25,8 +26,11 @@ use Batoi\Press\Admin\UpdateController;
 use Batoi\Press\Admin\UserController;
 use Batoi\Press\Admin\WidgetController;
 use Batoi\Press\Application\ContactController;
+use Batoi\Press\Application\PostDiscussion;
+use Batoi\Press\Application\SiteSearch;
 use Batoi\Press\Api\ApiController;
 use Batoi\Press\Api\OAuthMetadataController;
+use Batoi\Press\Content\CommentRepository;
 use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
 use Batoi\Press\Content\ProductRepository;
@@ -147,17 +151,34 @@ final class Router
             if ($post === null || !PublicationState::isPublic($post)) {
                 return $this->notFound();
             }
+            $postPath = $this->posts->publicPath($post);
+            $expanded = ($request->query['discussion'] ?? null) === '1';
+            $commentsEnabled = ($this->config->site()['comments_enabled'] ?? false) === true
+                && ($post['comments_closed'] ?? false) !== true;
+            if ($expanded && !$commentsEnabled) return $this->notFound();
+            if ($expanded && !in_array($request->method, ['GET', 'HEAD', 'POST'], true)) {
+                return Response::html('Method not allowed.', 405)->withHeader('Allow', 'GET, HEAD, POST');
+            }
+            $discussion = $commentsEnabled
+                ? (new PostDiscussion($this->config))->handle($post, $postPath, $request, $expanded)
+                : ['html' => '', 'status' => 200];
+            if ($discussion instanceof Response) return $discussion;
             $adjacent = $this->posts->adjacentPublished((string)($post['slug'] ?? ''));
-            return $this->theme->render('post', [
+            $response = $this->theme->render('post', [
                 'post' => $post,
                 'title' => (string)$post['title'],
-                'canonicalPath' => $this->posts->publicPath($post),
+                'canonicalPath' => $postPath,
+                'discussionHtml' => $discussion['html'],
                 'widgets' => $this->sidebarWidgets(),
                 'recentPosts' => $this->posts->allPublished(),
                 'postUrls' => $this->posts->publicPaths($this->posts->allPublished(false)),
                 'previousPost' => $adjacent['previous'],
                 'nextPost' => $adjacent['next'],
-            ]);
+            ], $discussion['status']);
+            if ($expanded) {
+                return $response->withHeader('Cache-Control', 'private, no-store')->withHeader('X-Robots-Tag', 'noindex, follow');
+            }
+            return $commentsEnabled ? $response->withHeader('Cache-Control', 'no-cache') : $response;
         }
 
         if (str_starts_with($request->path, '/admin')) {
@@ -168,6 +189,20 @@ final class Router
         $page = $request->path === '/'
             ? $this->pages->findBySlug($homepage)
             : $this->pages->findByPath($request->path);
+
+        if ($page === null && $request->path === '/search' && ($this->config->site()['search_enabled'] ?? false) === true) {
+            if (!in_array($request->method, ['GET', 'HEAD'], true)) {
+                return Response::html('Method not allowed.', 405)->withHeader('Allow', 'GET, HEAD');
+            }
+            $search = new SiteSearch($this->pages, $this->posts, $this->products(), $homepage);
+            return $this->theme->render('search', [
+                'title' => 'Search',
+                'canonicalPath' => '/search',
+                'search' => $search->find($request->input('q'), (int)$request->input('page', '1')),
+            ])->withHeader('X-Robots-Tag', 'noindex, follow')
+                ->withHeader('Cache-Control', 'private, no-store')
+                ->withHeader('Referrer-Policy', 'no-referrer');
+        }
 
         if ($page !== null && PublicationState::isPublic($page) && ($page['slug'] ?? '') === $homepage
             && $request->path !== '/' && in_array($request->method, ['GET', 'HEAD'], true)) {
@@ -268,6 +303,9 @@ final class Router
 
         if ($request->path === '/admin/plugins') return (new \Batoi\Press\Admin\PluginController($this->config, $csrf, $audit, $user))->handle($request);
         if ($request->path === '/admin/forms') return (new \Batoi\Press\Admin\FormController($this->config, $csrf, $audit, $user))->handle($request);
+        if ($request->path === '/admin/comments') {
+            return (new CommentController(new CommentRepository($this->config->paths()), $this->posts, $csrf, $audit, (string)$user['username']))->handle($request);
+        }
         if ($request->path === '/admin/collections') return (new \Batoi\Press\Admin\CollectionController($this->config, $csrf, $audit, $user))->handle($request, $_FILES);
         if (preg_match('#^/admin/extensions/([a-z][a-z0-9-]{0,63})/(index|[a-z][a-z0-9-]{0,63})$#D', $request->path, $extension)) {
             if (!in_array($request->method, ['GET','POST'], true)) return Response::html('Method not allowed.', 405)->withHeader('Allow','GET, POST');

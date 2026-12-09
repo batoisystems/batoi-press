@@ -96,9 +96,9 @@ final class EditorRecovery
     }
 
     /** Rehydrate content fields only; identity, publication state and executable assets stay governed. */
-    public static function values(?array $source, array $fields, string $type): array
+    public static function values(?array $source, array $fields, string $type, ?HtmlContent $html = null): array
     {
-        $record = $source ?? []; $html = new HtmlContent();
+        $record = $source ?? []; $html ??= new HtmlContent();
         foreach (self::FIELDS as $name) if (isset($fields[$name]) && is_string($fields[$name]) && !str_starts_with($name,'block_') && !in_array($name,['body_edit_mode','body_source_hash'],true)) $record[$name] = $fields[$name];
         if (isset($fields['body'])) $record['body'] = $html->sanitize($fields['body']);
         if ($type === 'page' && ($fields['body_edit_mode'] ?? '') === 'text_only') {

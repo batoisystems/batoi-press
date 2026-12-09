@@ -25,13 +25,15 @@ final class PageBlockRenderer
         $html = '';
         if ($depth === 0) {
             $sitePath = $this->paths->configPath('site.json');
+            $site = $this->site ?? (is_file($sitePath) ? (new FileStore())->readJson($sitePath) : []);
             $this->context = [
-                $this->site ?? (is_file($sitePath) ? (new FileStore())->readJson($sitePath) : []),
+                $site,
                 $this->posts->allPublished(), $this->products->published(),
                 (new \Batoi\Press\Content\WidgetRepository($this->paths))->load()['widgets'],
+                new HtmlContent($this->paths, $site),
             ];
         }
-        [$site, $posts, $products, $widgets] = $this->context;
+        [$site, $posts, $products, $widgets, $sanitizer] = $this->context;
 
         foreach (array_slice($blocks, 0, 30) as $block) {
             if (!is_array($block)) {
@@ -74,7 +76,9 @@ final class PageBlockRenderer
             }
 
             if ($type === 'html') {
-                $html .= '<section class="bp-content-block bp-prose">' . $heading . (string)($block['body'] ?? '') . '</section>';
+                $body = (string)($block['body'] ?? '');
+                if (stripos($body, 'data-theme-') !== false) $body = $sanitizer->sanitize($body);
+                $html .= '<section class="bp-content-block bp-prose">' . $heading . $body . '</section>';
                 continue;
             }
             if ($type === 'gallery') {
@@ -86,8 +90,10 @@ final class PageBlockRenderer
                     }
                     $block['body'] = '<div class="bp-widget-gallery" data-uif="lightbox">' . $body . '</div>';
                 }
+                $body = (string)($block['body'] ?? '');
+                if (stripos($body, 'data-theme-') !== false) $body = $sanitizer->sanitize($body);
                 $html .= ThemePartial::render($this->paths, $site, 'block-gallery', [
-                    'title' => $title, 'block' => $block, 'body' => (string)($block['body'] ?? ''),
+                    'title' => $title, 'block' => array_replace($block, ['body' => $body]), 'body' => $body,
                 ]);
                 continue;
             }

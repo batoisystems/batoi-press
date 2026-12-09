@@ -11,16 +11,25 @@ use RuntimeException;
 
 final class PostRepository
 {
+    private readonly HtmlContent $html;
+
     public function __construct(
         private readonly Paths $paths,
         private readonly FileStore $files,
-        private readonly HtmlContent $html
+        HtmlContent $html
     ) {
+        $this->html = $html->scopedTo($paths);
     }
 
     public function findBySlug(string $slug): ?array
     {
         return ContentLookup::find($this->paths, $this->files, $this->html, 'post', $slug);
+    }
+
+    public static function identity(array $post): string
+    {
+        $id = (string)($post['id'] ?? '');
+        return $id !== '' ? $id : 'post_legacy_' . hash('sha256', (string)($post['slug'] ?? ''));
     }
 
     public function findByPath(string $path, string $postType = 'blog'): ?array
@@ -39,7 +48,9 @@ final class PostRepository
 
     public function allPublished(bool $withBody = true): array
     {
-        return array_values(array_filter($withBody ? $this->all() : $this->metadata(), static fn (array $post): bool => PublicationState::isPublic($post)));
+        return (new ContentTransaction($this->paths, $this->files))->read(
+            'post', fn (): array => $this->loadAll($withBody, true)
+        );
     }
 
     public function all(): array
@@ -52,7 +63,7 @@ final class PostRepository
         return (new ContentTransaction($this->paths, $this->files))->read('post', fn (): array => $this->loadAll(false));
     }
 
-    private function loadAll(bool $withBody = true): array
+    private function loadAll(bool $withBody = true, bool $publicOnly = false): array
     {
         $base = $this->paths->contentPath('posts');
         if (!is_dir($base)) {
@@ -68,6 +79,7 @@ final class PostRepository
             }
 
             $meta = $this->files->readJson($metaFile);
+            if ($publicOnly && !PublicationState::isPublic($meta)) continue;
             if ($withBody) $meta['body'] = $this->html->sanitize($this->files->read($bodyFile));
             $items[] = $meta;
         }
@@ -114,6 +126,10 @@ final class PostRepository
         $this->validateParent($parentSlug, $slug, $originalSlug);
         $parent = $parentSlug !== '' ? $this->findBySlug($parentSlug) : null;
         $postType = trim((string)($input['post_type'] ?? $existing['post_type'] ?? $parent['post_type'] ?? 'blog'));
+        if ($postType === 'search' && ($existing['post_type'] ?? '') !== 'search'
+            && ((new WebsiteDocumentStore($this->paths, $this->files))->read('site')['search_enabled'] ?? false) === true) {
+            throw new RuntimeException('The /search path is reserved while website search is enabled.');
+        }
         if (!preg_match('/^[a-z][a-z0-9-]{0,59}$/D', $postType) || in_array($postType, ['admin','api','mcp','media','assets','theme-assets','shop','product','contact','archive','setup','install','oauth','.well-known'], true) || str_starts_with($postType, 'admin')) {
             throw new RuntimeException('Choose a lowercase post type path that is not a reserved application route.');
         }
@@ -128,7 +144,7 @@ final class PostRepository
             }
         }
         $meta = [
-            'id' => (string)($existing['id'] ?? 'post_' . bin2hex(random_bytes(6))),
+            'id' => $existing === null ? 'post_' . bin2hex(random_bytes(6)) : self::identity($existing),
             'type' => 'post',
             'post_type' => $postType,
             'title' => trim((string)($input['title'] ?? 'Untitled Post')),
@@ -155,6 +171,9 @@ final class PostRepository
         ];
 
         $meta += \Batoi\Press\Core\SocialMetadata::normalize($input, $existing ?? []);
+        if (in_array($input['comments_closed'] ?? $existing['comments_closed'] ?? false, [true, '1'], true)) {
+            $meta['comments_closed'] = true;
+        }
         return ['meta' => $meta, 'body' => $this->html->sanitize((string)($input['body'] ?? '')), 'original_slug' => $originalSlug, 'base_revision' => $existing === null ? null : \Batoi\Press\Application\ContentRevision::for($existing)];
     }
 

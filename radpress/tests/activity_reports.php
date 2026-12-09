@@ -6,8 +6,12 @@ use Batoi\Press\Application\ContentMutationException;
 use Batoi\Press\Application\ContentRevision;
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\FileStore;
+use Batoi\Press\Core\Request;
+use Batoi\Press\Admin\AuditController;
+use Batoi\Press\Security\{Csrf, Session};
 
 require dirname(__DIR__) . '/autoload.php';
+require dirname(__DIR__) . '/helpers/url.php';
 $root = sys_get_temp_dir() . '/press-activity-' . bin2hex(random_bytes(6));
 mkdir($root . '/radpress/config', 0700, true);
 try {
@@ -24,6 +28,14 @@ try {
     $report = $service->report(['limit' => '1']);
     checkActivity(count($report['data']) === 1 && $report['data'][0]['id'] === str_repeat('d', 16) && $report['results_truncated'], 'newest complete records first and overflow is explicit');
     checkActivity(!str_contains(json_encode($report), 'PRIVATE_') && !str_contains(json_encode($report), 'SECRET_PATH'), 'projection excludes raw details, IP and private targets');
+    $structured = array_replace($entry, ['details' => ['query' => ['view' => '<Recent>', 'password' => 'PRIVATE_PASSWORD'], 'available' => false]]);
+    $files->write($path, json_encode($structured) . "\n");
+    $controller = new AuditController($config, new Csrf(new Session('bp_activity_review', $config->paths()->dataPath('sessions'))), ['role' => 'owner']);
+    $markup = $controller->index(new Request('GET', '/admin/audit', [], [], []))->content();
+    checkActivity(str_contains($markup, '{&quot;view&quot;:&quot;&lt;Recent&gt;&quot;}') && str_contains($markup, 'available:</strong> false')
+        && !str_contains($markup, 'PRIVATE_PASSWORD'), 'Audit Log renders nested details as escaped text and redacts legacy credentials.');
+    session_write_close();
+    $files->write($path, $encoded . json_encode(array_replace($entry, ['id' => str_repeat('d', 16), 'target' => '/private/SECRET_PATH', 'action' => 'admin.action'])) . "\n{unfinished");
     $filtered = $service->report(['action' => 'content.proposal.applied']);
     checkActivity(count($filtered['data']) === 1 && $filtered['data'][0]['proposal_id'] === $entry['target'] && $filtered['data'][0]['revision'] === $revision, 'exact filter retains safe review identifiers and production-format revision');
     foreach ([['limit' => 0], ['limit' => 101], ['limit' => []], ['action' => []], ['path' => '/etc/passwd']] as $invalid) {

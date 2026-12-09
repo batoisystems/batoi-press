@@ -315,7 +315,7 @@ final class ThemeTemplateController
         $site = $this->config->site();
         $site['theme'] = $theme;
         $files = new FileStore();
-        $html = new HtmlContent();
+        $html = new HtmlContent($this->config->paths(), $site);
         $pages = new PageRepository($this->config->paths(), $files, $html);
         $posts = new PostRepository($this->config->paths(), $files, $html);
         $previewTargets = ['home', 'page', 'landing', 'shop', 'product', 'cart', 'checkout', 'account', 'contact', 'post', 'blog', 'archive', '404'];

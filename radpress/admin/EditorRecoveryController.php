@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Batoi\Press\Admin;
 
 use Batoi\Press\Application\{ContentMutationException, ContentRevision, EditorRecovery};
-use Batoi\Press\Core\{AuditLog, Config, Request, Response};
+use Batoi\Press\Core\{AuditLog, Config, HtmlContent, Request, Response};
 use Batoi\Press\Security\{Csrf, RateLimiter};
 
 final class EditorRecoveryController
@@ -44,7 +44,7 @@ final class EditorRecoveryController
                 $copy = $service->load($match[1]); $source = $service->source($copy['type'],$copy['identifier']);
                 $snapshotSource = $source;
                 if (isset($copy['source_body'])) { $snapshotSource ??= []; $snapshotSource['body'] = $copy['source_body']; }
-                try { $candidate = EditorRecovery::values($snapshotSource,$copy['fields'],$copy['type']); }
+                try { $candidate = EditorRecovery::values($snapshotSource,$copy['fields'],$copy['type'],new HtmlContent($this->config->paths(), $this->config->site())); }
                 catch (ContentMutationException) { $candidate = ['body'=>json_encode($copy['fields']['body_text'] ?? [],JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)]; }
                 $editor = '/admin/' . $copy['type'] . 's/' . ($copy['identifier'] === '' ? 'new' : 'edit/' . rawurlencode($copy['identifier']));
                 $restore = $editor . '?recovery=' . $copy['branch'];

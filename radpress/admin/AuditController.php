@@ -220,10 +220,13 @@ final class AuditController
 
         $items = [];
         foreach ($details as $key => $value) {
-            if ($value === '') {
+            if ($value === '' || $value === null || $value === []) {
                 continue;
             }
-            $items[] = '<span><strong>' . $this->e((string)$key) . ':</strong> ' . $this->e((string)$value) . '</span>';
+            $text = is_array($value) || is_bool($value)
+                ? json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)
+                : (string)$value;
+            $items[] = '<span><strong>' . $this->e((string)$key) . ':</strong> ' . $this->e($text === false ? 'Unavailable' : $text) . '</span>';
         }
 
         return $items === [] ? '<span class="bp-muted">-</span>' : '<div class="bp-audit-details">' . implode('', $items) . '</div>';
