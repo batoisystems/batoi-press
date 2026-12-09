@@ -43,6 +43,7 @@ final class AdminAccess
                 '/admin/pages/new',
                 '/admin/pages/edit/',
                 '/admin/pages/save',
+                '/admin/pages/preview',
                 '/admin/pages/trash',
                 '/admin/pages/duplicate',
                 '/admin/posts',

@@ -69,6 +69,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- `4.8.0` adds per-page header and footer selections, a reusable library, and private page previews. See the [4.8.0 release notes](releases/v4.8.0.md).
+
 - `4.7.0` adds signed theme staging, activation, and rollback in Press Admin. See the [4.7.0 release notes](releases/v4.7.0.md).
 
 - `4.6.1` fixes Save Template for Public Header and Blog Layout on signed themes. See the [4.6.1 release notes](releases/v4.6.1.md).

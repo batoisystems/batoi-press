@@ -36,6 +36,7 @@ radpress/data/editor-recovery/
 radpress/data/plugins/
 radpress/content/forms/
 radpress/content/collections/
+radpress/content/layout/page-regions.json
 radpress/app/plugins/
 radpress/config/plugin-keys.json
 radpress/config/installed.lock

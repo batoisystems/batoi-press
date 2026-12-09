@@ -278,6 +278,17 @@ Home and Blog before activation. The previous theme remains available for
 rollback.
 
 ## Header and Footer Ownership
+Site owners and administrators can create reusable alternatives under **Pages →
+Manage headers and footers**. Editors choose **Site default**, a named alternative,
+or **Hide** independently for each region in the page editor. **Preview page**
+shows the unsaved selection without publishing it.
+
+Press replaces the theme’s single semantic `<header>` before page content or
+`<footer>` after it. The base layout must emit the page content once. When a
+theme has ambiguous or missing landmarks, the preview identifies the affected
+region and Press retains that theme markup. Existing pages use the theme’s
+default regions. Editing a shared alternative updates every page using it.
+
 
 Use the canonical Batoi header/footer knowledge base at
 `https://www.batoi.com/resources/docs/press/header-footer-standards` for shared

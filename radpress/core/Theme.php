@@ -43,6 +43,9 @@ final class Theme
         foreach ($theme['tokens'] ?? [] as $mode => $palette) $site['palette_' . $mode] = array_replace($palette, (array)($site['palette_' . $mode] ?? []));
         $branding = (new BrandAssetManager($this->paths))->branding($site);
         $localizedAssets = (bool)($options['localized_assets'] ?? true);
+        $regions = new PageRegions($this->paths);
+        $regionMarkup = $status === 200 ? $regions->replacements((array)($data['page'] ?? [])) : [];
+        $missingRegions = [];
         $previousDates = $GLOBALS['bp_date_settings'] ?? null;
         $GLOBALS['bp_date_settings'] = $site;
         $previousResolver = $GLOBALS['bp_theme_asset_resolver'] ?? null;
@@ -64,9 +67,18 @@ final class Theme
                 else $post = $searchRecord;
             }
             $baseFile = $this->paths->themePath($slug . '/layouts/base.php');
+            if ($regionMarkup !== []) {
+                $boundary = bin2hex(random_bytes(8));
+                $regionStart = '<!--bp-page-start-' . $boundary . '-->';
+                $regionEnd = '<!--bp-page-end-' . $boundary . '-->';
+                $content = $regionStart . $content . $regionEnd;
+            }
             ob_start();
             require $baseFile;
             $html = (string)ob_get_clean();
+            if ($regionMarkup !== []) {
+                [$html, $missingRegions] = $regions->apply($html, $regionStart, $regionEnd, $regionMarkup);
+            }
         } finally {
             if ($previousDates === null) unset($GLOBALS['bp_date_settings']);
             else $GLOBALS['bp_date_settings'] = $previousDates;
@@ -88,6 +100,9 @@ final class Theme
             $head .= '<link rel="stylesheet" href="' . htmlspecialchars($localizedAssets && function_exists('bp_url') ? \bp_url('/assets/css/collections.css') : '/assets/css/collections.css', ENT_QUOTES, 'UTF-8') . '">';
         }
         if ($localFont !== '') $head .= '<style data-bp-local-font>' . $localFont . '</style>';
+        if (array_filter($regionMarkup) !== []) {
+            $head .= '<style>.bp-page-region{padding:1rem clamp(1rem,4vw,3rem);overflow-wrap:anywhere}.bp-page-region strong{font-size:1.2em}.bp-page-region p{margin:.4rem 0}.bp-page-region ul{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;list-style:none;margin:.5rem 0;padding:0}.bp-page-region-header{border-bottom:1px solid currentColor}.bp-page-region-footer{border-top:1px solid currentColor}</style>';
+        }
         $body = $themeBody . $libraries->tags('body', $localizedAssets);
         $integrationsPath = $this->paths->configPath('integrations.json');
         $integrations = is_file($integrationsPath) ? (new FileStore())->readJson($integrationsPath) : [];
@@ -120,6 +135,7 @@ final class Theme
         }
         $previewBanner = (string)($options['preview_banner'] ?? '');
         if ($previewBanner !== '') {
+            if ($missingRegions !== []) $previewBanner .= '<p role="status">This theme did not expose a clear page ' . implode(' or ', $missingRegions) . ' for replacement.</p>';
             $html = preg_replace('/<body\b([^>]*)>/i', '<body$1>' . $previewBanner, $html, 1) ?? $html;
         }
         $response = Response::html($html, $status);

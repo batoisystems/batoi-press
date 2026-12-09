@@ -15,6 +15,7 @@ use Batoi\Press\Admin\MediaController;
 use Batoi\Press\Admin\ImportController;
 use Batoi\Press\Admin\MenuController;
 use Batoi\Press\Admin\PageController;
+use Batoi\Press\Admin\PageRegionController;
 use Batoi\Press\Admin\PostController;
 use Batoi\Press\Admin\ProductController;
 use Batoi\Press\Admin\SecurityController;
@@ -313,6 +314,16 @@ final class Router
 
         if ($request->path === '/admin/pages/save' && $request->method === 'POST') {
             return (new PageController($this->config, $this->pages, $this->posts, $csrf, $audit, $user))->save($request);
+        }
+        if ($request->path === '/admin/pages/regions') {
+            return (new PageRegionController(new PageRegions($this->config->paths()), $csrf, $audit, $user))->handle($request);
+        }
+        if ($request->path === '/admin/pages/preview' && $request->method === 'POST') {
+            return (new PageController($this->config, $this->pages, $this->posts, $csrf, $audit, $user))->preview($request, function (array $page): Response {
+                return $this->theme->render($this->theme->pageLayout((string)$page['template']), $this->pageData($page), 200, [
+                    'preview_banner' => '<div class="bp-notice" role="status">Page preview. Changes are private until saved and published.</div>',
+                ]);
+            });
         }
         if ($request->path === '/admin/pages/duplicate' && $request->method === 'POST') {
             return (new PageController($this->config, $this->pages, $this->posts, $csrf, $audit, $user))->duplicate($request);

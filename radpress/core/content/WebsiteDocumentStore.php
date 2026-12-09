@@ -78,6 +78,7 @@ final class WebsiteDocumentStore
     {
         return match ($resource) {
             'widgets' => $this->paths->contentPath('widgets/sidebar.json'),
+            'page-regions' => $this->paths->contentPath('layout/page-regions.json'),
             'site' => $this->paths->configPath('site.json'),
             default => throw new RuntimeException('Unsupported website document.'),
         };

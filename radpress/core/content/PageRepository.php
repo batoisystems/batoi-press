@@ -6,6 +6,7 @@ namespace Batoi\Press\Content;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\HtmlContent;
 use Batoi\Press\Core\Paths;
+use Batoi\Press\Core\PageRegions;
 use Batoi\Press\Core\Slug;
 use RuntimeException;
 
@@ -141,6 +142,7 @@ final class PageRepository
             'blocks' => $blocks,
         ];
 
+        $meta += (new PageRegions($this->paths))->selections($input, $existing ?? []);
         $meta += (new \Batoi\Press\Core\MediaPerformance($this->paths))->normalize($input, $existing ?? []);
         $meta += \Batoi\Press\Core\SocialMetadata::normalize($input, $existing ?? []);
         return ['meta' => $meta, 'body' => $body, 'original_slug' => $originalSlug, 'base_revision' => $existing === null ? null : \Batoi\Press\Application\ContentRevision::for($existing)];

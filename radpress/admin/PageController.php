@@ -14,6 +14,7 @@ use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\CollectionView;
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\HtmlContent;
+use Batoi\Press\Core\PageRegions;
 use Batoi\Press\Core\Request;
 use Batoi\Press\Core\Response;
 use Batoi\Press\Core\Slug;
@@ -49,7 +50,7 @@ final class PageController
         $body = AdminLayout::pageHeader(
             'Pages',
             'Create and maintain evergreen site pages with clear publication status.',
-            AdminLayout::buttonLink('Create Page', '/admin/pages/new', 'plus')
+            AdminLayout::buttonLink('Create Page', '/admin/pages/new', 'plus') . $this->regionLibraryLink()
         );
         $body .= $this->toolbar($pages, $filters);
         $body .= AdminLayout::section(
@@ -142,35 +143,7 @@ final class PageController
         }
 
         try {
-            $input = $request->post;
-            if (($input['body_edit_mode'] ?? '') === 'text_only') {
-                $sourceSlug = $originalSlug !== '' ? $originalSlug : $slug;
-                $sourcePage = $this->pages->findBySlug($sourceSlug);
-                if ($sourcePage === null) {
-                    throw new RuntimeException('The source page for protected-layout editing is no longer available.');
-                }
-                $sourceBody = (string)($sourcePage['body'] ?? '');
-                $sourceHash = (string)($input['body_source_hash'] ?? '');
-                if ($sourceHash === '' || !hash_equals(hash('sha256', $sourceBody), $sourceHash)) {
-                    throw new RuntimeException('The page body changed after this editor was opened. Reload it before saving text changes.');
-                }
-                $replacements = $input['body_text'] ?? [];
-                if (!is_array($replacements)) {
-                    throw new RuntimeException('The protected-layout text fields were not submitted correctly.');
-                }
-                $input['body'] = (new HtmlContent())->replaceEditableText($sourceBody, $replacements);
-                $sourceBlocks = is_array($sourcePage['blocks'] ?? null) ? array_values($sourcePage['blocks']) : [];
-                if (count($sourceBlocks) === 1 && is_array($sourceBlocks[0]) && ($sourceBlocks[0]['type'] ?? '') === 'html') {
-                    $sourceBlocks[0]['body'] = $input['body'];
-                    $input['blocks'] = $sourceBlocks;
-                }
-            } elseif (isset($input['block_type']) && is_array($input['block_type'])) {
-                $input['blocks'] = $this->submittedBlocks($input);
-                $input['body'] = implode("\n", array_map(
-                    static fn(array $block): string => in_array($block['type'], ['html', 'gallery'], true) ? (string)$block['body'] : '',
-                    $input['blocks']
-                ));
-            }
+            $input = $this->editorInput($request->post, $originalSlug !== '' ? $originalSlug : $slug);
             $sanitizerWarnings = (new HtmlContent())->removedMarkup((string)($input['body'] ?? ''));
             (new ContentMutationService($this->config, $this->pages, $this->posts, $this->audit, new IdempotencyStore($this->config->paths())))->saveFromAdmin(
                 'page',
@@ -185,6 +158,56 @@ final class PageController
         }
         if (!empty($sanitizerWarnings)) return Response::html($this->layout('Page saved', '<p role="status">Page saved. ' . $this->e(implode(' ', $sanitizerWarnings)) . ' Use Media performance settings for hero preloading.</p>' . AdminLayout::buttonLink('Back to pages', '/admin/pages', 'back', true)));
         return Response::redirect('/admin/pages');
+    }
+
+    private function editorInput(array $input, string $sourceSlug): array
+    {
+        if (($input['body_edit_mode'] ?? '') === 'text_only') {
+            $sourcePage = $this->pages->findBySlug($sourceSlug);
+            if ($sourcePage === null) {
+                throw new RuntimeException('The source page for protected-layout editing is no longer available.');
+            }
+            $sourceBody = (string)($sourcePage['body'] ?? '');
+            $sourceHash = (string)($input['body_source_hash'] ?? '');
+            if ($sourceHash === '' || !hash_equals(hash('sha256', $sourceBody), $sourceHash)) {
+                throw new RuntimeException('The page body changed after this editor was opened. Reload it before saving text changes.');
+            }
+            $replacements = $input['body_text'] ?? [];
+            if (!is_array($replacements)) {
+                throw new RuntimeException('The protected-layout text fields were not submitted correctly.');
+            }
+            $input['body'] = (new HtmlContent())->replaceEditableText($sourceBody, $replacements);
+            $sourceBlocks = is_array($sourcePage['blocks'] ?? null) ? array_values($sourcePage['blocks']) : [];
+            if (count($sourceBlocks) === 1 && is_array($sourceBlocks[0]) && ($sourceBlocks[0]['type'] ?? '') === 'html') {
+                $sourceBlocks[0]['body'] = $input['body'];
+                $input['blocks'] = $sourceBlocks;
+            }
+        } elseif (isset($input['block_type']) && is_array($input['block_type'])) {
+            $input['blocks'] = $this->submittedBlocks($input);
+            $input['body'] = implode("\n", array_map(
+                static fn(array $block): string => in_array($block['type'], ['html', 'gallery'], true) ? (string)$block['body'] : '',
+                $input['blocks']
+            ));
+        }
+        return $input;
+    }
+
+    public function preview(Request $request, callable $render): Response
+    {
+        if (!$this->csrf->validate($request->input('csrf_token'))) {
+            return Response::html(AdminLayout::message('Page preview', 'Security token expired. Reopen the editor and try again.', true), 400);
+        }
+        try {
+            $input = $this->editorInput($request->post, Slug::normalize($request->input('original_slug')));
+            $input['title'] = $request->input('title') ?: 'Untitled Page';
+            $input['status'] = 'draft';
+            $input['custom_js'] = '';
+            $preview = $this->pages->prepareSave($input, (string)($this->user['username'] ?? 'editor'));
+            $response = $render($preview['meta'] + ['body' => $preview['body']]);
+        } catch (RuntimeException | \InvalidArgumentException $error) {
+            $response = Response::html(AdminLayout::message('Page preview', $error->getMessage(), true), 422);
+        }
+        return $response->withHeader('Cache-Control', 'private, no-store')->withHeader('X-Robots-Tag', 'noindex, nofollow');
     }
 
     private function form(?array $page): string
@@ -212,7 +235,7 @@ final class PageController
             $actions
         );
         if ($source !== null) $body .= SocialPublishingController::editor($this->config, $this->csrf, $this->user, 'page', $source, $this->pageUrl($source));
-        $body .= '<form method="post" action="/admin/pages/save" class="bp-form bp-admin-editor" novalidate' . ContentEditor::recoveryAttributes('page',$originalSlug,$recovered) . '>';
+        $body .= '<form method="post" action="/admin/pages/save" class="bp-form bp-admin-editor" rel="noopener" novalidate' . ContentEditor::recoveryAttributes('page',$originalSlug,$recovered) . '>';
         $body .= ContentEditor::recoveryControls('page',$originalSlug,$recovered);
         $body .= $this->csrf->field();
         $body .= '<input type="hidden" name="original_slug" value="' . $this->e($originalSlug) . '">';
@@ -261,9 +284,34 @@ final class PageController
         }
         $seo .= '</details>';
 
-        $body .= '<div class="bp-editor-main">' . $this->editorPanel('Content', $content, 'Write the visible page content.') . '</div><aside class="bp-editor-side">' . AifEditorPanel::render($this->config, 'page') . $this->editorPanel('Publishing', $publishing, 'Control draft or live availability.') . $this->editorPanel('SEO', $seo, 'Optional metadata for discovery.') . $this->editorPanel('Pre-publish checklist', $this->pageChecklist(), 'Review before publishing or changing a live page.') . '</aside>';
-        $body .= '<div class="bp-form-actions">' . AdminLayout::buttonLink('Cancel', '/admin/pages', 'back', true) . AdminLayout::submitButton($source !== null && \Batoi\Press\Content\PublicationState::isPublic($source) ? 'Save and publish changes' : 'Save Page', 'save') . '</div></form>';
+        $body .= '<div class="bp-editor-main">' . $this->editorPanel('Content', $content, 'Write the visible page content.') . '</div><aside class="bp-editor-side">' . AifEditorPanel::render($this->config, 'page') . $this->editorPanel('Publishing', $publishing, 'Control draft or live availability.') . $this->editorPanel('Header and footer', $this->regionFields($page ?? []), 'Choose which regions to show on this page.') . $this->editorPanel('SEO', $seo, 'Optional metadata for discovery.') . $this->editorPanel('Pre-publish checklist', $this->pageChecklist(), 'Review before publishing or changing a live page.') . '</aside>';
+        $previewButton = AdminLayout::submitButton('Preview page (opens in a new tab)', 'site', 'class="bp-button bp-button-secondary" formaction="' . $this->e(\bp_url('/admin/pages/preview')) . '" formtarget="_blank" data-bp-page-preview');
+        $body .= '<div class="bp-form-actions">' . AdminLayout::buttonLink('Cancel', '/admin/pages', 'back', true) . AdminLayout::submitButton($source !== null && \Batoi\Press\Content\PublicationState::isPublic($source) ? 'Save and publish changes' : 'Save Page', 'save') . $previewButton . '</div></form>';
         return $body;
+    }
+
+    private function regionFields(array $page): string
+    {
+        $library = (new PageRegions($this->config->paths()))->library();
+        $fields = '';
+        foreach (PageRegions::FIELDS as $kind => $field) {
+            $options = ['default' => 'Site default'];
+            foreach ($library[$kind] ?? [] as $key => $region) $options[$key] = $region['name'];
+            $options['hidden'] = 'Hide ' . $kind;
+            $selected = $page[$field] ?? 'default';
+            $fields .= '<div><label for="page-' . $kind . '">' . ucfirst($kind) . '</label><select id="page-' . $kind . '" name="' . $field . '">';
+            foreach ($options as $value => $label) {
+                $fields .= '<option value="' . $this->e($value) . '"' . ($selected === $value ? ' selected' : '') . '>' . $this->e($label) . '</option>';
+            }
+            $fields .= '</select></div>';
+        }
+        return $fields . $this->regionLibraryLink();
+    }
+
+    private function regionLibraryLink(): string
+    {
+        return in_array($this->user['role'] ?? '', ['owner', 'admin'], true)
+            ? AdminLayout::buttonLink('Manage headers and footers', '/admin/pages/regions', 'edit', true) : '';
     }
 
     private function input(string $label, string $name, string $value, bool $required = true, string $attributes = ''): string

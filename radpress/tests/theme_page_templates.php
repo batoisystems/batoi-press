@@ -195,6 +195,26 @@ try {
     assertTemplate($alias->status() === 301 && ($alias->headers()['Location'] ?? '') === '/', 'Homepage slug must redirect to the root');
     $public = $app->handle(new \Batoi\Press\Core\Request('GET', '/', [], [], []));
     assertTemplate($public->status() === 200 && str_contains($public->content(), 'data-custom-block="posts"'), 'Public route must use the active-theme block partial');
+    $regions = new \Batoi\Press\Core\PageRegions($paths);
+    $revision = static fn(): string => \Batoi\Press\Application\ContentRevision::for($regions->library());
+    $regions->save(['kind' => 'header', 'name' => 'Campaign', 'title' => 'Campaign <2026>', 'links' => 'Details | /details'], $revision());
+    $regions->save(['kind' => 'footer', 'name' => 'Event footer', 'description' => 'Event information'], $revision());
+    $header = array_key_first($regions->library()['header']);
+    $footer = array_key_first($regions->library()['footer']);
+    $invalid = false;
+    try { $regions->save(['kind' => 'header', 'name' => 'Invalid link', 'links' => 'Unsafe | javascript:alert(1)'], $revision()); }
+    catch (RuntimeException) { $invalid = true; }
+    assertTemplate($invalid, 'Shared page regions must reject executable links');
+    $files->write($paths->themePath('demo/layouts/base.php'), '<!doctype html><html><head><script>const text = "<header>literal</header>";</script></head><body><div title="<header>literal</header>"><header>Default header</header><main><?php echo $content; ?></main><footer>Default footer</footer></div></body></html>');
+    $variant = $pages->save(['title' => 'Campaign', 'slug' => 'campaign', 'status' => 'published', 'body' => '<section><header>Article heading</header><p>Campaign copy</p></section>', 'header_variant' => $header, 'footer_variant' => 'hidden'], 'owner');
+    assertTemplate($variant['header_variant'] === $header && $variant['footer_variant'] === 'hidden', 'Page stores independent region choices');
+    $body = $app->handle(new \Batoi\Press\Core\Request('GET', '/campaign', [], [], []))->content();
+    assertTemplate(str_contains($body, 'Campaign &lt;2026&gt;') && str_contains($body, 'Article heading') && str_contains($body, 'title="<header>literal</header>"')
+        && !str_contains($body, 'Default header') && !str_contains($body, 'Default footer') && !str_contains($body, '<!--bp-page-start'), 'Region rendering preserves unrelated content and hides the selected footer');
+    $body = $theme->render('page', ['page' => array_replace($pages->findBySlug('campaign'), ['header_variant' => 'default', 'footer_variant' => $footer])], 200, ['preview_banner' => '<p>Test preview</p>'])->content();
+    assertTemplate(str_contains($body, 'Default header') && str_contains($body, 'Event information') && !str_contains($body, 'Default footer'), 'Preview uses the same renderer and independent region selections');
+    $home = $app->handle(new \Batoi\Press\Core\Request('GET', '/', [], [], []))->content();
+    assertTemplate(str_contains($home, 'Default header') && str_contains($home, 'Default footer'), 'Other pages preserve site defaults');
     $export = (new \Batoi\Press\Core\StaticExporter($paths, $pages, $posts, $site, $products))->export();
     assertTemplate($export['ok'] ?? false, 'Custom block export must succeed');
     $zip = new ZipArchive();

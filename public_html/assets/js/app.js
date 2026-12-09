@@ -322,6 +322,7 @@ function enhanceEditorRecovery() {
         form.addEventListener('submit', async (event) => {
             if (submitting || event.defaultPrevented) return;
             syncContentEditorFields(form);
+            if (event.submitter?.hasAttribute('data-bp-page-preview')) return;
             if (!enabled) { submitting = true; return; }
             event.preventDefault();
             if (submitPending) return;
