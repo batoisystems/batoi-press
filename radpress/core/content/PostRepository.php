@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Content;
 
+use Batoi\Press\Core\ContentBlocks;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\HtmlContent;
 use Batoi\Press\Core\Paths;
@@ -174,7 +175,22 @@ final class PostRepository
         if (in_array($input['comments_closed'] ?? $existing['comments_closed'] ?? false, [true, '1'], true)) {
             $meta['comments_closed'] = true;
         }
-        return ['meta' => $meta, 'body' => $this->html->sanitize((string)($input['body'] ?? '')), 'original_slug' => $originalSlug, 'base_revision' => $existing === null ? null : \Batoi\Press\Application\ContentRevision::for($existing)];
+        $body = (string)($input['body'] ?? $existing['body'] ?? '');
+        $blockInput = $input['blocks'] ?? $existing['blocks'] ?? [];
+        if (!array_key_exists('blocks', $input) && $blockInput !== [] && $body !== (string)($existing['body'] ?? '')) {
+            if (count($blockInput) !== 1 || ($blockInput[0]['type'] ?? '') !== 'html') {
+                throw new RuntimeException('This post contains multiple or dynamic blocks. Use the content block editor to change its body.');
+            }
+            $blockInput[0]['body'] = $body;
+        }
+        if ($blockInput !== []) {
+            $blockEditor = new ContentBlocks($this->html);
+            $meta['blocks'] = $blockEditor->normalize($blockInput, $body);
+            $body = $blockEditor->body($meta['blocks']);
+        } else {
+            $body = $this->html->sanitize($body);
+        }
+        return ['meta' => $meta, 'body' => $body, 'original_slug' => $originalSlug, 'base_revision' => $existing === null ? null : \Batoi\Press\Application\ContentRevision::for($existing)];
     }
 
     public function publicPath(array|string $post): string

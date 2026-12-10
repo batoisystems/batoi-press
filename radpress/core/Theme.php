@@ -21,6 +21,9 @@ final class Theme
         if ($isSearchResults && !is_file($layoutFile)) {
             $layoutFile = $this->paths->themePath('default/layouts/search.php');
         }
+        if ($layout === 'category' && !is_file($layoutFile)) {
+            $layoutFile = $this->paths->themePath('default/layouts/blog.php');
+        }
         if (!is_file($layoutFile)) {
             $layoutFile = $this->paths->themePath($slug . '/layouts/404.php');
             $status = 404;
@@ -28,6 +31,7 @@ final class Theme
 
         $localFont = (new LocalFontManager($this->paths))->css($this->site, (bool)($options['localized_assets'] ?? true));
         $site = $this->site;
+        $themePaths = $this->paths;
         if ($localFont !== '') {
             $site['font_family'] = LocalFontManager::FAMILY;
             $site['font_stylesheet_url'] = '';
@@ -102,15 +106,28 @@ final class Theme
         $head = ($status === 200 && empty($options['preview_banner'])
             ? SocialMetadata::missingSearchTags($html, $searchRecord ?? [], $canonicalUrl) : '')
             . $themeHead . $libraries->tags('head', $localizedAssets);
+        if (str_contains($content, 'bp-block-container')) $head .= '<style>' . PageBlockRenderer::containerCss() . '</style>';
         if (str_contains($content, 'bp-block-grid')) $head .= '<style data-bp-grid-layout>' . PageBlockRenderer::gridCss() . '</style>';
-        if (str_contains($content, 'bp-collection')) {
+        if (str_contains($html, 'bp-collection')) {
             $head .= '<link rel="stylesheet" href="' . htmlspecialchars($localizedAssets && function_exists('bp_url') ? \bp_url('/assets/css/collections.css') : '/assets/css/collections.css', ENT_QUOTES, 'UTF-8') . '">';
         }
         if ($localFont !== '') $head .= '<style data-bp-local-font>' . $localFont . '</style>';
+        $typography = Appearance::typographyCss($site);
+        if ($typography !== '') $head .= '<style>' . $typography . '</style>';
         if (array_filter($regionMarkup) !== []) {
             $head .= '<style>.bp-page-region{padding:1rem clamp(1rem,4vw,3rem);overflow-wrap:anywhere}.bp-page-region strong{font-size:1.2em}.bp-page-region p{margin:.4rem 0}.bp-page-region ul{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;list-style:none;margin:.5rem 0;padding:0}.bp-page-region-header{border-bottom:1px solid currentColor}.bp-page-region-footer{border-top:1px solid currentColor}</style>';
         }
         $body = $themeBody . $libraries->tags('body', $localizedAssets);
+        $asset = static fn(string $path): string => htmlspecialchars($localizedAssets && function_exists('bp_url') ? \bp_url($path) : $path, ENT_QUOTES, 'UTF-8');
+        if (str_contains($html, 'data-bp-widget-uif')) {
+            if (!str_contains($html . $head, '/assets/uif/uif.css')) $head .= '<link rel="stylesheet" href="' . $asset('/assets/uif/uif.css') . '">';
+            if (!str_contains($html . $head . $body, '/assets/uif/uif.iife.js')) $body .= '<script src="' . $asset('/assets/uif/uif.iife.js') . '" defer></script>';
+            if (!str_contains($html . $head . $body, '/assets/uif/uif.js')) $body .= '<script src="' . $asset('/assets/uif/uif.js') . '" defer></script>';
+        }
+        if (str_contains($html, 'data-bp-countdown')) $body .= '<script src="' . $asset('/assets/js/countdown.js') . '" defer></script>';
+        if (str_contains($html, 'bp-widget-') || str_contains($html, 'bp-category-filter')) {
+            $head .= '<link rel="stylesheet" href="' . $asset('/assets/css/structured-content.css') . '">';
+        }
         $integrationsPath = $this->paths->configPath('integrations.json');
         $integrations = is_file($integrationsPath) ? (new FileStore())->readJson($integrationsPath) : [];
         $measurementId = strtoupper((string)($integrations['analytics_measurement_id'] ?? ''));

@@ -30,6 +30,15 @@ try {
     $pages = new PageRepository($paths, $files, $html);
     $posts = new PostRepository($paths, $files, $html);
 
+    $tree = PageRepository::hierarchy([
+        ['slug' => 'grandchild', 'parent_slug' => 'child'],
+        ['slug' => '123', 'parent_slug' => 'missing'],
+        ['slug' => 'child', 'parent_slug' => 'parent'],
+        ['slug' => 'parent'],
+    ]);
+    assertHierarchy(array_column(array_column($tree, 'page'), 'slug') === ['123', 'parent', 'child', 'grandchild']
+        && array_column($tree, 'depth') === [0, 0, 1, 2], 'Hierarchy should retain nested order and show pages whose parents are absent');
+
     $parent = $pages->save([
         'title' => 'Company',
         'slug' => 'parent',

@@ -16,15 +16,17 @@ declare(strict_types=1);
 </article>
 <?php if ($postLayout !== 'full'): ?><aside class="bp-post-sidebar" aria-label="Post sidebar">
     <?php foreach ((array)($widgets ?? []) as $widget): ?>
-        <?php $widgetTarget = (string)($widget['target'] ?? 'all_sidebars'); if (($widgetTarget === 'left_sidebar' && $postLayout !== 'sidebar-left') || ($widgetTarget === 'right_sidebar' && $postLayout !== 'sidebar-right')) continue; ?>
-        <?php if (($widget['type'] ?? '') === 'recent_posts'): ?>
-        <section class="bp-sidebar-widget"><h2><?php echo bp_esc((string)($widget['title'] ?? 'Recent posts')); ?></h2><ol><?php foreach (array_slice(array_values(array_filter((array)($recentPosts ?? []), static fn (array $recent): bool => ($recent['slug'] ?? '') !== ($post['slug'] ?? ''))), 0, 5) as $recent): $recentSlug = (string)($recent['slug'] ?? ''); ?><li><a href="<?php echo bp_attr(bp_url((string)(($postUrls ?? [])[$recentSlug] ?? ('/blog/' . rawurlencode($recentSlug))))); ?>"><?php echo bp_esc((string)($recent['title'] ?? 'Untitled')); ?></a></li><?php endforeach; ?></ol></section>
+        <?php $widgetTarget = (string)($widget['target'] ?? 'all_sidebars'); if ($widgetTarget === 'custom' || ($widgetTarget === 'left_sidebar' && $postLayout !== 'sidebar-left') || ($widgetTarget === 'right_sidebar' && $postLayout !== 'sidebar-right')) continue; ?>
+        <?php if (($widget['type'] ?? '') === 'recent_posts'):
+            $others = array_values(array_filter((array)($recentPosts ?? []), static fn(array $recent): bool => ($recent['slug'] ?? '') !== ($post['slug'] ?? '')));
+        ?>
+        <section class="bp-sidebar-widget"><h2><?php echo bp_esc((string)($widget['title'] ?? 'Recent posts')); ?></h2><?php echo \Batoi\Press\Core\WidgetRenderer::render($widget, $others, (array)($postUrls ?? [])); ?></section>
         <?php elseif (($widget['type'] ?? '') === 'tag_cloud'): $tagCounts = []; foreach ((array)($recentPosts ?? []) as $recent) { foreach ((array)($recent['tags'] ?? []) as $tag) { $tagCounts[(string)$tag] = ($tagCounts[(string)$tag] ?? 0) + 1; } } ksort($tagCounts, SORT_NATURAL | SORT_FLAG_CASE); ?>
         <section class="bp-sidebar-widget"><h2><?php echo bp_esc((string)($widget['title'] ?? 'Tags')); ?></h2><div class="bp-tag-cloud"><?php foreach ($tagCounts as $tag => $count): ?><span><?php echo bp_esc($tag); ?> <small><?php echo (int)$count; ?></small></span><?php endforeach; ?></div></section>
         <?php elseif (($widget['type'] ?? '') === 'activity_calendar'): ?>
-        <section class="bp-sidebar-widget"><h2><?php echo bp_esc((string)($widget['title'] ?? 'Activity')); ?></h2><?php echo \Batoi\Press\Core\WidgetRenderer::render($widget, (array)($recentPosts ?? []), (array)($postUrls ?? [])); ?></section>
+        <section class="bp-sidebar-widget"><h2><?php echo bp_esc((string)($widget['title'] ?? 'Activity')); ?></h2><?php echo \Batoi\Press\Core\WidgetRenderer::render($widget, (array)($recentPosts ?? []), (array)($postUrls ?? []), $themePaths ?? null, $site); ?></section>
         <?php else: ?>
-        <section class="bp-sidebar-widget"><h2><?php echo bp_esc((string)($widget['title'] ?? '')); ?></h2><div><?php echo \Batoi\Press\Core\WidgetRenderer::render($widget, (array)($recentPosts ?? []), (array)($postUrls ?? [])); ?></div></section>
+        <section class="bp-sidebar-widget"><h2><?php echo bp_esc((string)($widget['title'] ?? '')); ?></h2><div><?php echo \Batoi\Press\Core\WidgetRenderer::render($widget, (array)($recentPosts ?? []), (array)($postUrls ?? []), $themePaths ?? null, $site); ?></div></section>
         <?php endif; ?>
     <?php endforeach; ?>
 </aside><?php endif; ?>

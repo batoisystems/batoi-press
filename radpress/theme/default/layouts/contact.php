@@ -10,7 +10,7 @@ declare(strict_types=1);
         <label>Subject <input type="text" name="subject" maxlength="160"></label>
         <label>Message <textarea name="message" rows="8" maxlength="10000" required></textarea></label>
         <label class="bp-honeypot" aria-hidden="true">Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
-        <?php if (!empty($contact['recaptcha_site_key'])): ?><div class="g-recaptcha" data-sitekey="<?php echo bp_attr((string)$contact['recaptcha_site_key']); ?>"></div><script src="https://www.google.com/recaptcha/api.js" async defer></script><?php endif; ?>
+        <?php echo \Batoi\Press\Application\Recaptcha::markup($contact ?? [], 'contact'); ?>
         <button class="bp-button" type="submit">Send message</button>
     </form>
 </article>

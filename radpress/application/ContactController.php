@@ -40,7 +40,7 @@ final class ContactController
             return $this->result('Enter your name, a valid email address, and a message of no more than 10,000 characters.', 422, $returnPath);
         }
         $integrations = $this->config->integrations();
-        if (!$this->verifyRecaptcha($request->input('g-recaptcha-response'), $ip, $integrations)) {
+        if (!$this->verifyRecaptcha($request->input('g-recaptcha-response'), $ip, $integrations, 'contact')) {
             return $this->result('Human verification failed. Please try again.', 422, $returnPath);
         }
         try {
@@ -63,7 +63,7 @@ final class ContactController
 
     public function verifyHuman(Request $request): bool
     {
-        return $this->verifyRecaptcha($request->input('g-recaptcha-response'), (string)($request->server['REMOTE_ADDR'] ?? 'unknown'), $this->config->integrations());
+        return $this->verifyRecaptcha($request->input('g-recaptcha-response'), (string)($request->server['REMOTE_ADDR'] ?? 'unknown'), $this->config->integrations(), 'form_submit');
     }
 
     private function contactPath(Request $request): string
@@ -74,7 +74,7 @@ final class ContactController
         return ($page['slug'] ?? '') === ($this->config->site()['homepage'] ?? 'home') ? '/' : $pages->publicPath($page);
     }
 
-    private function verifyRecaptcha(string $token, string $ip, array $config): bool
+    private function verifyRecaptcha(string $token, string $ip, array $config, string $action): bool
     {
         $encryptedSecret = (string)($config['recaptcha_secret_key'] ?? '');
         if ($encryptedSecret === '') {
@@ -93,7 +93,7 @@ final class ContactController
         $response = curl_exec($handle);
         curl_close($handle);
         $decoded = is_string($response) ? json_decode($response, true) : null;
-        return is_array($decoded) && ($decoded['success'] ?? false) === true;
+        return Recaptcha::accepts($decoded, (string)($config['recaptcha_version'] ?? 'v2'), $action, (string)($this->config->site()['base_url'] ?? ''));
     }
 
     private function result(string $message, int $status, string $returnPath): Response

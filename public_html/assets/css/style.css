@@ -3564,3 +3564,28 @@ code {
 [data-bp-collection-field-picker] ol { margin-block: .5rem; padding-inline-start: 1.4rem; }
 [data-bp-collection-field-picker] li { margin-block: .3rem; }
 [data-bp-collection-field-picker] button { margin-inline-start: .25rem; }
+
+.bp-color-inputs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 3rem;
+    gap: .375rem;
+}
+
+.bp-color-inputs input[type=color] {
+    align-self: stretch;
+    height: auto;
+    padding: .2rem;
+}
+
+.bp-page-hierarchy-title,
+.bp-form .bp-menu-library button[data-parent-url] {
+    margin-inline-start: calc(var(--bp-depth, 0) * clamp(.375rem, 1.2vw, 1rem));
+}
+
+.bp-form .bp-menu-library button[data-parent-url] {
+    width: auto;
+}
+
+.bp-form [data-bp-widget-fields][hidden] {
+    display: none;
+}

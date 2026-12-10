@@ -88,8 +88,7 @@ final class FormController
             }
             if (isset($errors[$key])) $html .= '<p class="bp-error" id="error-' . $key . '">' . self::e($errors[$key]) . '</p>';
         }
-        $siteKey = trim((string)($this->config->integrations()['recaptcha_site_key'] ?? ''));
-        if ($siteKey !== '' && !$preview) $html .= '<div class="g-recaptcha" data-sitekey="' . self::e($siteKey) . '"></div><script src="https://www.google.com/recaptcha/api.js" async defer></script>';
+        if (!$preview) $html .= Recaptcha::markup($this->config->integrations(), 'form_submit');
         $html .= '<label class="bp-honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label><p>Fields marked * are required.</p><button class="bp-button" type="submit"' . ($preview ? ' disabled' : '') . '>Submit</button></form>';
         return Response::html('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . self::e($form['title']) . '</title><link rel="stylesheet" href="' . self::e(\bp_url('/assets/css/style.css')) . '"><link rel="stylesheet" href="' . self::e(\bp_url('/theme-assets/default/css/theme.css')) . '"></head><body class="bp-public-body bp-theme-versatile"><main class="bp-main">' . $html . '</main></body></html>', $status)->withHeader('Cache-Control', 'private, no-store');
     }

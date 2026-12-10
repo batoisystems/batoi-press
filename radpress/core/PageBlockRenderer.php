@@ -124,11 +124,30 @@ final class PageBlockRenderer
             }
             } finally {
                 $classes = self::classNames((string)($block['custom_class'] ?? ''));
-                if ($classes !== '' && strlen($html) > $start) $html = substr($html, 0, $start) . '<div class="' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8') . '">' . substr($html, $start) . '</div>';
+                if (strlen($html) > $start && ($classes !== '' || !empty($block['container']))) {
+                    $body = substr($html, $start);
+                    $attributes = '';
+                    if (!empty($block['container'])) {
+                        $classes = trim('bp-block-container ' . $classes);
+                        $color = (string)($block['background_color'] ?? '');
+                        if (preg_match('/^#[0-9a-f]{6}$/iD', $color)) $attributes = ' style="background-color:' . $color . '"';
+                        $image = (string)($block['background_image'] ?? '');
+                        if ($image !== '' && WidgetRenderer::safeUrl($image)) {
+                            $url = htmlspecialchars(function_exists('bp_url') ? \bp_url($image) : $image, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                            $body = '<img class="bp-block-background" src="' . $url . '" alt="" loading="lazy" decoding="async">' . $body;
+                        }
+                    }
+                    $html = substr($html, 0, $start) . '<div class="' . $classes . '"' . $attributes . '>' . $body . '</div>';
+                }
             }
         }
 
         return $html;
+    }
+
+    public static function containerCss(): string
+    {
+        return '.bp-block-container{position:relative;isolation:isolate;padding:clamp(1rem,3vw,2rem);overflow-wrap:anywhere}.bp-block-container>.bp-block-background{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;pointer-events:none}';
     }
 
     public static function gridCss(): string
@@ -165,20 +184,7 @@ final class PageBlockRenderer
             foreach ($tags as $tag => $count) $body .= '<span>' . $escape((string)$tag) . ' <small>' . $count . '</small></span>';
             return $body . '</div>';
         }
-        if ($type === 'recent_posts') {
-            $body = '<ol' . ($type === 'activity_calendar' ? ' class="bp-activity-calendar"' : '') . '>';
-            foreach (array_slice($posts, 0, $type === 'recent_posts' ? 5 : 8) as $post) {
-                $body .= '<li>';
-                if ($type === 'activity_calendar') {
-                    $date = (string)($post['published_at'] ?? '');
-                    $body .= '<time datetime="' . $escape($date) . '">' . $escape(function_exists('bp_date') ? \bp_date($date) : substr($date, 0, 10)) . '</time>';
-                }
-                $body .= '<a href="' . $escape($this->posts->publicPath($post)) . '">' . $escape((string)($post['title'] ?? 'Untitled')) . '</a></li>';
-            }
-            return $body . '</ol>';
-        }
-        $urls = [];
-        foreach ($posts as $post) $urls[(string)$post['slug']] = $this->posts->publicPath($post);
-        return WidgetRenderer::render($widget, $posts, $urls);
+        $urls = $this->posts->publicPaths($posts);
+        return WidgetRenderer::render($widget, $posts, $urls, $this->paths, $this->context[0]);
     }
 }

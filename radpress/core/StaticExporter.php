@@ -188,6 +188,9 @@ final class StaticExporter
             $slug = (string)($post['slug'] ?? '');
             $postPath = trim($this->posts->publicPath($post), '/');
             $adjacent = $this->posts->adjacentPublished($slug);
+            if (is_array($post['blocks'] ?? null) && $post['blocks'] !== []) {
+                $post['body'] = $blockRenderer->render($post['blocks']);
+            }
             $this->writeHtml($workDir, $postPath . '/index.html', $this->renderTheme('post', [
                 'post' => $post,
                 'title' => (string)($post['title'] ?? ''),
@@ -223,7 +226,8 @@ final class StaticExporter
 
     private function sidebarWidgets(): array
     {
-        return (new \Batoi\Press\Content\WidgetRepository($this->paths))->load()['widgets'];
+        $widgets = (new \Batoi\Press\Content\WidgetRepository($this->paths))->load()['widgets'];
+        return array_values(array_filter($widgets, static fn(array $widget): bool => ($widget['target'] ?? '') !== 'custom'));
     }
 
     private function products(): ProductRepository

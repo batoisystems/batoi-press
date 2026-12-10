@@ -6,6 +6,7 @@ namespace Batoi\Press\Core;
 /** Validated default-theme tokens shared by settings and public rendering. */
 final class Appearance
 {
+    public const TYPE_SIZES = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p'];
     public const LABELS = [
         'body_bg' => 'Body background', 'header_bg' => 'Header background', 'footer_bg' => 'Footer background',
         'link_hover' => 'Link hover', 'header_text' => 'Header text', 'body_text' => 'Body text',
@@ -34,6 +35,24 @@ final class Appearance
             $rules[$mode] = $tokens;
         }
         return ':root{color-scheme:light;' . $rules['light'] . '}:root[data-bp-color-mode="dark"]{color-scheme:dark;' . $rules['dark'] . '}@media(prefers-color-scheme:dark){:root[data-bp-color-mode="system"]{color-scheme:dark;' . $rules['dark'] . '}}';
+    }
+
+    public static function fontSize(mixed $value): ?int
+    {
+        $size = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 10, 'max_range' => 96]]);
+        return $size === false ? null : $size;
+    }
+
+    public static function typographyCss(array $site): string
+    {
+        $css = '';
+        foreach (self::TYPE_SIZES as $tag) {
+            $size = self::fontSize($site['font_sizes'][$tag] ?? null);
+            if ($size !== null) {
+                $css .= ':is(main,#bp-main) ' . $tag . '{font-size:' . ($size / 16) . 'rem}';
+            }
+        }
+        return $css;
     }
 
     public static function footerLinks(string $source): array

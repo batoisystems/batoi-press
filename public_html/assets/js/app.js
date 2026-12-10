@@ -698,8 +698,14 @@ function enhanceMenuBuilder() {
             row.querySelector('[data-bp-menu-label]').value = values.label || '';
             row.querySelector('[data-bp-menu-url]').value = values.url || '';
             row.querySelector('[data-bp-menu-type]').value = values.type || 'link';
+            const parent = rows().find(candidate => values.parentUrl && rowType(candidate) === 'page'
+                && candidate.querySelector('[data-bp-menu-url]').value.trim() === values.parentUrl);
             list.append(fragment);
             refresh();
+            if (parent && depthFor(parent, rows()) < 3) {
+                row.querySelector('[data-bp-menu-parent]').value = rowId(parent);
+                refresh();
+            }
             row.querySelector('[data-bp-menu-label]')?.focus();
         };
 
@@ -715,6 +721,7 @@ function enhanceMenuBuilder() {
                     label: library.getAttribute('data-label') || '',
                     url: library.getAttribute('data-url') || '',
                     type: library.getAttribute('data-type') || 'link',
+                    parentUrl: library.dataset.parentUrl,
                 });
                 return;
             }
@@ -861,12 +868,15 @@ function refreshBlockFields(row) {
         option.hidden = option.dataset.bpCategoryType !== type && !option.selected;
         option.disabled = option.dataset.bpCategoryType !== type && !option.selected;
     });
+    const container = row.querySelector(':scope > label input[name="block_container_rows[]"], :scope > label input[data-bp-cell-key="container"]');
+    const options = row.querySelector(':scope > [data-bp-container-options]');
+    if (options) options.hidden = !container?.checked;
     if (type === 'collection') refreshCollectionBlock(row);
 }
 
 function refreshCollectionBlock(row, reset = false) {
-    const panel = row.querySelector(':scope > [data-bp-block-field="collection"]');
-    const builder = row.closest('[data-bp-page-blocks]');
+    const panel = row.querySelector(':scope > [data-bp-collection-options]');
+    const builder = row.closest('[data-bp-collection-fields]');
     if (!panel || !builder) return;
     const id = panel.querySelector('[data-bp-collection]').value;
     const collections = JSON.parse(builder.dataset.bpCollectionFields || '{}');
@@ -1061,7 +1071,7 @@ function enhanceGridBlocks(builder) {
         if (cells.length === 0) { cells = [{type:'html',body:''}]; source.value = JSON.stringify(cells); }
         const read = () => Array.from(editor.children, (cell) => {
             const value = {};
-            cell.querySelectorAll('[data-bp-cell-key]').forEach((field) => { value[field.dataset.bpCellKey] = field.value; });
+            cell.querySelectorAll('[data-bp-cell-key]').forEach((field) => { value[field.dataset.bpCellKey] = field.type === 'checkbox' ? field.checked : field.value; });
             return value;
         });
         const save = () => { source.value = JSON.stringify(read()); source.dispatchEvent(new Event('input', {bubbles:true})); };
@@ -1073,15 +1083,17 @@ function enhanceGridBlocks(builder) {
                 cell.querySelector('.bp-reorder-actions')?.remove();
                 cell.querySelector('[data-bp-block-field="grid"]')?.remove();
                 cell.querySelector('[data-bp-block-type] option[value="grid"]')?.remove();
+                cell.querySelector('[name="block_row_id[]"]')?.remove();
                 cell.querySelectorAll('[name]').forEach((field) => {
-                    const key = field.name.replace(/^block_/, '').replace(/\[\]$/, '').replace(/^plugin$/, 'plugin_block');
+                    const key = field.name.replace(/^block_/, '').replace(/\[\]$/, '').replace(/^plugin$/, 'plugin_block').replace(/^container_rows$/, 'container');
                     field.dataset.bpCellKey = key; field.removeAttribute('name');
                     if (Object.hasOwn(value, key)) {
                         const saved = typeof value[key] === 'boolean' ? (value[key] ? '1' : '0') : String(value[key]);
-                        if (key.startsWith('collection') && field instanceof HTMLSelectElement && saved && !Array.from(field.options).some((option) => option.value === saved)) {
+                        if ((key.startsWith('collection') || key === 'widget') && field instanceof HTMLSelectElement && saved && !Array.from(field.options).some((option) => option.value === saved)) {
                             field.add(new Option(saved + ' (saved)', saved));
                         }
-                        field.value = saved;
+                        if (field.type === 'checkbox') field.checked = saved === '1';
+                        else field.value = saved;
                     }
                 });
                 // Template IDs must be unique across cells and added blocks.
@@ -1296,8 +1308,10 @@ function enhanceAifPanels() {
                 return field.value;
             }
             if (name === 'body') {
-                return Array.from(form.querySelectorAll('[name^="body_text["]'))
-                    .map((input) => input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement ? input.value : '')
+                const textFields = form.querySelectorAll('[name^="body_text["], [name="block_body[]"], [data-bp-cell-key="body"]');
+                return Array.from(textFields)
+                    .filter(input => !input.closest('[data-bp-block-field][hidden]'))
+                    .map(input => input.value)
                     .filter(Boolean)
                     .join(' ');
             }
@@ -1366,6 +1380,7 @@ function enhanceAifPanels() {
         panel.addEventListener('click', async (event) => {
             const button = event.target.closest('[data-bp-aif-task]');
             if (!(button instanceof HTMLButtonElement)) return;
+            syncContentEditorFields(form);
             const task = button.getAttribute('data-bp-aif-task') || '';
             const csrf = fieldValue('csrf_token');
             const body = new URLSearchParams({
@@ -1588,10 +1603,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const refresh = refreshBlockFields;
         if (!(list instanceof HTMLElement) || !(template instanceof HTMLTemplateElement)) return;
         list.querySelectorAll('[data-bp-block-row]').forEach((row) => refresh(row));
+        let nextRowId = 31;
         enhanceGridBlocks(builder);
         list.addEventListener('change', (event) => {
             const select = event.target.closest('[data-bp-block-type]');
             if (select) { refresh(select.closest('[data-bp-grid-cell], [data-bp-block-row]')); enhanceGridBlocks(builder); }
+            if (event.target.matches('[name="block_container_rows[]"]')) refresh(event.target.closest('[data-bp-block-row]'));
             if (event.target.matches('[data-bp-collection]') && !event.target.closest('[data-bp-grid-cell]')) {
                 refreshCollectionBlock(event.target.closest('[data-bp-block-row]'), true);
             }
@@ -1607,6 +1624,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const row = fragment.querySelector('[data-bp-block-row]');
             if (!row) return;
             const suffix = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+            const rowId = String(nextRowId++);
+            row.querySelector('[name="block_row_id[]"]').value = rowId;
+            row.querySelector('[name="block_container_rows[]"]').value = rowId;
             row.querySelectorAll('[id]').forEach((element) => {
                 const previousId = element.id;
                 const nextId = `${previousId}-${suffix}`;
@@ -1706,4 +1726,27 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         sync();
     });
+});
+
+document.querySelectorAll('[data-bp-color-field]').forEach(field => {
+    const hex = field.querySelector('input[type="text"]');
+    const swatch = field.querySelector('input[type="color"]');
+    swatch.addEventListener('input', () => { hex.value = swatch.value.toUpperCase(); });
+    hex.addEventListener('input', () => {
+        if (/^#[0-9a-f]{6}$/i.test(hex.value)) swatch.value = hex.value;
+    });
+});
+
+document.querySelectorAll('[data-bp-widget-row]').forEach(row => {
+    const type = row.querySelector('select[name="widget_type[]"]');
+    const refresh = () => {
+        row.querySelectorAll('[data-bp-widget-fields]').forEach(group => {
+            group.hidden = !group.dataset.bpWidgetFields.split(' ').includes(type.value);
+            group.querySelectorAll('[name^="widget_settings["]').forEach(field => { field.disabled = group.hidden; });
+        });
+        if (type.value === 'collection') refreshCollectionBlock(row);
+    };
+    type.addEventListener('change', refresh);
+    row.querySelector('[data-bp-collection]')?.addEventListener('change', () => refreshCollectionBlock(row, true));
+    refresh();
 });

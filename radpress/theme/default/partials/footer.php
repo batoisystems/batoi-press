@@ -5,7 +5,8 @@ use Batoi\Press\Content\MenuRepository;
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\FileStore;
 
-$footerMenu = (new MenuRepository(Config::load(dirname(__DIR__, 4))->paths(), new FileStore()))->load('footer');
+$footerPaths = $themePaths ?? Config::load(dirname(__DIR__, 4))->paths();
+$footerMenu = (new MenuRepository($footerPaths, new FileStore()))->load('footer');
 $footerItems = array_values(array_filter((array)($footerMenu['items'] ?? []), static fn (mixed $item): bool => is_array($item) && ($item['enabled'] ?? true) === true));
 if ($footerItems === []) {
     $footerItems = [
@@ -53,10 +54,10 @@ $renderFooterMenu = function (string $parent = '', int $depth = 0, array $trail 
 ?>
 <footer class="bp-footer" style="--bp-footer-top-columns:<?php echo max(1,min(4,(int)($site['footer_top_columns'] ?? 2))); ?>;--bp-footer-bottom-columns:<?php echo max(1,min(4,(int)($site['footer_bottom_columns'] ?? 2))); ?>">
     <div class="bp-footer-inner">
-        <div class="bp-footer-brand"><strong><?php echo bp_esc((string)($site['name'] ?? 'Batoi Press')); ?></strong><p><?php echo bp_esc((string)($site['footer_text'] ?? $site['tagline'] ?? '')); ?></p></div>
+        <div class="bp-footer-brand"><strong><?php echo bp_esc((string)($site['name'] ?? 'Batoi Press')); ?></strong><?php if (!empty($site['footer_text_html'])): ?><div><?php echo (new \Batoi\Press\Core\HtmlContent($footerPaths, $site))->sanitize((string)$site['footer_text_html']); ?></div><?php else: ?><p><?php echo bp_esc((string)($site['footer_text'] ?? $site['tagline'] ?? '')); ?></p><?php endif; ?></div>
         <nav class="bp-footer-links" aria-label="Footer navigation"><?php $renderFooterMenu(); ?></nav>
         <div class="bp-footer-bottom">
-            <p class="bp-footer-meta"><?php if (!empty($site['footer_bottom_text'])): echo bp_esc((string)$site['footer_bottom_text']); else: ?>&copy; <?php echo date('Y'); ?> <?php echo bp_esc((string)($site['name'] ?? 'Batoi Press')); endif; ?></p>
+            <?php if (!empty($site['footer_bottom_text_html'])): ?><div class="bp-footer-meta"><?php echo (new \Batoi\Press\Core\HtmlContent($footerPaths, $site))->sanitize((string)$site['footer_bottom_text_html']); ?></div><?php else: ?><p class="bp-footer-meta"><?php if (!empty($site['footer_bottom_text'])): echo bp_esc((string)$site['footer_bottom_text']); else: ?>&copy; <?php echo date('Y'); ?> <?php echo bp_esc((string)($site['name'] ?? 'Batoi Press')); endif; ?></p><?php endif; ?>
             <?php foreach (\Batoi\Press\Core\Appearance::footerLinks((string)($site['footer_icon_links'] ?? '')) as $link): ?>
             <a href="<?php echo bp_attr(bp_url($link['url'])); ?>"><?php echo \Batoi\Press\Core\Appearance::footerIcon($link['icon']); ?> <?php echo bp_esc($link['label']); ?></a>
             <?php endforeach; ?>

@@ -68,6 +68,26 @@ try {
     $adjacent = $posts->adjacentPublished('featured-post');
     assertPost(($adjacent['previous']['slug'] ?? '') === ($older['slug'] ?? ''), 'previous article should resolve to the next older published post');
     assertPost(($adjacent['next']['slug'] ?? '') === ($newer['slug'] ?? ''), 'next article should resolve to the next newer published post');
+    $post = $posts->save([
+        'title' => 'Structured article', 'slug' => 'structured', 'status' => 'draft',
+        'blocks' => [
+            ['type' => 'html', 'body' => '<p>Searchable paragraph</p>', 'container' => true, 'background_color' => '#aabbcc'],
+            ['type' => 'widget', 'widget' => 'Recent posts'],
+        ],
+    ], 'owner');
+    assertPost(($post['blocks'][0]['background_color'] ?? '') === '#AABBCC'
+        && $posts->findBySlug('structured')['body'] === '<p>Searchable paragraph</p>'
+        && $post['blocks'][1]['widget'] === 'Recent posts', 'Post blocks should persist with a searchable body');
+    $updated = $posts->save(['title' => 'Renamed article', 'slug' => 'structured', 'status' => 'draft'], 'owner');
+    assertPost($updated['blocks'] === $post['blocks'], 'Metadata-only saves must preserve structured post content');
+    $rejected = false;
+    try {
+        $posts->save(['title' => 'Renamed article', 'slug' => 'structured', 'body' => '<p>Overwrite</p>'], 'owner');
+    } catch (RuntimeException) {
+        $rejected = true;
+    }
+    assertPost($rejected && $posts->findBySlug('structured')['blocks'] === $post['blocks'], 'A legacy body-only edit must not erase structured post content');
+
     echo "Post feature checks passed\n";
 } finally {
     removePostFixture($root);

@@ -117,21 +117,30 @@ final class Router
         $isPostType = in_array($postType, $this->posts->types(), true);
         if ($isPostType && $request->path === '/' . $postType) {
             $publishedPosts = array_values(array_filter($this->posts->allPublished(), static fn(array $post): bool => ($post['post_type'] ?? 'blog') === $postType));
+            $categories = PostCategoryView::categories($publishedPosts);
+            $category = $request->input('category');
+            if ($category !== '' && !in_array($category, $categories, true)) return $this->notFound();
+            if ($category !== '') {
+                $publishedPosts = array_values(array_filter($publishedPosts, static fn(array $post): bool => (string)($post['category'] ?? '') === $category));
+            }
             $perPage = max(1, min(48, (int)($this->config->site()['posts_per_page'] ?? 12)));
             $pageNumber = max(1, (int)($request->query['page'] ?? 1));
             $pageCount = max(1, (int)ceil(count($publishedPosts) / $perPage));
             if ($pageNumber > $pageCount) {
                 return $this->notFound();
             }
-            return $this->theme->render('blog', [
+            return $this->theme->render($category === '' ? 'blog' : 'category', [
                 'posts' => array_slice($publishedPosts, ($pageNumber - 1) * $perPage, $perPage),
                 'postUrls' => $this->posts->publicPaths($publishedPosts),
                 'pageNumber' => $pageNumber,
                 'pageCount' => $pageCount,
-                'title' => ucwords(str_replace('-', ' ', $postType)),
+                'title' => $category !== '' ? $category : ucwords(str_replace('-', ' ', $postType)),
+                'categories' => $categories,
+                'category' => $category,
+                'categoryView' => $category === '' ? null : PostCategoryView::options((array)($this->config->site()['post_category_view'] ?? [])),
                 'archivePath' => '/' . $postType,
                 'archiveWidget' => $this->archiveWidget($postType),
-                'canonicalPath' => '/' . $postType . ($pageNumber > 1 ? '?page=' . $pageNumber : ''),
+                'canonicalPath' => PostCategoryView::url('/' . $postType, $category, $pageNumber),
             ]);
         }
 
@@ -163,6 +172,9 @@ final class Router
                 ? (new PostDiscussion($this->config))->handle($post, $postPath, $request, $expanded)
                 : ['html' => '', 'status' => 200];
             if ($discussion instanceof Response) return $discussion;
+            if (is_array($post['blocks'] ?? null) && $post['blocks'] !== []) {
+                $post['body'] = (new PageBlockRenderer($this->config->paths(), $this->posts, $this->products(), $this->config->site()))->render($post['blocks']);
+            }
             $adjacent = $this->posts->adjacentPublished((string)($post['slug'] ?? ''));
             $response = $this->theme->render('post', [
                 'post' => $post,
@@ -238,6 +250,7 @@ final class Router
             'contact' => [
                 'status' => (string)($_GET['contact'] ?? ''),
                 'recaptcha_site_key' => (string)($integrations['recaptcha_site_key'] ?? ''),
+                'recaptcha_version' => (string)($integrations['recaptcha_version'] ?? 'v2'),
             ],
         ];
     }
@@ -719,7 +732,8 @@ final class Router
 
     private function sidebarWidgets(): array
     {
-        return (new \Batoi\Press\Content\WidgetRepository($this->config->paths()))->load()['widgets'];
+        $widgets = (new \Batoi\Press\Content\WidgetRepository($this->config->paths()))->load()['widgets'];
+        return array_values(array_filter($widgets, static fn(array $widget): bool => ($widget['target'] ?? '') !== 'custom'));
     }
 
     private function products(): ProductRepository

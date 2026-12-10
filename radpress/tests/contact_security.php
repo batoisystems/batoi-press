@@ -3,6 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/autoload.php';
 
 use Batoi\Press\Application\ContactController;
+use Batoi\Press\Application\Recaptcha;
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\Request;
@@ -21,7 +22,17 @@ try {
         [['recaptcha_secret_key' => 'invalid'], '', false],
         [['recaptcha_secret_key' => 'invalid'], 'fake-token', false],
     ] as [$config, $token, $expected]) {
-        if ($verify->invoke($controller, $token, '127.0.0.1', $config) !== $expected) throw new RuntimeException('CAPTCHA configuration did not fail closed');
+        if ($verify->invoke($controller, $token, '127.0.0.1', $config, 'contact') !== $expected) throw new RuntimeException('CAPTCHA configuration did not fail closed');
+    }
+    $valid = ['success' => true, 'score' => 0.9, 'action' => 'contact', 'hostname' => 'example.test'];
+    if (!Recaptcha::accepts($valid, 'v3', 'contact', 'https://example.test/site')
+        || !Recaptcha::accepts(['success' => true], 'v2', 'contact', 'https://example.test')) {
+        throw new RuntimeException('Valid v2 or v3 response was rejected');
+    }
+    foreach (['success' => false, 'score' => 0.3, 'action' => 'form_submit', 'hostname' => 'other.test'] as $field => $value) {
+        if (Recaptcha::accepts(array_replace($valid, [$field => $value]), 'v3', 'contact', 'https://example.test')) {
+            throw new RuntimeException('Invalid v3 response accepted for ' . $field);
+        }
     }
     $request = new Request('POST', '/contact/submit', [], ['name' => 'Test', 'email' => 'test@example.invalid', 'message' => 'private enquiry marker'], ['REMOTE_ADDR' => '127.0.0.1']);
     // Mail is disabled: this exercises failure without sending an enquiry.

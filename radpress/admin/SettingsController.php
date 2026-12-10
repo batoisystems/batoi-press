@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Admin;
 
+use Batoi\Press\Core\Appearance;
 use Batoi\Press\Core\AuditLog;
+use Batoi\Press\Core\HtmlContent;
 use Batoi\Press\Core\BrandAssetManager;
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\DateFormat;
@@ -57,6 +59,7 @@ final class SettingsController
             . ($searchEnabled ? '<p>' . AdminLayout::buttonLink('Open website search', \bp_url('/search'), 'site', true, newTab: true) . '</p>' : ''));
         $body .= $this->section('Localization', 'Choose the timezone and display formats used for site dates and times.', '<div class="bp-form-grid">' . $this->input('Locale', 'locale', (string)($site['locale'] ?? 'en')) . $this->timezoneSelect((string)($site['timezone'] ?? 'UTC')) . '</div>' . $this->dateFormatFields($site));
         $body .= $this->section('Posts', 'Control the public blog listing without changing individual posts.', '<div class="bp-form-grid"><label>Posts per page <input type="number" name="posts_per_page" min="1" max="48" value="' . $this->e((string)max(1, min(48, (int)($site['posts_per_page'] ?? 12)))) . '" required><span class="bp-field-help">The blog adds Previous and Next navigation when more posts are available.</span></label></div>');
+        $body .= '<div id="post-category-views">' . $this->section('Post category pages', 'Set how public category results appear. Visitors can choose a category on the post archive.', $this->categoryViewFields($site)) . '</div>';
         $body .= $this->section('Archive widgets', 'Choose a configured widget independently for each post archive.', $this->archiveWidgetFields($site));
         $commentsEnabled = ($site['comments_enabled'] ?? false) === true;
         $body .= $this->section('Post comments', 'Visitors can comment on public posts. Each comment needs approval before it appears.',
@@ -108,6 +111,14 @@ final class SettingsController
             $title = $request->input('archive_widget_' . $postType);
             if ($title !== '' && in_array($title, $widgetTitles, true)) $site['archive_widgets'][$postType] = $title;
         }
+        if (array_key_exists('post_category_layout', $request->post)) {
+            $site['post_category_view'] = \Batoi\Press\Core\PostCategoryView::options([
+                'layout' => $request->input('post_category_layout'),
+                'show_image' => $request->input('post_category_show_image'),
+                'show_author' => $request->input('post_category_show_author'),
+                'show_date' => $request->input('post_category_show_date'),
+            ]);
+        }
         $site['posts_per_page'] = max(1, min(48, (int)$request->input('posts_per_page', '12')));
         $site['comments_enabled'] = $request->input('comments_enabled', ($original['comments_enabled'] ?? false) === true ? '1' : '0') === '1';
         $site['appearance_mode'] = in_array($request->input('appearance_mode'), ['light', 'dark', 'system'], true) ? $request->input('appearance_mode') : 'system';
@@ -128,6 +139,17 @@ final class SettingsController
         $site['font_stylesheet_url'] = $fontUrl === '' || (filter_var($fontUrl, FILTER_VALIDATE_URL) && str_starts_with(strtolower($fontUrl), 'https://')) ? $fontUrl : '';
         $site['footer_text'] = substr(trim($request->input('footer_text')), 0, 500);
         $site['footer_bottom_text'] = substr(trim($request->input('footer_bottom_text')), 0, 500);
+        foreach (Appearance::TYPE_SIZES as $tag) {
+            $size = Appearance::fontSize($request->input('font_size_' . $tag, (string)($original['font_sizes'][$tag] ?? '')));
+            if ($size === null) unset($site['font_sizes'][$tag]);
+            else $site['font_sizes'][$tag] = $size;
+        }
+        $html = new HtmlContent($this->config->paths(), $site);
+        foreach (['footer_text', 'footer_bottom_text'] as $field) {
+            if (array_key_exists($field . '_html', $request->post)) {
+                $site[$field . '_html'] = $html->sanitize(substr($request->input($field . '_html'), 0, 16000));
+            }
+        }
         $site['footer_icon_links'] = substr(trim($request->input('footer_icon_links')), 0, 4000);
         foreach (['footer_top_columns', 'footer_bottom_columns'] as $field) $site[$field] = max(1, min(4, (int)$request->input($field, '2')));
         $site['theme'] = $site['theme'] ?? 'default';
@@ -148,6 +170,7 @@ final class SettingsController
         $integrations['mail_copy_to_sender'] = $request->input('mail_copy_to_sender') === '1';
         $integrations['mailgun_domain'] = trim($request->input('mailgun_domain'));
         $integrations['mailgun_region'] = $request->input('mailgun_region') === 'eu' ? 'eu' : 'us';
+        $integrations['recaptcha_version'] = $request->input('recaptcha_version', (string)($integrations['recaptcha_version'] ?? 'v2')) === 'v3' ? 'v3' : 'v2';
         $integrations['recaptcha_site_key'] = trim($request->input('recaptcha_site_key'));
         $integrations['recaptcha_custom_theme'] = $request->input('recaptcha_custom_theme') === '1';
         $integrations['google_maps_embed'] = $request->input('google_maps_embed') === '1';
@@ -417,7 +440,8 @@ final class SettingsController
             . '<label>Mailgun region <select name="mailgun_region"><option value="us"' . (($integrations['mailgun_region'] ?? 'us') !== 'eu' ? ' selected' : '') . '>United States</option><option value="eu"' . (($integrations['mailgun_region'] ?? '') === 'eu' ? ' selected' : '') . '>Europe</option></select></label>'
             . '<label>Mailgun API key <input type="password" name="mailgun_api_key" value="" autocomplete="new-password" placeholder="' . ($mailgunSet ? 'Configured — leave blank to keep' : 'Enter private API key') . '"></label>'
             . ($mailgunSet ? '<label class="bp-check-option"><input type="checkbox" name="remove_mailgun_api_key" value="1"> Remove saved Mailgun key</label>' : '')
-            . '<label>reCAPTCHA v2 checkbox site key <input type="text" name="recaptcha_site_key" value="' . $this->e((string)($integrations['recaptcha_site_key'] ?? '')) . '"><span class="bp-field-help">The built-in form supports v2 checkbox keys. Custom v3 forms need their own server-side action and score verification; do not configure a v3 key here.</span></label>'
+            . '<label>reCAPTCHA version <select name="recaptcha_version"><option value="v2">V2 checkbox</option><option value="v3"' . (($integrations['recaptcha_version'] ?? 'v2') === 'v3' ? ' selected' : '') . '>V3 score-based</option></select></label>'
+            . '<label>reCAPTCHA site key <input type="text" name="recaptcha_site_key" value="' . $this->e((string)($integrations['recaptcha_site_key'] ?? '')) . '"><span class="bp-field-help">Use a key pair for the selected version. Built-in contact and custom forms use this setting.</span></label>'
             . '<label>reCAPTCHA secret key <input type="password" name="recaptcha_secret_key" value="" autocomplete="new-password" placeholder="' . ($recaptchaSet ? 'Configured — leave blank to keep' : 'Enter secret key') . '"></label>'
             . ($recaptchaSet ? '<label class="bp-check-option"><input type="checkbox" name="remove_recaptcha_secret_key" value="1"> Remove saved reCAPTCHA secret</label>' : '')
             . '<label class="bp-field-wide bp-check-option"><input type="checkbox" name="recaptcha_custom_theme" value="1"' . (($integrations['recaptcha_custom_theme'] ?? false) === true ? ' checked' : '') . '><span>Allow reCAPTCHA used by a custom theme<small>Adds reCAPTCHA browser sources to the generated policy. Your custom theme must render the form and verify tokens on the server. This does not enable CAPTCHA on the built-in form.</small></span></label>'
@@ -454,6 +478,21 @@ final class SettingsController
         return $fields . '</div>';
     }
 
+    private function categoryViewFields(array $site): string
+    {
+        $view = \Batoi\Press\Core\PostCategoryView::options((array)($site['post_category_view'] ?? []));
+        $fields = '<div class="bp-form-grid"><label>Layout <select name="post_category_layout">';
+        foreach (\Batoi\Press\Core\PostCategoryView::LAYOUTS as $value => $label) {
+            $fields .= '<option value="' . $value . '"' . ($view['layout'] === $value ? ' selected' : '') . '>' . $label . '</option>';
+        }
+        $fields .= '</select></label>';
+        foreach (['show_image' => 'Featured image', 'show_author' => 'Author', 'show_date' => 'Publication date'] as $field => $label) {
+            $fields .= '<label>' . $label . ' <select name="post_category_' . $field . '"><option value="1"' . ($view[$field] ? ' selected' : '')
+                . '>Show</option><option value="0"' . (!$view[$field] ? ' selected' : '') . '>Hide</option></select></label>';
+        }
+        return $fields . '</div>';
+    }
+
     private function appearanceFields(array $site): string
     {
         $mode = (string)($site['appearance_mode'] ?? 'system');
@@ -465,23 +504,46 @@ final class SettingsController
         foreach (['light', 'dark'] as $paletteMode) {
             $paletteFields .= '<details class="bp-field-wide"><summary>' . ucfirst($paletteMode) . ' theme colors (default theme)</summary><div class="bp-form-grid">';
             foreach (\Batoi\Press\Core\Appearance::palette($site, $paletteMode) as $key => $color) {
-                $paletteFields .= '<label>' . \Batoi\Press\Core\Appearance::LABELS[$key] . ' <input type="color" name="palette_' . $paletteMode . '_' . $key . '" value="' . $this->e($color) . '"></label>';
+                $paletteFields .= $this->colorField(Appearance::LABELS[$key], 'palette_' . $paletteMode . '_' . $key, $color);
             }
             $paletteFields .= '</div></details>';
         }
         return '<div class="bp-form-grid"><label>Color mode <select name="appearance_mode">' . $options . '</select></label>'
             . '<label class="bp-check-option"><input type="checkbox" name="show_theme_toggle" value="1"' . (!empty($site['show_theme_toggle']) ? ' checked' : '') . '> Show visitor light/dark switch</label>'
             . '<label class="bp-check-option"><input type="checkbox" name="posts_load_more" value="1"' . (($site['posts_load_more'] ?? true) ? ' checked' : '') . '> Enable Load More on post archives (default theme)</label>' . $paletteFields
-            . '<label>Primary color <input type="color" name="brand_primary_color" value="' . $this->e((string)($site['brand_primary_color'] ?? '#0E68B0')) . '"></label>'
-            . '<label>Accent color <input type="color" name="brand_accent_color" value="' . $this->e((string)($site['brand_accent_color'] ?? '#00B696')) . '"></label>'
+            . $this->colorField('Primary color', 'brand_primary_color', (string)($site['brand_primary_color'] ?? '#0E68B0'))
+            . $this->colorField('Accent color', 'brand_accent_color', (string)($site['brand_accent_color'] ?? '#00B696'))
             . $this->localFontFields($site)
             . '<label>Font family <input type="text" name="font_family" value="' . $this->e((string)($site['font_family'] ?? 'proxima-nova')) . '" placeholder="proxima-nova"></label>'
             . '<label>Font stylesheet URL <input type="url" name="font_stylesheet_url" value="' . $this->e((string)($site['font_stylesheet_url'] ?? '')) . '" placeholder="https://fonts.googleapis.com/..."><span class="bp-field-help">Optional HTTPS Google Fonts or custom hosted stylesheet.</span></label>'
+            . $this->typeSizeFields($site)
             . '<label>Top footer columns <input type="number" name="footer_top_columns" min="1" max="4" value="' . max(1,min(4,(int)($site['footer_top_columns'] ?? 2))) . '"><span class="bp-field-help">Arrange top-level Footer menu groups. Mobile layouts stack.</span></label>'
             . '<label>Bottom footer columns <input type="number" name="footer_bottom_columns" min="1" max="4" value="' . max(1,min(4,(int)($site['footer_bottom_columns'] ?? 2))) . '"></label>'
             . '<label class="bp-field-wide">Bottom footer text <textarea name="footer_bottom_text" rows="2" maxlength="500">' . $this->e((string)($site['footer_bottom_text'] ?? '')) . '</textarea></label>'
             . '<label class="bp-field-wide">Bottom footer icon links <textarea name="footer_icon_links" rows="4" maxlength="4000">' . $this->e((string)($site['footer_icon_links'] ?? '')) . '</textarea><span class="bp-field-help">One link per line: label | HTTPS URL or /local-path | UIF icon name or symbol. Example: RSS | /feed.xml | uif:rss-feed. You can also use a literal symbol such as ↗; HTML is not accepted. Labels stay visible for accessibility. Up to 12 links.</span></label>'
-            . '<label class="bp-field-wide">Footer text <textarea name="footer_text" rows="3" maxlength="500">' . $this->e((string)($site['footer_text'] ?? '')) . '</textarea></label></div>';
+            . '<label class="bp-field-wide">Footer text <textarea name="footer_text" rows="3" maxlength="500">' . $this->e((string)($site['footer_text'] ?? '')) . '</textarea></label>'
+            . '<details class="bp-field-wide"><summary>Footer HTML</summary><p class="bp-field-help">HTML replaces the corresponding plain text when supplied. Use the signed Public Footer template for PHP.</p>'
+            . '<label>Footer text HTML <textarea name="footer_text_html" rows="4" maxlength="16000">' . $this->e((string)($site['footer_text_html'] ?? '')) . '</textarea></label>'
+            . '<label>Bottom footer text HTML <textarea name="footer_bottom_text_html" rows="4" maxlength="16000">' . $this->e((string)($site['footer_bottom_text_html'] ?? '')) . '</textarea></label>'
+            . '<p>' . AdminLayout::buttonLink('Manage footer template', '/admin/theme-templates/edit/' . rawurlencode((string)($site['theme'] ?? 'default')) . '/footer', 'code', true) . '</p></details></div>';
+    }
+
+    private function colorField(string $label, string $name, string $value): string
+    {
+        $value = $this->e(strtoupper($value));
+        $label = $this->e($label);
+        return '<div data-bp-color-field><label for="' . $name . '">' . $label . '</label><div class="bp-color-inputs">'
+            . '<input id="' . $name . '" type="text" name="' . $name . '" value="' . $value . '" pattern="#[0-9A-Fa-f]{6}" maxlength="7" spellcheck="false" required>'
+            . '<input type="color" value="' . $value . '" aria-label="Choose ' . strtolower($label) . '"></div></div>';
+    }
+
+    private function typeSizeFields(array $site): string
+    {
+        $fields = '<fieldset class="bp-field-wide"><legend>Public content font sizes</legend><p class="bp-field-help">Enter a size in pixels. Leave blank to use the theme’s size.</p><div class="bp-form-grid">';
+        foreach (Appearance::TYPE_SIZES as $tag) {
+            $fields .= '<label>' . strtoupper($tag) . ' (px) <input type="number" min="10" max="96" name="font_size_' . $tag . '" value="' . (Appearance::fontSize($site['font_sizes'][$tag] ?? null) ?? '') . '"></label>';
+        }
+        return $fields . '</div></fieldset>';
     }
 
     private function localFontFields(array $site): string

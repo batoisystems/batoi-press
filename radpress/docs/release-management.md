@@ -69,6 +69,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- `4.10.0` adds shared page and post blocks, configurable post category views, advanced widgets, and appearance controls. See the [4.10.0 release notes](releases/v4.10.0.md).
+
 - `4.9.0` adds public website search, moderated post comments, reusable HTML headers and footers, and admin usability improvements. See the [4.9.0 release notes](releases/v4.9.0.md).
 
 - `4.8.0` adds per-page header and footer selections, a reusable library, and private page previews. See the [4.8.0 release notes](releases/v4.8.0.md).

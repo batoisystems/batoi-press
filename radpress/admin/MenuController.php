@@ -236,13 +236,26 @@ final class MenuController
 
     private function itemLibrary(): string
     {
-        $html = '<div class="bp-menu-library"><button type="button" data-bp-add-menu-library data-label="Home" data-url="/" data-type="page"><strong>Home</strong><small>/</small>' . AdminLayout::icon('plus') . '</button><button type="button" data-bp-add-menu-library data-label="Blog" data-url="/blog" data-type="archive"><strong>Blog</strong><small>/blog</small>' . AdminLayout::icon('plus') . '</button>';
-        foreach ($this->pages()->allPublished() as $page) {
-            $label = (string)($page['title'] ?? $page['slug'] ?? 'Page');
-            $url = $this->pages()->publicPath($page);
-            $html .= '<button type="button" data-bp-add-menu-library data-label="' . $this->e($label) . '" data-url="' . $this->e($url) . '" data-type="page"><strong>' . $this->e($label) . '</strong><small>' . $this->e($url) . '</small>' . AdminLayout::icon('plus') . '</button>';
+        $repository = $this->pages();
+        $published = $repository->allPublished(false);
+        $homepage = (string)($this->config->site()['homepage'] ?? 'home');
+        $bySlug = array_column($published, null, 'slug');
+        $html = '<div class="bp-menu-library" aria-label="Published pages and archives">';
+        if (!isset($bySlug[$homepage])) $html .= $this->libraryButton('Home', '/', 'page');
+        foreach (PageRepository::hierarchy($published) as ['page' => $page, 'depth' => $depth]) {
+            $url = $page['slug'] === $homepage ? '/' : $repository->publicPath($page);
+            $parent = $bySlug[(string)($page['parent_slug'] ?? '')] ?? null;
+            $parentUrl = $parent === null ? '' : ($parent['slug'] === $homepage ? '/' : $repository->publicPath($parent));
+            $html .= $this->libraryButton((string)($page['title'] ?? $page['slug']), $url, 'page', $depth, $parentUrl);
         }
-        return $html . '</div>';
+        return $html . $this->libraryButton('Blog', '/blog', 'archive') . '</div>';
+    }
+
+    private function libraryButton(string $label, string $url, string $type, int $depth = 0, string $parentUrl = ''): string
+    {
+        return '<button type="button" style="--bp-depth:' . min(6, $depth) . '" data-bp-add-menu-library data-label="' . $this->e($label) . '" data-url="'
+            . $this->e($url) . '" data-parent-url="' . $this->e($parentUrl) . '" data-type="' . $type . '"><strong>' . $this->e($label)
+            . '</strong><small>' . $this->e($url) . '</small>' . AdminLayout::icon('plus') . '</button>';
     }
 
     private function structurePreview(array $items): string

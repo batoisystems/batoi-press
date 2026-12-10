@@ -47,6 +47,7 @@ final class PostController
             'Posts',
             'Plan, draft, and publish dated articles for the site.',
             AdminLayout::buttonLink('Create Post', '/admin/posts/new', 'plus')
+            . (in_array(AdminAccess::role($this->user), ['owner', 'admin'], true) ? AdminLayout::buttonLink('Category appearance', '/admin/settings#post-category-views', 'settings', true) : '')
         );
         $body .= $this->toolbar($posts, $filters);
         $body .= AdminLayout::section(
@@ -148,6 +149,9 @@ final class PostController
 
         try {
             $input = $request->post;
+            if (isset($input['block_type']) && is_array($input['block_type'])) {
+                $input['blocks'] = ContentBlockEditor::submittedBlocks($input);
+            }
             foreach (['post_type' => 'post type', 'category' => 'category'] as $field => $label) {
                 if (($input[$field] ?? null) !== self::NEW_TAXONOMY || !array_key_exists($field . '_new', $input)) continue;
                 $value = $request->input($field . '_new');
@@ -199,7 +203,7 @@ final class PostController
         $body .= '<input type="hidden" name="original_slug" value="' . $this->e($originalSlug) . '">';
         $body .= '<input type="hidden" name="expected_revision" value="' . $this->e($baseRevision) . '">';
 
-        $content = '<div class="bp-form-grid">' . $this->input('Title', 'title', (string)($post['title'] ?? ''), true, 'data-bp-slug-source') . $this->input('Slug', 'slug', $slug, true, 'data-bp-slug-target') . '<label class="bp-field-wide">Subtitle <textarea name="subtitle" rows="3" maxlength="300">' . $this->e((string)($post['subtitle'] ?? '')) . '</textarea><span class="bp-field-help">Optional short description shown below the article title.</span></label>' . $this->bodyEditor((string)($post['body'] ?? ''), 'Use clean HTML for formatted article content. Scripts, unsafe URLs, events, and inline styles are sanitized before saving.') . '</div>';
+        $content = '<div class="bp-form-grid">' . $this->input('Title', 'title', (string)($post['title'] ?? ''), true, 'data-bp-slug-source') . $this->input('Slug', 'slug', $slug, true, 'data-bp-slug-target') . '<label class="bp-field-wide">Subtitle <textarea name="subtitle" rows="3" maxlength="300">' . $this->e((string)($post['subtitle'] ?? '')) . '</textarea><span class="bp-field-help">Optional short description shown below the article title.</span></label>' . (new ContentBlockEditor($this->config, $this->posts, $this->user))->render($post, (string)($post['body'] ?? ''), $recovered || ($_GET['editor'] ?? '') === 'html', 'Post') . '</div>';
         $types = ['blog', (string)($source['post_type'] ?? 'blog')];
         $categories = ['General', (string)($source['category'] ?? 'General')];
         foreach ($this->posts->all() as $candidate) {
@@ -233,11 +237,6 @@ final class PostController
     {
         $requiredAttribute = $required ? ' required' : '';
         return '<label>' . $this->e($label) . ' <input type="text" name="' . $this->e($name) . '" value="' . $this->e($value) . '"' . $requiredAttribute . ($attributes !== '' ? ' ' . $attributes : '') . '></label>';
-    }
-
-    private function bodyEditor(string $value, string $help): string
-    {
-        return ContentEditor::render($this->config, $value, $help, 'bp-post-body');
     }
 
     private function select(string $status): string

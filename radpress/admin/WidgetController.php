@@ -5,7 +5,14 @@ namespace Batoi\Press\Admin;
 
 use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\Config;
+use Batoi\Press\Core\DateFormat;
 use Batoi\Press\Core\FileStore;
+use Batoi\Press\Core\HtmlContent;
+use Batoi\Press\Core\PostCategoryView;
+use Batoi\Press\Core\ThemeManager;
+use Batoi\Press\Content\CollectionRepository;
+use Batoi\Press\Content\PostRepository;
+use DateTimeImmutable;
 use Batoi\Press\Core\WidgetRenderer;
 use Batoi\Press\Content\WidgetRepository;
 use Batoi\Press\Content\MenuConflictException;
@@ -30,28 +37,38 @@ final class WidgetController
     {
         $document = (new WidgetRepository($this->config->paths()))->load();
         $widgets = $document['widgets'];
-        $rows = '<div class="bp-widget-rows" data-bp-reorder-list>';
+        $categories = PostCategoryView::categories((new PostRepository($this->config->paths(), $this->files, new HtmlContent()))->allPublished(false));
+        $collections = [];
+        foreach ((new CollectionRepository($this->config->paths()))->summaries() as $id => $summary) {
+            if ($summary['published']) $collections[$id] = ['title' => $summary['published_title'], 'fields' => $summary['published_fields']];
+        }
+        $collectionFields = $this->e(json_encode(array_map(static fn(array $collection): array => $collection['fields'], $collections), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
+        $themes = new ThemeManager($this->config->paths());
+        $layouts = $themes->collectionLayouts($themes->activeSlug($this->config->site()));
+        $rows = '<div class="bp-widget-rows" data-bp-reorder-list data-bp-collection-fields="' . $collectionFields . '">';
         for ($index = 0, $count = max(4, count($widgets) + 1); $index < $count; $index++) {
             $widget = $widgets[$index] ?? [];
-            $type = isset(self::TYPES[(string)($widget['type'] ?? '')]) ? (string)$widget['type'] : 'html';
-            $requestedTarget = (string)($widget['target'] ?? 'all_sidebars');
-            $target = in_array($requestedTarget, ['all_sidebars', 'left_sidebar', 'right_sidebar'], true) ? $requestedTarget : 'all_sidebars';
-            $rows .= '<section class="bp-reorder-row"><div class="bp-reorder-actions"><button type="button" data-bp-move="up" aria-label="Move widget up">↑</button><button type="button" data-bp-move="down" aria-label="Move widget down">↓</button></div>';
-            $rows .= '<label>Widget type <select name="widget_type[]">';
-            foreach (self::TYPES as $value => $label) {
-                $rows .= '<option value="' . $value . '"' . ($type === $value ? ' selected' : '') . '>' . $this->e($label) . '</option>';
-            }
-            $rows .= '</select></label><label>Target section <select name="widget_target[]"><option value="all_sidebars"' . ($target === 'all_sidebars' ? ' selected' : '') . '>All post sidebars</option><option value="left_sidebar"' . ($target === 'left_sidebar' ? ' selected' : '') . '>Left sidebar</option><option value="right_sidebar"' . ($target === 'right_sidebar' ? ' selected' : '') . '>Right sidebar</option></select></label>';
-            $rows .= '<label>Title <input type="text" name="widget_title[]" value="' . $this->e((string)($widget['title'] ?? ($type === 'recent_posts' ? 'Recent posts' : ''))) . '"></label><label>Widget content <textarea name="widget_body[]" rows="5">' . $this->e((string)($widget['body'] ?? '')) . '</textarea><span class="bp-field-help">Used by Custom HTML, Image Gallery, and Subscribe widgets. Enter sanitized HTML.</span></label>';
-            $rows .= '<label>Gallery images <textarea name="widget_gallery_images[]" rows="3" maxlength="8000">' . $this->e((string)($widget['gallery_images'] ?? '')) . '</textarea><span class="bp-field-help">For Image Gallery: one Media URL | alternative text per line, up to 24 images. Copy URLs from Media. Replaces legacy HTML when supplied.</span></label>';
-            $rows .= '<label>Newsletter subscription page <input type="url" name="widget_subscribe_url[]" value="' . $this->e((string)($widget['subscribe_url'] ?? '')) . '"><span class="bp-field-help">For Subscribe: an HTTPS signup page from your newsletter provider. Press does not collect email addresses or send campaigns.</span></label>';
-            $rows .= '</section>';
+            $type = (string)($widget['type'] ?? 'html');
+            $target = (string)($widget['target'] ?? 'all_sidebars');
+            $rows .= '<section class="bp-reorder-row" data-bp-widget-row><div class="bp-reorder-actions"><button type="button" data-bp-move="up" aria-label="Move widget up">↑</button><button type="button" data-bp-move="down" aria-label="Move widget down">↓</button></div>'
+                . '<input type="hidden" name="widget_row_id[]" value="' . $index . '">'
+                . '<label>Widget type <select name="widget_type[]">' . $this->options(self::TYPES, $type) . '</select></label>'
+                . '<label>Target section <select name="widget_target[]">' . $this->options([
+                    'all_sidebars' => 'All post sidebars', 'left_sidebar' => 'Left sidebar', 'right_sidebar' => 'Right sidebar', 'custom' => 'Custom',
+                ], $target) . '</select><span class="bp-field-help">Custom widgets appear in content blocks or other placements you choose.</span></label>'
+                . '<label>Title <input type="text" name="widget_title[]" maxlength="200" value="' . $this->e((string)($widget['title'] ?? '')) . '"></label>'
+                . '<label data-bp-widget-fields="html image_gallery subscribe">Widget content <textarea name="widget_body[]" rows="4">' . $this->e((string)($widget['body'] ?? '')) . '</textarea><span class="bp-field-help">For galleries and newsletter widgets, this HTML is used when there is no image selection or signup link.</span></label>'
+                . '<div class="bp-field-wide" data-bp-widget-fields="image_gallery" data-bp-content-editor><label>Gallery images <textarea name="widget_gallery_images[]" rows="3" maxlength="8000" data-bp-gallery-images>' . $this->e((string)($widget['gallery_images'] ?? '')) . '</textarea></label><span class="bp-field-help">One Media URL | alternative text per line, up to 24 images.</span> '
+                . '<a class="bp-button bp-button-secondary" data-bp-editor-media data-bp-gallery-media data-bp-picker-url="' . $this->e(\bp_url('/admin/media/picker')) . '" data-bp-upload-url="' . $this->e(\bp_url('/admin/media/upload')) . '" href="' . $this->e(\bp_url('/admin/media?type=images')) . '" target="_blank" rel="noopener">Choose from Media</a><div data-bp-gallery-list></div></div>'
+                . '<label data-bp-widget-fields="subscribe">Newsletter subscription page <input type="url" name="widget_subscribe_url[]" value="' . $this->e((string)($widget['subscribe_url'] ?? '')) . '"><span class="bp-field-help">Use an HTTPS signup page from your provider.</span></label>'
+                . $this->widgetOptions($widget, $index, $categories, $collections, $layouts)
+                . '</section>';
         }
-        $rows .= '</div><p class="bp-field-help">Built-in widgets include Recent Posts, Tag Cloud, Image Gallery, Activity Calendar, and Subscribe. Leave unused custom widgets blank; saved widgets appear in this order in their target section.</p>';
-        $body = AdminLayout::pageHeader('Widgets', 'Manage reusable sidebar content for post layouts.');
+        $rows .= '</div><p class="bp-field-help">Built-in widgets and custom HTML appear in the order shown. Leave unused rows blank.</p>';
+        $body = AdminLayout::pageHeader('Widgets', 'Manage reusable content for pages, posts, and sidebars.');
         $body .= '<form method="post" action="/admin/widgets/save" class="bp-form bp-admin-editor">' . $this->csrf->field();
         $body .= '<input type="hidden" name="expected_revision" value="' . $this->e($document['revision']) . '">';
-        $body .= '<div class="bp-editor-main">' . AdminLayout::section('Sidebar widgets', $rows, 'Sanitized HTML widgets shared by left and right post sidebars.') . '</div>';
+        $body .= '<div class="bp-editor-main">' . AdminLayout::section('Widget library', $rows, 'Create and place widgets across the site.') . '</div><input type="hidden" name="widget_complete" value="1">';
         $body .= '<div class="bp-form-actions">' . AdminLayout::buttonLink('Cancel', '/admin', 'back', true) . AdminLayout::submitButton('Save Widgets', 'save') . '</div></form>';
         return Response::html(AdminLayout::render('Widgets', $body));
     }
@@ -67,11 +84,24 @@ final class WidgetController
         $bodies = isset($request->post['widget_body']) && is_array($request->post['widget_body']) ? $request->post['widget_body'] : [];
         $galleries = (array)($request->post['widget_gallery_images'] ?? []);
         $subscriptions = (array)($request->post['widget_subscribe_url'] ?? []);
-        $rows = [];
-        foreach ($titles as $index => $title) {
-            $rows[] = ['type' => $types[$index] ?? 'html', 'target' => $targets[$index] ?? 'all_sidebars', 'title' => $title, 'body' => $bodies[$index] ?? '', 'gallery_images' => $galleries[$index] ?? '', 'subscribe_url' => $subscriptions[$index] ?? ''];
+        $ids = (array)($request->post['widget_row_id'] ?? []);
+        if ($ids !== [] && ($request->input('widget_complete') !== '1' || count($ids) !== count($titles))) {
+            return Response::html(AdminLayout::message('Widgets', 'The server did not receive the complete form. Reload the editor and try again.', true), 422);
         }
+        $options = (array)($request->post['widget_settings'] ?? []);
+        $rows = [];
         try {
+            foreach ($titles as $index => $title) {
+                $type = $types[$index] ?? 'html';
+                $extra = (array)($options[$ids[$index] ?? -1] ?? []);
+                if ($type === 'countdown' && trim((string)$title) !== '') {
+                    $raw = (string)($extra['countdown_at'] ?? '');
+                    $format = strlen($raw) === 16 ? 'Y-m-d\TH:i' : 'Y-m-d\TH:i:s';
+                    $date = DateTimeImmutable::createFromFormat('!' . $format, $raw, DateFormat::timezone($this->config->site()));
+                    if ($date !== false && $date->format($format) === $raw) $extra['countdown_at'] = $date->format(DATE_ATOM);
+                }
+                $rows[] = ['type' => $type, 'target' => $targets[$index] ?? 'all_sidebars', 'title' => $title, 'body' => $bodies[$index] ?? '', 'gallery_images' => $galleries[$index] ?? '', 'subscribe_url' => $subscriptions[$index] ?? ''] + $extra;
+            }
             (new WidgetRepository($this->config->paths()))->save($rows, $request->input('expected_revision'), null, false);
         } catch (MenuConflictException $exception) {
             return Response::html(AdminLayout::message('Widgets', 'Widgets changed or the form is outdated. Reload the widget editor before saving.', true), 409);
@@ -80,6 +110,52 @@ final class WidgetController
         }
         $this->audit->record((string)($this->user['username'] ?? 'admin'), 'widgets.updated', 'sidebar', (string)($_SERVER['REMOTE_ADDR'] ?? ''));
         return Response::redirect('/admin/widgets');
+    }
+
+    private function widgetOptions(array $widget, int $row, array $categories, array $collections, array $layouts): string
+    {
+        $name = 'widget_settings[' . $row . ']';
+        $select = function (string $field, string $label, array $options, string $default = '') use ($widget, $name): string {
+            $saved = (string)($widget[$field] ?? $default);
+            if (!array_key_exists($saved, $options) && $saved !== '') $options[$saved] = $saved . ' (saved)';
+            return '<label>' . $label . ' <select name="' . $name . '[' . $field . ']">' . $this->options($options, $saved) . '</select></label>';
+        };
+        $number = function (string $field, string $label, int $default, int $min, int $max) use ($widget, $name): string {
+            return '<label>' . $label . ' <input type="number" name="' . $name . '[' . $field . ']" min="' . $min . '" max="' . $max . '" value="' . (int)($widget[$field] ?? $default) . '"></label>';
+        };
+        $yesNo = ['0' => 'No', '1' => 'Yes'];
+        $date = '';
+        if (!empty($widget['countdown_at'])) {
+            $date = (new DateTimeImmutable($widget['countdown_at']))->setTimezone(DateFormat::timezone($this->config->site()))->format('Y-m-d\TH:i:s');
+        }
+        return '<fieldset class="bp-field-wide" data-bp-widget-fields="recent_posts"><legend>Post listing</legend><div class="bp-form-grid">'
+            . $select('post_category', 'Category', ['' => 'All categories'] + (array_combine($categories, $categories) ?: []))
+            . $select('post_layout', 'Layout', ['links' => 'Simple links', 'cards' => 'Cards', 'block' => 'Block'], 'links')
+            . $number('post_columns', 'Posts per row', 1, 1, 4)
+            . $number('post_limit', 'Maximum posts', 5, 1, 24)
+            . $select('post_order', 'Sort order', ['newest' => 'Newest first', 'oldest' => 'Oldest first'], 'newest')
+            . $select('post_slider', 'Use a slider', $yesNo, '0')
+            . $select('post_image', 'Show featured images', $yesNo, '0')
+            . '</div></fieldset>'
+            . '<fieldset class="bp-field-wide" data-bp-widget-fields="image_gallery"><legend>Gallery presentation</legend><div class="bp-form-grid">'
+            . $select('gallery_layout', 'Layout', ['grid' => 'Grid', 'slider' => 'Slider'], 'grid')
+            . $number('gallery_limit', 'Maximum images', 24, 1, 24)
+            . $select('gallery_order', 'Sort order', ['added' => 'As listed', 'reverse' => 'Reverse order'], 'added')
+            . $select('gallery_lightbox', 'Open images in a lightbox', $yesNo, '0')
+            . $select('gallery_autoplay', 'Autoplay slider', $yesNo, '0')
+            . $number('gallery_interval', 'Autoplay interval (ms)', 5000, 1000, 60000)
+            . '</div></fieldset>'
+            . CollectionFields::render($widget, $collections, $layouts, $name . '[', ']', 'data-bp-widget-fields', 'Published collection')
+            . '<label data-bp-widget-fields="countdown">Countdown ends <input type="datetime-local" step="1" name="' . $name . '[countdown_at]" value="' . $this->e($date) . '"><span class="bp-field-help">Site time zone (' . $this->e(DateFormat::timezone($this->config->site())->getName()) . ')</span></label>';
+    }
+
+    private function options(array $choices, string $selected): string
+    {
+        $html = '';
+        foreach ($choices as $value => $label) {
+            $html .= '<option value="' . $this->e((string)$value) . '"' . ((string)$value === $selected ? ' selected' : '') . '>' . $this->e($label) . '</option>';
+        }
+        return $html;
     }
 
     private function e(string $value): string
