@@ -240,21 +240,47 @@ final class MenuController
         $published = $repository->allPublished(false);
         $homepage = (string)($this->config->site()['homepage'] ?? 'home');
         $bySlug = array_column($published, null, 'slug');
-        $html = '<div class="bp-menu-library" aria-label="Published pages and archives">';
-        if (!isset($bySlug[$homepage])) $html .= $this->libraryButton('Home', '/', 'page');
-        foreach (PageRepository::hierarchy($published) as ['page' => $page, 'depth' => $depth]) {
-            $url = $page['slug'] === $homepage ? '/' : $repository->publicPath($page);
-            $parent = $bySlug[(string)($page['parent_slug'] ?? '')] ?? null;
-            $parentUrl = $parent === null ? '' : ($parent['slug'] === $homepage ? '/' : $repository->publicPath($parent));
-            $html .= $this->libraryButton((string)($page['title'] ?? $page['slug']), $url, 'page', $depth, $parentUrl);
+        if (isset($bySlug[$homepage])) {
+            $published = array_values([$homepage => $bySlug[$homepage]] + $bySlug);
         }
-        return $html . $this->libraryButton('Blog', '/blog', 'archive') . '</div>';
+
+        $children = [];
+        $ancestors = [];
+        foreach (PageRepository::hierarchy($published) as ['page' => $page, 'depth' => $depth]) {
+            $slug = (string)$page['slug'];
+            $children[$depth === 0 ? '' : $ancestors[$depth - 1]][] = $page;
+            $ancestors[$depth] = $slug;
+        }
+
+        $pageUrl = static fn(array $page): string => $page['slug'] === $homepage ? '/' : $repository->publicPath($page);
+        $render = function (string $parent = '') use (&$render, $bySlug, $children, $homepage, $pageUrl): string {
+            $root = $parent === '';
+            if (!$root && empty($children[$parent])) return '';
+            $parentUrl = $root ? '' : $pageUrl($bySlug[$parent]);
+            $parentTitle = $root ? '' : (string)($bySlug[$parent]['title'] ?? $parent);
+            $html = $root ? '<ul id="bp-menu-library-results" class="bp-menu-library" role="list">' : '<ul role="list">';
+            if ($root && !isset($bySlug[$homepage])) {
+                $html .= '<li>' . $this->libraryButton('Home', '/', 'page') . '</li>';
+            }
+            foreach ($children[$parent] ?? [] as $page) {
+                $slug = (string)$page['slug'];
+                $html .= '<li>' . $this->libraryButton((string)($page['title'] ?? $slug), $pageUrl($page), 'page', $parentUrl, $parentTitle)
+                    . $render($slug) . '</li>';
+            }
+            if ($root) $html .= '<li>' . $this->libraryButton('Blog', '/blog', 'archive') . '</li>';
+            return $html . '</ul>';
+        };
+
+        return '<div data-bp-menu-library><div data-bp-library-tools hidden><label for="bp-menu-library-filter">Find published content</label>'
+            . '<input id="bp-menu-library-filter" type="search" aria-controls="bp-menu-library-results" data-bp-library-filter>'
+            . '<p class="bp-field-help bp-menu-library-status" role="status" data-bp-library-status></p></div>' . $render() . '</div>';
     }
 
-    private function libraryButton(string $label, string $url, string $type, int $depth = 0, string $parentUrl = ''): string
+    private function libraryButton(string $label, string $url, string $type, string $parentUrl = '', string $parentTitle = ''): string
     {
-        return '<button type="button" style="--bp-depth:' . min(6, $depth) . '" data-bp-add-menu-library data-label="' . $this->e($label) . '" data-url="'
-            . $this->e($url) . '" data-parent-url="' . $this->e($parentUrl) . '" data-type="' . $type . '"><strong>' . $this->e($label)
+        return '<button type="button" data-bp-add-menu-library data-label="' . $this->e($label) . '" data-url="'
+            . $this->e($url) . '" data-parent-url="' . $this->e($parentUrl) . '" data-parent-label="' . $this->e($parentTitle)
+            . '" data-type="' . $type . '"><strong>' . $this->e($label)
             . '</strong><small>' . $this->e($url) . '</small>' . AdminLayout::icon('plus') . '</button>';
     }
 

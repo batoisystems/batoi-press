@@ -10,6 +10,7 @@ use Batoi\Press\Security\Session;
 
 require dirname(__DIR__) . '/autoload.php';
 require_once dirname(__DIR__) . '/helpers/url.php';
+require_once dirname(__DIR__) . '/helpers/esc.php';
 
 $root = dirname(__DIR__, 2);
 $config = Config::load($root);
@@ -47,6 +48,9 @@ assertSettings(str_contains($formHtml, 'name="appearance_mode"') && str_contains
 assertSettings(str_contains($formHtml, 'name="mail_provider"') && str_contains($formHtml, 'name="analytics_measurement_id"'), 'Settings should expose mail and analytics integrations.');
 $integrationFields = new ReflectionMethod($controller, 'integrationFields');
 $integrationHtml = (string)$integrationFields->invoke($controller, ['google_maps_embed'=>true,'recaptcha_custom_theme'=>true,'mail_copy_to_sender'=>true]);
+assertSettings(str_contains($integrationHtml, '<option value="v3" selected>'), 'Unconfigured reCAPTCHA defaults to V3.');
+$legacyIntegration = $integrationFields->invoke($controller, ['recaptcha_site_key' => 'v2-fixture', 'recaptcha_secret_key' => 'encrypted']);
+assertSettings(str_contains($legacyIntegration, '<option value="v2" selected>'), 'Configured legacy V2 keys keep their selection.');
 foreach (['google_maps_embed','recaptcha_custom_theme','mail_copy_to_sender'] as $field) {
     assertSettings(str_contains($integrationHtml, 'name="' . $field . '" value="1" checked'), 'Enabled integration declarations should remain checked.');
     assertSettings(str_contains($formHtml, 'name="' . $field . '" value="1">'), 'Absent integration declarations should default off.');
@@ -109,6 +113,7 @@ try {
     assertSettings($save->status() === 302, 'Date/time preferences save through normal Settings.');
     $savedConfig = Config::load($fixture);
     assertSettings($savedConfig->site()['date_format'] === 'd/m/Y' && $savedConfig->site()['time_format'] === 'g:i A' && $savedConfig->site()['private_option'] === 'PRESERVE', 'Formats persist while unrelated site data is preserved.');
+    assertSettings($savedConfig->integrations()['recaptcha_version'] === 'v3', 'Saving Settings without a CAPTCHA version uses V3 on a new installation.');
     $stale = $fixtureController->save(new Request('POST','/admin/settings/save',[],$saveInput,[]));
     assertSettings($stale->status() === 409, 'Date preferences keep revision protection.');
     $fresh = new SettingsController($savedConfig, $files, $fixtureCsrf, new AuditLog($savedConfig->paths(), $files), ['username'=>'fixture','role'=>'owner']);
@@ -117,12 +122,34 @@ try {
     assertSettings($fresh->save(new Request('POST','/admin/settings/save',[],$invalid,[]))->status() === 400 && file_get_contents($fixture . '/radpress/config/site.json') === $before, 'Invalid formats cannot change stored settings.');
     $inputMethod = new ReflectionMethod($fresh, 'submittedFormats');
     assertSettings($inputMethod->invoke($fresh, new Request('POST','/',[],[],[]), $savedConfig->site()) === ['date_format'=>'d/m/Y','time_format'=>'g:i A'], 'Older clients omitting the new fields preserve existing preferences.');
+    if (\Batoi\Press\Core\RuntimeCapabilities::available('encryption')) {
+        $integrationPath = $savedConfig->paths()->configPath('integrations.json');
+        $oldSecret = (new \Batoi\Press\Security\SecretStore($savedConfig->paths()))->encrypt('old-secret-fixture');
+        $files->writeJson($integrationPath, ['recaptcha_site_key' => 'v2-fixture', 'recaptcha_secret_key' => $oldSecret]);
+        $legacy = new SettingsController(Config::load($fixture), $files, $fixtureCsrf, new AuditLog($savedConfig->paths(), $files), ['username' => 'fixture', 'role' => 'owner']);
+        $switch = array_replace($saveInput, ['expected_revision' => ContentRevision::for($savedConfig->site()), 'recaptcha_version' => 'v3', 'recaptcha_site_key' => 'v2-fixture']);
+        $rejected = $legacy->save(new Request('POST', '/admin/settings/save', [], $switch, []));
+        assertSettings($rejected->status() === 400 && $files->readJson($integrationPath)['recaptcha_secret_key'] === $oldSecret
+            && !isset($files->readJson($integrationPath)['recaptcha_version']), 'Changing versions without replacing the key pair preserves legacy credentials.');
+        $switch = array_replace($switch, ['recaptcha_site_key' => 'v3-fixture', 'recaptcha_secret_key' => 'new-secret-fixture']);
+        assertSettings($legacy->save(new Request('POST', '/admin/settings/save', [], $switch, []))->status() === 302
+            && Config::load($fixture)->integrations()['recaptcha_version'] === 'v3', 'A replacement key pair and V3 save together.');
+    }
     $files->writeJson($fixture . '/radpress/theme/preview/theme.json', ['slug'=>'preview','name'=>'Preview','version'=>'1.0.0','author'=>'Fixture','assets'=>['styles'=>[],'scripts'=>[]]]);
     $files->write($fixture . '/radpress/theme/preview/layouts/page.php', '<?php echo bp_date("2026-11-05T20:30:00Z") . " / " . bp_time("2026-11-05T20:30:00Z"); ?>');
     $files->write($fixture . '/radpress/theme/preview/layouts/base.php', '<?php echo $content; ?>');
     $theme = new \Batoi\Press\Core\Theme($savedConfig->paths(), array_replace($displaySite, ['theme'=>'preview']));
     $rendered = $theme->render('page')->content();
     assertSettings(str_contains($rendered, '06/11/2026 / 2:00 AM'), 'Public theme helpers use configured formats and timezone.');
+    $files->write($fixture . '/radpress/theme/preview/layouts/blog.php', '<h1>Custom archive</h1>');
+    $archiveData = ['archivePath' => '/news', 'categories' => ['Research & policy'], 'category' => 'Research & policy'];
+    $archive = $theme->render('blog', $archiveData)->content();
+    assertSettings(str_contains($archive, '<h1>Custom archive</h1>') && str_contains($archive, 'action="' . bp_attr(bp_url('/news')) . '"')
+        && str_contains($archive, 'Research &amp; policy" selected'), 'Preserved archive receives a working category control without changing its layout.');
+    $files->write($fixture . '/radpress/theme/preview/layouts/blog.php', '<search data-bp-post-category-filter>Theme category control</search>');
+    assertSettings(substr_count($theme->render('blog', $archiveData)->content(), 'data-bp-post-category-filter') === 1,
+        'Theme-provided filters are not duplicated.');
+    assertSettings(!str_contains($theme->render('blog')->content(), 'bp-category-filter'), 'Static or uncategorized archive rendering avoids a fallback filter.');
     assertSettings(!isset($GLOBALS['bp_date_settings']), 'Theme rendering restores the date context.');
 } finally {
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();

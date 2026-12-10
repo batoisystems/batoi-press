@@ -77,8 +77,9 @@ final class ContactController
     private function verifyRecaptcha(string $token, string $ip, array $config, string $action): bool
     {
         $encryptedSecret = (string)($config['recaptcha_secret_key'] ?? '');
-        if ($encryptedSecret === '') {
-            return trim((string)($config['recaptcha_site_key'] ?? '')) === '';
+        $siteKey = trim((string)($config['recaptcha_site_key'] ?? ''));
+        if ($encryptedSecret === '' || $siteKey === '') {
+            return $encryptedSecret === '' && $siteKey === '';
         }
         if ($token === '' || !function_exists('curl_init')) {
             return false;
@@ -89,11 +90,16 @@ final class ContactController
             return false;
         }
         $handle = curl_init('https://www.google.com/recaptcha/api/siteverify');
-        curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_POST => true, CURLOPT_POSTFIELDS => ['secret' => $secret, 'response' => $token, 'remoteip' => $ip]]);
+        if ($handle === false) return false;
+        if (!curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_POST => true, CURLOPT_POSTFIELDS => ['secret' => $secret, 'response' => $token, 'remoteip' => $ip]])) {
+            curl_close($handle);
+            return false;
+        }
         $response = curl_exec($handle);
+        $status = curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
         curl_close($handle);
-        $decoded = is_string($response) ? json_decode($response, true) : null;
-        return Recaptcha::accepts($decoded, (string)($config['recaptcha_version'] ?? 'v2'), $action, (string)($this->config->site()['base_url'] ?? ''));
+        $decoded = $status === 200 && is_string($response) ? json_decode($response, true) : null;
+        return Recaptcha::accepts($decoded, Recaptcha::version($config), $action, (string)($this->config->site()['base_url'] ?? ''));
     }
 
     private function result(string $message, int $status, string $returnPath): Response

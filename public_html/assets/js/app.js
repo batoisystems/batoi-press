@@ -560,12 +560,39 @@ function insertEditorSnippet(host, kind) {
     surface.focus();
 }
 
+function enhanceMenuLibrary(library) {
+    const filter = library.querySelector('[data-bp-library-filter]');
+    const status = library.querySelector('[data-bp-library-status]');
+    const entries = [...library.querySelectorAll('.bp-menu-library li')].reverse();
+    const apply = () => {
+        const query = filter.value.trim().toLowerCase();
+        let matches = 0;
+        for (const entry of entries) {
+            const { label, url } = entry.firstElementChild.dataset;
+            const matchesQuery = `${label} ${url}`.toLowerCase().includes(query);
+            if (matchesQuery) matches++;
+            entry.hidden = !matchesQuery && !entry.querySelector(':scope > ul > li:not([hidden])');
+        }
+        status.textContent = query === '' ? '' : matches === 0
+            ? 'No published content matches.'
+            : `${matches} matching ${matches === 1 ? 'destination' : 'destinations'}`;
+    };
+    filter.addEventListener('input', apply);
+    filter.addEventListener('keydown', event => {
+        if (event.key === 'Enter') event.preventDefault();
+    });
+    library.querySelector('[data-bp-library-tools]').hidden = false;
+    apply();
+}
+
 function enhanceMenuBuilder() {
     document.querySelectorAll('[data-bp-menu-builder]').forEach((builder) => {
         const list = builder.querySelector('[data-bp-menu-list]');
         const template = builder.querySelector('[data-bp-menu-template]');
         const preview = builder.querySelector('[data-bp-menu-preview]');
         const empty = builder.querySelector('[data-bp-menu-empty]');
+        const library = builder.querySelector('[data-bp-menu-library]');
+        if (library) enhanceMenuLibrary(library);
         if (!(list instanceof HTMLElement) || !(template instanceof HTMLTemplateElement)) {
             return;
         }
@@ -682,8 +709,21 @@ function enhanceMenuBuilder() {
             buildPreview();
         };
 
+        const findLibraryParent = (values, currentRows) => {
+            if (!values.parentUrl) return null;
+            const eligible = currentRows.filter(candidate => rowType(candidate) !== 'separator'
+                && candidate.querySelector('[data-bp-menu-enabled]')?.checked && depthFor(candidate, currentRows) < 3);
+            const matchingUrl = eligible.filter(candidate => candidate.querySelector('[data-bp-menu-url]').value.trim() === values.parentUrl);
+            if (matchingUrl.length === 1) return matchingUrl[0];
+            if (matchingUrl.length > 0 || !values.parentLabel) return null;
+            const headings = eligible.filter(candidate => rowType(candidate) === 'heading'
+                && rowLabel(candidate).toLowerCase() === values.parentLabel.toLowerCase());
+            return headings.length === 1 ? headings[0] : null;
+        };
+
         const addItem = (values = {}) => {
-            if (rows().length >= 100) return;
+            const currentRows = rows();
+            if (currentRows.length >= 100) return;
             const id = makeId();
             const fragment = template.content.cloneNode(true);
             fragment.querySelectorAll('[name], [data-item-id]').forEach((element) => {
@@ -698,11 +738,10 @@ function enhanceMenuBuilder() {
             row.querySelector('[data-bp-menu-label]').value = values.label || '';
             row.querySelector('[data-bp-menu-url]').value = values.url || '';
             row.querySelector('[data-bp-menu-type]').value = values.type || 'link';
-            const parent = rows().find(candidate => values.parentUrl && rowType(candidate) === 'page'
-                && candidate.querySelector('[data-bp-menu-url]').value.trim() === values.parentUrl);
+            const parent = findLibraryParent(values, currentRows);
             list.append(fragment);
             refresh();
-            if (parent && depthFor(parent, rows()) < 3) {
+            if (parent) {
                 row.querySelector('[data-bp-menu-parent]').value = rowId(parent);
                 refresh();
             }
@@ -722,6 +761,7 @@ function enhanceMenuBuilder() {
                     url: library.getAttribute('data-url') || '',
                     type: library.getAttribute('data-type') || 'link',
                     parentUrl: library.dataset.parentUrl,
+                    parentLabel: library.dataset.parentLabel,
                 });
                 return;
             }

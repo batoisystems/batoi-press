@@ -63,8 +63,15 @@ final class Theme
             ob_start();
             require $layoutFile;
             $content = (string)ob_get_clean();
+            if ($status === 200 && in_array($layout, ['blog', 'category'], true) && !empty($data['categories'])
+                && !str_contains($content, 'data-bp-post-category-filter') && !str_contains($content, 'bp-category-filter')) {
+                $content = PostCategoryView::filter($data['archivePath'] ?? '/blog', $data['categories'], $data['category'] ?? '') . $content;
+            }
             if ($layout === 'post' && isset($data['discussionHtml'])) {
                 $content .= $data['discussionHtml'];
+            }
+            if ($layout === 'contact' && $status === 200 && isset($data['contact'])) {
+                $content = \Batoi\Press\Application\Recaptcha::upgradeBundledContactMarkup($content, $data['contact']);
             }
             $mediaSettings = isset($data['page']) ? (array)$data['page'] + ['lazy_images' => true] : [];
             $content = (new MediaPerformance($this->paths))->markup($content, $mediaSettings, $localizedAssets,

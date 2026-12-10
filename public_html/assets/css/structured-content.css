@@ -19,6 +19,20 @@
     border: 1px solid currentColor;
 }
 
+.bp-post-grid:is(.bp-post-category-grid, .bp-post-category-block, .bp-post-category-cards) {
+    display: grid;
+    gap: 1rem;
+}
+
+.bp-post-grid.bp-post-category-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+
+.bp-post-grid:is(.bp-post-category-grid, .bp-post-category-block, .bp-post-category-cards) img {
+    max-inline-size: 100%;
+    block-size: auto;
+}
+
 .bp-post-grid.bp-post-category-block {
     grid-template-columns: minmax(0, 1fr);
 }

@@ -25,6 +25,21 @@ final class PostCategoryView
         return array_values($categories);
     }
 
+    public static function filter(string $archive, array $categories, string $selected): string
+    {
+        if ($categories === []) return '';
+
+        $html = '<search aria-label="Filter posts by category" data-bp-post-category-filter>'
+            . '<form class="bp-category-filter" method="get" action="' . \bp_attr(\bp_url($archive)) . '">'
+            . '<label>Category <select name="category"><option value="">All categories</option>';
+        foreach ($categories as $category) {
+            $html .= '<option value="' . \bp_attr($category) . '"' . ($category === $selected ? ' selected' : '') . '>'
+                . \bp_esc($category) . '</option>';
+        }
+
+        return $html . '</select></label><button type="submit" class="bp-button bp-button-secondary">Apply</button></form></search>';
+    }
+
     public static function url(string $archive, string $category, int $page = 1): string
     {
         $query = [];

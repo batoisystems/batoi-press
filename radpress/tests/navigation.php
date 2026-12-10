@@ -60,9 +60,20 @@ try {
     assertNavigation(($items[1]['parent_id'] ?? '') === 'mi_company', 'submenu stable parent IDs should persist');
     assertNavigation(($items[2]['parent_id'] ?? '') === 'mi_team', 'multi-level stable parent IDs should persist');
     assertNavigation(($items[0]['presentation'] ?? '') === 'mega', 'mega-menu presentation should persist');
+    $pages = new \Batoi\Press\Content\PageRepository($config->paths(), $files, new \Batoi\Press\Core\HtmlContent());
+    $pages->save(['title' => 'Company', 'slug' => 'company', 'status' => 'published', 'body' => 'Company'], 'owner');
+    $pages->save(['title' => 'Team', 'slug' => 'team', 'parent_slug' => 'company', 'status' => 'published', 'body' => 'Team'], 'owner');
+    $pages->save(['title' => 'Unpublished library item', 'slug' => 'private-item', 'parent_slug' => 'company', 'status' => 'draft'], 'owner');
     $editor = $controller->edit()->content();
     assertNavigation(str_contains($editor, 'Navigation tree') && str_contains($editor, 'Structure preview'), 'menu editor should expose professional tree and preview controls');
     assertNavigation(str_contains($editor, 'data-bp-add-menu-library') && str_contains($editor, 'Top-level display'), 'menu editor should expose an item library and presentation controls');
+    $homeButton = strpos($editor, 'data-label="Home" data-url="/"');
+    $companyButton = strpos($editor, 'data-label="Company" data-url="/company"');
+    $teamButton = strpos($editor, 'data-label="Team" data-url="/company/team" data-parent-url="/company"');
+    assertNavigation($homeButton !== false && $companyButton !== false && $teamButton !== false
+        && $homeButton < $companyButton && $companyButton < $teamButton, 'library lists Home first and child destinations after their parent');
+    assertNavigation(str_contains($editor, 'data-bp-library-filter') && str_contains($editor, '<ul role="list"><li><button')
+        && !str_contains($editor, 'Unpublished library item'), 'library exposes nested lists and search for published destinations');
     assertNavigation(str_contains($editor, 'Footer navigation') && str_contains($editor, 'location=footer'), 'menu editor should expose theme-declared locations');
 
     $footerResponse = $controller->save(new Request('POST', '/admin/menus/save', [], [

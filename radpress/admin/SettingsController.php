@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Admin;
 
+use Batoi\Press\Application\Recaptcha;
 use Batoi\Press\Core\Appearance;
 use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\HtmlContent;
@@ -170,7 +171,10 @@ final class SettingsController
         $integrations['mail_copy_to_sender'] = $request->input('mail_copy_to_sender') === '1';
         $integrations['mailgun_domain'] = trim($request->input('mailgun_domain'));
         $integrations['mailgun_region'] = $request->input('mailgun_region') === 'eu' ? 'eu' : 'us';
-        $integrations['recaptcha_version'] = $request->input('recaptcha_version', (string)($integrations['recaptcha_version'] ?? 'v2')) === 'v3' ? 'v3' : 'v2';
+        $previousCaptchaVersion = Recaptcha::version($integrations);
+        $previousCaptchaSiteKey = trim((string)($integrations['recaptcha_site_key'] ?? ''));
+        $integrations['recaptcha_version'] = $request->input('recaptcha_version', $previousCaptchaVersion) === 'v2'
+            ? 'v2' : Recaptcha::DEFAULT_VERSION;
         $integrations['recaptcha_site_key'] = trim($request->input('recaptcha_site_key'));
         $integrations['recaptcha_custom_theme'] = $request->input('recaptcha_custom_theme') === '1';
         $integrations['google_maps_embed'] = $request->input('google_maps_embed') === '1';
@@ -198,8 +202,14 @@ final class SettingsController
             } elseif ($request->input('remove_mailgun_api_key') === '1') {
                 unset($integrations['mailgun_api_key']);
             }
-            if (trim($request->input('recaptcha_secret_key')) !== '') {
-                $integrations['recaptcha_secret_key'] = $secretStore->encrypt(trim($request->input('recaptcha_secret_key')));
+            $newCaptchaSecret = trim($request->input('recaptcha_secret_key'));
+            if ($integrations['recaptcha_site_key'] !== '' && $integrations['recaptcha_version'] !== $previousCaptchaVersion
+                && ($integrations['recaptcha_site_key'] === $previousCaptchaSiteKey
+                    || ($newCaptchaSecret === '' && !empty($integrations['recaptcha_secret_key'])))) {
+                throw new RuntimeException('Enter the matching site and secret keys when switching reCAPTCHA versions.');
+            }
+            if ($newCaptchaSecret !== '') {
+                $integrations['recaptcha_secret_key'] = $secretStore->encrypt($newCaptchaSecret);
             } elseif ($request->input('remove_recaptcha_secret_key') === '1') {
                 unset($integrations['recaptcha_secret_key']);
             }
@@ -431,6 +441,7 @@ final class SettingsController
         }
         $mailgunSet = !empty($integrations['mailgun_api_key']);
         $recaptchaSet = !empty($integrations['recaptcha_secret_key']);
+        $recaptchaVersion = Recaptcha::version($integrations);
         return '<div class="bp-form-grid">'
             . '<label>Mail provider <select name="mail_provider">' . $options . '</select></label>'
             . '<label>Default From email <input type="email" name="mail_from" value="' . $this->e((string)($integrations['mail_from'] ?? '')) . '"></label>'
@@ -440,8 +451,8 @@ final class SettingsController
             . '<label>Mailgun region <select name="mailgun_region"><option value="us"' . (($integrations['mailgun_region'] ?? 'us') !== 'eu' ? ' selected' : '') . '>United States</option><option value="eu"' . (($integrations['mailgun_region'] ?? '') === 'eu' ? ' selected' : '') . '>Europe</option></select></label>'
             . '<label>Mailgun API key <input type="password" name="mailgun_api_key" value="" autocomplete="new-password" placeholder="' . ($mailgunSet ? 'Configured — leave blank to keep' : 'Enter private API key') . '"></label>'
             . ($mailgunSet ? '<label class="bp-check-option"><input type="checkbox" name="remove_mailgun_api_key" value="1"> Remove saved Mailgun key</label>' : '')
-            . '<label>reCAPTCHA version <select name="recaptcha_version"><option value="v2">V2 checkbox</option><option value="v3"' . (($integrations['recaptcha_version'] ?? 'v2') === 'v3' ? ' selected' : '') . '>V3 score-based</option></select></label>'
-            . '<label>reCAPTCHA site key <input type="text" name="recaptcha_site_key" value="' . $this->e((string)($integrations['recaptcha_site_key'] ?? '')) . '"><span class="bp-field-help">Use a key pair for the selected version. Built-in contact and custom forms use this setting.</span></label>'
+            . '<label>reCAPTCHA version <select name="recaptcha_version"><option value="v3"' . ($recaptchaVersion === 'v3' ? ' selected' : '') . '>V3 score-based (default)</option><option value="v2"' . ($recaptchaVersion === 'v2' ? ' selected' : '') . '>V2 checkbox</option></select></label>'
+            . '<label>reCAPTCHA site key <input type="text" name="recaptcha_site_key" value="' . $this->e((string)($integrations['recaptcha_site_key'] ?? '')) . '"><span class="bp-field-help">Use a matching site and secret key. Existing V2 keys stay on V2 until you switch versions and supply a new pair.</span></label>'
             . '<label>reCAPTCHA secret key <input type="password" name="recaptcha_secret_key" value="" autocomplete="new-password" placeholder="' . ($recaptchaSet ? 'Configured — leave blank to keep' : 'Enter secret key') . '"></label>'
             . ($recaptchaSet ? '<label class="bp-check-option"><input type="checkbox" name="remove_recaptcha_secret_key" value="1"> Remove saved reCAPTCHA secret</label>' : '')
             . '<label class="bp-field-wide bp-check-option"><input type="checkbox" name="recaptcha_custom_theme" value="1"' . (($integrations['recaptcha_custom_theme'] ?? false) === true ? ' checked' : '') . '><span>Allow reCAPTCHA used by a custom theme<small>Adds reCAPTCHA browser sources to the generated policy. Your custom theme must render the form and verify tokens on the server. This does not enable CAPTCHA on the built-in form.</small></span></label>'

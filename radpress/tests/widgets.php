@@ -59,13 +59,16 @@ try {
     $configured = \Batoi\Press\Core\WidgetRenderer::normalizeList([
         ['type' => 'recent_posts', 'title' => 'News cards', 'target' => 'custom', 'post_category' => 'News', 'post_columns' => '2', 'post_layout' => 'cards'],
         ['type' => 'recent_posts', 'title' => 'Recent links'],
-        ['type' => 'image_gallery', 'title' => 'Gallery slider', 'gallery_images' => "/media/a.jpg | A\n/media/b.jpg | B",
-            'gallery_layout' => 'slider', 'gallery_lightbox' => '1', 'gallery_autoplay' => '1', 'gallery_interval' => '1'],
+        ['type' => 'image_gallery', 'title' => 'Gallery slider', 'gallery_images' => "/media/a.jpg | A\n/media/b.jpg | B\n/media/c.jpg | C",
+            'gallery_layout' => 'slider', 'gallery_limit' => '2', 'gallery_order' => 'reverse',
+            'gallery_lightbox' => '1', 'gallery_autoplay' => '1', 'gallery_interval' => '1'],
     ], true);
     assertWidgets($configured[0]['target'] === 'custom' && $configured[0]['post_category'] === 'News' && $configured[1]['type'] === 'recent_posts', 'Named post widgets should keep their individual settings');
     $slider = \Batoi\Press\Core\WidgetRenderer::render($configured[2], [], []);
     assertWidgets(str_contains($slider, 'data-uif="carousel"') && str_contains($slider, 'data-uif="lightbox"')
         && str_contains($slider, 'data-uif-interval="1000"') && str_contains($slider, 'toggle-autoplay'), 'Gallery formats must render together with bounded autoplay and pause controls');
+    assertWidgets(substr_count($slider, 'data-uif-role="slide"') === 2 && !str_contains($slider, '/media/a.jpg')
+        && strpos($slider, '/media/c.jpg') < strpos($slider, '/media/b.jpg'), 'Gallery applies the selected order before limiting visible items');
 
     $calendar = \Batoi\Press\Core\WidgetRenderer::render(['type'=>'activity_calendar'], [['title'=>'Today <event>','slug'=>'today','published_at'=>date(DATE_ATOM)]], ['today'=>'/news/today']);
     assertWidgets(str_contains($calendar, '<caption>' . date('F Y')) && substr_count($calendar, '<th scope=') === 7 && str_contains($calendar,'Today &lt;event&gt;'), 'calendar should render a real month grid with escaped dated post links');

@@ -623,3 +623,14 @@ scope/connection isolation, retries, owner review, revocation and source conflic
 Visual diffs/restoration, a single reviewed activation proposal, and actual
 Claude/Gemini/ChatGPT acceptance remain planned. Responsive browser layouts are
 supported; this kit does not build native mobile/desktop application binaries.
+
+
+## Post category filters
+
+Press supplies a category filter on live post archives, including custom blog
+layouts. A theme can place it with
+`\Batoi\Press\Core\PostCategoryView::filter($archivePath, $categories, $category ?? '')` or use
+`data-bp-post-category-filter` on its own filter. The default category layout
+uses the site’s layout and metadata settings from **Posts → Category
+appearance**. Themes providing `layouts/category.php` receive those settings
+as `$categoryView`.

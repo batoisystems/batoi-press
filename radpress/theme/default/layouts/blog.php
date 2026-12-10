@@ -9,19 +9,7 @@ $hasArchiveWidget = trim((string)($archiveWidget ?? '')) !== '';
 <div class="bp-archive-layout<?php echo $hasArchiveWidget ? ' bp-archive-with-widget' : ''; ?>">
 <section class="bp-listing-page"<?php echo ($site['posts_load_more'] ?? true) ? ' data-bp-load-more' : ''; ?>>
     <header class="bp-page-heading"><p class="bp-eyebrow">Insights</p><h1><?php echo bp_esc((string)($title ?? 'Blog')); ?></h1><p>News, ideas, and practical guidance from <?php echo bp_esc((string)($site['name'] ?? 'our team')); ?>.</p></header>
-    <?php if (!empty($categories)): ?>
-        <search aria-label="Filter posts by category">
-        <form class="bp-category-filter" method="get" action="<?php echo bp_attr(bp_url($archivePath ?? '/blog')); ?>">
-            <label>Category <select name="category">
-                <option value="">All categories</option>
-                <?php foreach ($categories as $choice): ?>
-                    <option value="<?php echo bp_attr($choice); ?>"<?php echo $choice === $category ? ' selected' : ''; ?>><?php echo bp_esc($choice); ?></option>
-                <?php endforeach; ?>
-            </select></label>
-            <button type="submit" class="bp-button bp-button-secondary">Apply</button>
-        </form>
-        </search>
-    <?php endif; ?>
+    <?php echo PostCategoryView::filter($archivePath ?? '/blog', $categories ?? [], $category); ?>
     <?php if (empty($posts)): ?>
         <p>No published posts yet.</p>
     <?php else: ?>

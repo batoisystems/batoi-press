@@ -51,11 +51,18 @@ Keep report-only during a theme compatibility review, then use `enforce` after
 required image, frame, script, and style sources are represented by a narrow
 policy. Batoi Press never adds arbitrary request values to the policy.
 
-The built-in contact form supports **reCAPTCHA v2 checkbox** keys, configured
-as a pair in Settings. A partially configured site key without a secret fails
-human verification rather than silently bypassing it. A custom v3 form must
-implement its own server-side action/score verification; v3 keys are not a
-drop-in replacement for the built-in v2 form.
+Built-in contact and custom forms support **reCAPTCHA V3** and **V2 checkbox**
+keys. V3 is the default in Settings. An explicit V2 selection or a configured
+legacy V2 key pair keeps its V2 behavior. Supply a matching site and secret
+key when changing versions. Incomplete credentials fail verification.
+
+V3 checks the expected action, a minimum score of 0.5, and the hostname of the
+configured base URL. Preserved copies of the bundled Contact layout also use
+the selected mode. A custom contact template can call
+`\Batoi\Press\Application\Recaptcha::markup($contact, 'contact')` inside
+the form to use the selected built-in integration. Forms running their own
+reCAPTCHA integration remain responsible for their own verification.
+See [Google’s V3 guidance](https://developers.google.com/recaptcha/docs/v3).
 
 Generated CSP includes Google's path-scoped reCAPTCHA script/connect sources
 and both Google frame endpoints when the integration site key is configured or

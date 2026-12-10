@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__) . '/autoload.php';
+require dirname(__DIR__) . '/helpers/esc.php';
+require dirname(__DIR__) . '/helpers/url.php';
 
 use Batoi\Press\Application\ContactController;
 use Batoi\Press\Application\Recaptcha;
@@ -23,6 +25,25 @@ try {
         [['recaptcha_secret_key' => 'invalid'], 'fake-token', false],
     ] as [$config, $token, $expected]) {
         if ($verify->invoke($controller, $token, '127.0.0.1', $config, 'contact') !== $expected) throw new RuntimeException('CAPTCHA configuration did not fail closed');
+    }
+    $legacyKeys = ['recaptcha_site_key' => 'legacy-key', 'recaptcha_secret_key' => 'encrypted-fixture'];
+    foreach ([
+        [[], 'v3'],
+        [['recaptcha_custom_theme' => true], 'v3'],
+        [$legacyKeys, 'v2'],
+        [['recaptcha_version' => 'v2'], 'v2'],
+        [['recaptcha_version' => 'v3'] + $legacyKeys, 'v3'],
+        [['recaptcha_version' => ''] + $legacyKeys, 'v3'],
+    ] as [$settings, $version]) {
+        if (Recaptcha::version($settings) !== $version) throw new RuntimeException('Incorrect default or legacy CAPTCHA version');
+    }
+    $legacyMarkup = '<div class="g-recaptcha" data-sitekey="legacy-key"></div>'
+        . '<script src="https://www.google.com/recaptcha/api.js" async defer></script>';
+    $adapted = Recaptcha::upgradeBundledContactMarkup($legacyMarkup, ['recaptcha_version' => 'v3'] + $legacyKeys);
+    if (!str_contains($adapted, 'data-bp-recaptcha-action="contact"') || str_contains($adapted, 'class="g-recaptcha"')
+        || Recaptcha::upgradeBundledContactMarkup($legacyMarkup, $legacyKeys) !== $legacyMarkup
+        || Recaptcha::upgradeBundledContactMarkup('<div>Custom form</div>', ['recaptcha_version' => 'v3'] + $legacyKeys) !== '<div>Custom form</div>') {
+        throw new RuntimeException('Preserved bundled Contact templates should use the selected version while independent integrations stay intact');
     }
     $valid = ['success' => true, 'score' => 0.9, 'action' => 'contact', 'hostname' => 'example.test'];
     if (!Recaptcha::accepts($valid, 'v3', 'contact', 'https://example.test/site')

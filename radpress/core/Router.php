@@ -26,6 +26,7 @@ use Batoi\Press\Admin\UpdateController;
 use Batoi\Press\Admin\UserController;
 use Batoi\Press\Admin\WidgetController;
 use Batoi\Press\Application\ContactController;
+use Batoi\Press\Application\Recaptcha;
 use Batoi\Press\Application\PostDiscussion;
 use Batoi\Press\Application\SiteSearch;
 use Batoi\Press\Api\ApiController;
@@ -250,7 +251,7 @@ final class Router
             'contact' => [
                 'status' => (string)($_GET['contact'] ?? ''),
                 'recaptcha_site_key' => (string)($integrations['recaptcha_site_key'] ?? ''),
-                'recaptcha_version' => (string)($integrations['recaptcha_version'] ?? 'v2'),
+                'recaptcha_version' => Recaptcha::version($integrations),
             ],
         ];
     }
