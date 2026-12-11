@@ -47,7 +47,7 @@ final class PostController
             'Posts',
             'Plan, draft, and publish dated articles for the site.',
             AdminLayout::buttonLink('Create Post', '/admin/posts/new', 'plus')
-            . (in_array(AdminAccess::role($this->user), ['owner', 'admin'], true) ? AdminLayout::buttonLink('Category appearance', '/admin/settings#post-category-views', 'settings', true) : '')
+            . (AdminAccess::canAccess($this->user, '/admin/posts/archive-layouts') ? AdminLayout::buttonLink('Archive layouts', '/admin/posts/archive-layouts', 'settings', true) : '')
         );
         $body .= $this->toolbar($posts, $filters);
         $body .= AdminLayout::section(

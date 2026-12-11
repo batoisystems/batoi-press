@@ -55,6 +55,82 @@
     border: 1px solid var(--bp-line, currentColor);
 }
 
+.bp-archive-override > * {
+    min-inline-size: 0;
+}
+
+.bp-archive-override .bp-post-card {
+    overflow-wrap: anywhere;
+    padding: 1rem;
+}
+
+.bp-archive-override .bp-post-card-media {
+    display: block;
+    margin: 0 0 .75rem;
+}
+
+.bp-archive-override .bp-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+    align-items: center;
+    margin-block: 1.5rem;
+}
+
+.bp-post-table-scroll {
+    max-inline-size: 100%;
+    overflow-x: auto;
+}
+
+.bp-post-table-scroll:focus-visible {
+    outline: .125rem solid currentColor;
+    outline-offset: .125rem;
+}
+
+.bp-post-table {
+    inline-size: 100%;
+    border-collapse: collapse;
+}
+
+.bp-post-table th,
+.bp-post-table td {
+    padding: .75rem;
+    border-block-end: 1px solid var(--bp-line, var(--bt-line, currentColor));
+    vertical-align: top;
+    text-align: start;
+}
+
+.bp-post-table tbody th {
+    inline-size: 100%;
+    min-inline-size: min(55vw, 14rem);
+    overflow-wrap: anywhere;
+}
+
+.bp-post-table-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    gap: .75rem;
+}
+
+.bp-post-table-summary > div {
+    flex: 1 1 8rem;
+    min-inline-size: 0;
+}
+
+.bp-post-table-summary img {
+    inline-size: 6rem;
+    max-inline-size: 100%;
+    block-size: auto;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+}
+
+.bp-post-table-summary p {
+    margin: .25rem 0 0;
+    font-weight: normal;
+}
+
 .bp-widget-grid,
 .bp-widget-carousel-track {
     display: grid;

@@ -78,7 +78,17 @@ and value rules. For example, an expandable table uses a
 `data-uif-table-view` wrapper with one `data-uif="table"` and a
 `type="button"` control with `data-uif-table-expand`.
 
-A theme can declare additional content attributes in `theme.json`:
+For tabs, place each `data-uif-role="tab"` button and its corresponding
+`data-uif-role="tabpanel"` inside a `data-uif="tabs"` container in one HTML
+block. An overlay button can use `data-uif-action="open"` with
+`data-uif-target="#details"` when the matching supported overlay and a unique
+`id="details"` are in the same block. Press scopes the saved selector to content
+overlays so it cannot operate theme controls.
+
+In Press Admin, open **Themes → Edit active theme → Theme Manifest** to declare
+additional attributes in `theme.json`. For a signed deployment, include the
+updated manifest in the signed theme package and activate it through **Themes**.
+Save the manifest before saving markup that uses the attributes.
 
 ```json
 "content_data_attributes": {

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use Batoi\Press\Admin\ContentEditor;
 use Batoi\Press\Admin\PageController;
+use Batoi\Press\Admin\ThemeTemplateController;
 use Batoi\Press\Application\ContentRevision;
 use Batoi\Press\Content\{PageRepository, PostRepository, ProductRepository};
 use Batoi\Press\Core\{AuditLog, Config, FileStore, HtmlContent, PageBlockRenderer, Request, ThemeManager};
@@ -75,6 +76,7 @@ try {
     assertEditor(!str_contains($sourceHtml, 'data-uif="editor"'), 'explicit source mode should not round-trip markup through the visual editor');
     assertEditor(!str_contains($sourceHtml, 'data-bp-editor-enhance="true"'), 'explicit source mode should not be replaced by a client-side editor');
     assertEditor(str_contains($sourceHtml, '&lt;iframe src=&quot;https://example.com/embed&quot;&gt;'), 'explicit source mode should retain supported embed markup in the textarea');
+    assertEditor(str_contains($sourceHtml, 'UIF and custom data attributes') && str_contains($sourceHtml, 'Theme Manifest'), 'Source mode should show how to declare theme attributes.');
     $blockHtml = ContentEditor::render(Config::load($root), '<p>Block</p>', 'Block HTML.', 'bp-block-body', true, 'block_body[]');
     assertEditor(str_contains($blockHtml, 'name="block_body[]"'), 'the content editor should support aligned page-block field names');
 
@@ -85,6 +87,14 @@ try {
   <table data-uif="table"><caption>Accounts by amount</caption><thead><tr><th data-uif-align="end" data-uif-sort="amount">Amount</th></tr></thead><tbody><tr><td data-theme-demo-key="amount_1" data-uif-value="42000">$42,000</td></tr></tbody></table>
 </article>
 <div data-uif-table-view><button type="button" data-uif-table-expand disabled>Expand</button><table data-uif="table"><tr><td>One</td></tr></table></div>
+<section data-uif="tabs" data-uif-orientation="vertical" data-uif-activation="manual">
+  <div data-uif-role="tablist"><button data-uif-role="tab">Overview</button><button type="button" data-uif-role="tab">Activity</button></div>
+  <div data-uif-role="tabpanel">Summary</div><div data-uif-role="tabpanel" hidden>Change history</div>
+</section>
+<button type="button" data-uif-action="open" data-uif-target="#content-dialog">Open details</button>
+<div id="content-dialog" class="uif-modal" data-uif="modal" data-uif-backdrop="static" hidden>
+  <div data-uif-role="dialog" aria-label="Details"><button data-uif-action="close">Close details</button></div>
+</div>
 HTML;
     $files = new FileStore();
     $manifest = ['slug'=>'demo', 'name'=>'Demo', 'version'=>'1.0.0', 'author'=>'Fixture', 'content_data_attributes'=>[
@@ -119,7 +129,11 @@ HTML;
     $preserved = ['class="custom-layout md:gap-4"', 'data-theme-demo-layout="wide"', 'data-theme-demo-count="-12"',
         'data-theme-demo-enabled="true"', 'data-theme-demo-label="Quoted &quot;name&quot; &amp; details"', 'data-theme-demo-key="amount_1"',
         'data-uif-table-view=""', 'data-uif-table-expand=""', 'data-uif-table-expand="Restore &amp; close"',
-        'data-uif-align="end"', 'data-uif-value="42000"', '<caption>Accounts by amount</caption>'];
+        'data-uif-align="end"', 'data-uif-value="42000"', '<caption>Accounts by amount</caption>',
+        'data-uif="tabs"', 'data-uif-orientation="vertical"', 'data-uif-activation="manual"', 'data-uif-role="tablist"',
+        'type="button" data-uif-role="tab"', 'data-uif-role="tabpanel" hidden=""', 'data-uif-action="open"',
+        'data-uif-target="#content-dialog[data-bp-uif-content-target]"', 'data-uif="modal"',
+        'data-uif-backdrop="static"', 'data-uif-role="dialog"', 'type="button" data-uif-action="close"'];
     foreach ($preserved as $markup) {
         assertEditor(str_contains($stored, $markup), 'Saved HTML block lost: ' . $markup);
         assertEditor(str_contains($reopened, htmlspecialchars($markup, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')), 'Reopened source editor lost: ' . $markup);
@@ -140,6 +154,15 @@ HTML;
 HTML);
     assertEditor(!preg_match('/data-theme-|data-uif-action/', $invalid), 'HTML must filter values, elements, and attributes outside the policy');
     $themes = new ThemeManager($paths);
+    $themeUi = new ThemeTemplateController($config, $files, $csrf, new AuditLog($paths, $files), ['username'=>'owner', 'role'=>'owner']);
+    $manifestHelp = $themeUi->edit('demo/manifest')->content();
+    assertEditor(str_contains($manifestHelp, 'Declare custom content attributes') && str_contains($manifestHelp, 'data-theme-example-layout'), 'Manifest editor must show a working declaration example.');
+    $manifestPost = ['theme'=>'demo', 'template'=>'manifest', 'csrf_token'=>$csrf->token()];
+    $invalidManifest = array_replace($manifest, ['content_data_attributes' => ['data-uif-action' => ['elements'=>['button'], 'type'=>'token']]]);
+    $rejected = $themeUi->save(new Request('POST', '/admin/theme-templates/save', [], $manifestPost + ['source'=>json_encode($invalidManifest)], []));
+    assertEditor($rejected->status() === 400 && $files->readJson($paths->themePath('demo/theme.json')) === $manifest, 'Admin must reject invalid declarations and keep the active manifest.');
+    assertEditor($themeUi->save(new Request('POST', '/admin/theme-templates/save', [], $manifestPost + ['source'=>json_encode($manifest)], []))->status() === 303,
+        'Admin should accept valid attribute declarations.');
     foreach ([
         ['data-uif-action'=>['elements'=>['button'], 'type'=>'token']],
         ['data-theme-demo-test'=>['elements'=>['script'], 'type'=>'text']],
@@ -152,6 +175,15 @@ HTML);
         } catch (RuntimeException $expected) {
         }
     }
+    $invalidControls = $htmlContent->sanitize(<<<'HTML'
+<button data-uif-action="open" data-uif-target="#missing">Missing target</button>
+<button data-uif-action="open" data-uif-target=".content">Invalid selector</button>
+<div id="duplicate" data-uif="modal"></div><div id="duplicate"></div>
+<button data-uif-action="open" data-uif-target="#duplicate">Duplicate target</button>
+<div data-uif="modal" data-uif-backdrop="static" data-uif-keyboard="false"><p>No close button</p></div>
+<button data-uif-role="tab" data-uif-event="click">Outside tabs</button>
+HTML);
+    assertEditor(!preg_match('/data-uif-(?:action|target|backdrop|keyboard|event|role)=/', $invalidControls), 'Unbound actions, ambiguous targets, and misplaced component attributes must be removed.');
     $rejectedTable = $htmlContent->sanitize(<<<'HTML'
 <button type="button" data-uif-table-expand="Outside">Outside</button>
 <section data-uif-table-view><button type="button" data-uif-table-expand>Plain table</button><table><tr><td>One</td></tr></table></section>

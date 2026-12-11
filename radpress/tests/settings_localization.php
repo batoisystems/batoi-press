@@ -151,6 +151,50 @@ try {
         'Theme-provided filters are not duplicated.');
     assertSettings(!str_contains($theme->render('blog')->content(), 'bp-category-filter'), 'Static or uncategorized archive rendering avoids a fallback filter.');
     assertSettings(!isset($GLOBALS['bp_date_settings']), 'Theme rendering restores the date context.');
+
+    $posts = new \Batoi\Press\Content\PostRepository($savedConfig->paths(), $files, new \Batoi\Press\Core\HtmlContent());
+    $news = ['post_type' => 'news', 'category' => 'Research & policy', 'status' => 'published', 'body' => 'Published fixture'];
+    $posts->save($news + ['slug' => 'news-one', 'title' => 'News One'], 'fixture');
+    $posts->save($news + ['slug' => 'news-two', 'title' => 'News Two'], 'fixture');
+    $posts->save(['slug' => 'news-draft', 'title' => 'Draft News', 'post_type' => 'news', 'category' => 'Research & policy'], 'fixture');
+    $posts->save(['slug' => 'article', 'title' => 'Blog Article', 'status' => 'published'], 'fixture');
+    $files->write($fixture . '/radpress/theme/default/layouts/blog.php', '<?php require ' . var_export(dirname(__DIR__) . '/theme/default/layouts/blog.php', true) . ';');
+    $files->write($fixture . '/radpress/theme/preview/layouts/base.php', '<main data-custom-theme><?php echo $content; ?></main>');
+    $sitePath = $fixture . '/radpress/config/site.json';
+    $files->writeJson($sitePath, array_replace(Config::load($fixture)->site(), ['theme'=>'preview', 'posts_per_page'=>1]));
+    $archivePath = '/admin/posts/archive-layouts';
+    $categoryScope = '/news?category=Research%20%26%20policy';
+    $archiveAdmin = static function (string $method, array $input) use ($fixture, $files, $fixtureCsrf, $posts, $archivePath): \Batoi\Press\Core\Response {
+        $config = Config::load($fixture);
+        $controller = new SettingsController($config, $files, $fixtureCsrf, new AuditLog($config->paths(), $files), ['username'=>'fixture','role'=>'owner']);
+        return $controller->archiveLayouts(new Request($method, $archivePath, $method === 'GET' ? $input : [], $method === 'POST' ? $input : [], []), $posts);
+    };
+    $saveLayout = static function (string $scope, string $layout, array $extra = []) use ($archiveAdmin, $fixture, $fixtureCsrf): \Batoi\Press\Core\Response {
+        return $archiveAdmin('POST', $extra + ['archive'=>$scope, 'layout'=>$layout, 'csrf_token'=>$fixtureCsrf->token(), 'expected_revision'=>ContentRevision::for(Config::load($fixture)->site())]);
+    };
+    $renderArchive = static function (string $path, array $query = []) use ($fixture, $files, $posts): string {
+        $config = Config::load($fixture);
+        $pages = new \Batoi\Press\Content\PageRepository($config->paths(), $files, new \Batoi\Press\Core\HtmlContent());
+        $theme = new \Batoi\Press\Core\Theme($config->paths(), $config->site());
+        return (new \Batoi\Press\Core\Router($theme, $pages, $posts, $config))->dispatch(new Request('GET', $path, $query, [], []))->content();
+    };
+    assertSettings($saveLayout('/news', 'table', ['csrf_token'=>'invalid'])->status() === 400, 'Archive layouts require CSRF.');
+    assertSettings($saveLayout('/news', 'table', ['expected_revision'=>'stale'])->status() === 409, 'Archive layouts keep revision protection.');
+    assertSettings($saveLayout('/news', 'unknown')->status() === 422 && $saveLayout('/nonexistent', 'table')->status() === 404, 'Reject invalid layouts and scopes.');
+    assertSettings(!\Batoi\Press\Security\AdminAccess::canAccess(['role'=>'editor'], $archivePath, 'POST'), 'Archive layouts use site configuration permissions.');
+    assertSettings($saveLayout('/blog', 'cards')->status() === 302 && $saveLayout('/news', 'table')->status() === 302, 'Save independent post type layouts.');
+    $form = $archiveAdmin('GET', ['archive'=>$categoryScope])->content();
+    assertSettings(str_contains($form, 'Research &amp; policy') && str_contains($form, 'Use archive layout (Table)'), 'Categories show escaped labels and archive inheritance.');
+    assertSettings(str_contains($renderArchive('/blog'), 'bp-post-category-cards'), 'Blog uses its cards.');
+    $newsHtml = $renderArchive('/news', ['category'=>'Research & policy']);
+    assertSettings(str_contains($newsHtml, 'data-custom-theme') && str_contains($newsHtml, '<table class="bp-post-table"')
+        && str_contains($newsHtml, 'scope="row"') && !str_contains($newsHtml, 'Draft News'), 'News inherits a semantic table inside the active theme and excludes drafts.');
+    assertSettings(str_contains($newsHtml, 'category=Research%20%26%20policy&amp;page=2') && str_contains($newsHtml, '>Next</a>'), 'Table pagination retains category filters.');
+    assertSettings($saveLayout($categoryScope, 'block')->status() === 302, 'Save a specific category layout.');
+    assertSettings(str_contains($renderArchive('/news', ['category'=>'Research & policy']), 'bp-post-category-block')
+        && str_contains($renderArchive('/news'), '<table class="bp-post-table"'), 'Changing the category leaves its parent archive layout in place.');
+    assertSettings($saveLayout($categoryScope, '')->status() === 302 && $saveLayout('/news', '')->status() === 302, 'Allow returning to inherited layouts.');
+    assertSettings(str_contains($renderArchive('/news'), 'Theme category control') && Config::load($fixture)->site()['private_option'] === 'PRESERVE', 'Reset restores the original theme layout and preserves other settings.');
 } finally {
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     if (is_dir($fixture)) {

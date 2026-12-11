@@ -6,6 +6,17 @@ namespace Batoi\Press\Core;
 final class PostCategoryView
 {
     public const LAYOUTS = ['grid' => 'Grid', 'block' => 'Block', 'cards' => 'Cards'];
+    public const ARCHIVE_LAYOUTS = self::LAYOUTS + ['table' => 'Table'];
+
+    public static function archiveOverride(array $site, string $archive, string $category): ?string
+    {
+        $layouts = (array)($site['post_archive_layouts'] ?? []);
+        foreach (array_unique([self::url($archive, $category), $archive]) as $scope) {
+            $layout = $layouts[$scope] ?? null;
+            if (is_string($layout) && isset(self::ARCHIVE_LAYOUTS[$layout])) return $layout;
+        }
+        return null;
+    }
 
     public static function options(array $saved): array
     {

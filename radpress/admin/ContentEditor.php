@@ -42,6 +42,11 @@ final class ContentEditor
         $sourceNotice = $sourceOnly
             ? '<div class="bp-text-only-notice"><strong>HTML source editing</strong><p>Switch views without changing the source. Deliberate visual edits may normalize HTML. Supported component attributes and inline styles are preserved; unsafe scripts, event handlers, and URLs are removed when saving.</p></div>'
             : '';
+        if ($sourceOnly) {
+            $sourceNotice .= '<details class="bp-editor-assistance"><summary>UIF and custom data attributes</summary>'
+                . '<p>Use the complete UIF markup in one HTML block. For tabs, keep the tab buttons and panels inside <code>data-uif="tabs"</code>. For a modal, use a button with <code>data-uif-action="open"</code> and point <code>data-uif-target</code> at an ID in the same block.</p>'
+                . '<p>For custom attributes, ask an administrator to open <strong>Themes → Edit active theme → Theme Manifest</strong>. Add your <code>data-theme-*</code> rule under <code>content_data_attributes</code>, then save the manifest before saving the page. For a signed theme, include the rule in the signed theme package and activate it through Themes.</p></details>';
+        }
 
         $guide = '<div class="bp-editor-assistance" aria-labelledby="' . $fieldId . '-image-help"><div><strong id="' . $fieldId . '-image-help">Insert an image</strong><p>Choose Insert from Media to select or upload an image at the current cursor position. Without JavaScript, Media provides a URL and HTML snippet.</p></div>'
             . '<ol><li>Upload or locate an image in Media.</li><li>Review the caption and mark purely decorative images.</li><li>Add meaningful alt text and preview before saving.</li></ol>'

@@ -10,6 +10,12 @@ final class SafeHtml
     private const DROP = ['script','style','object','embed','svg','math','template'];
     private const VOID = ['br','hr','img','input','source','track'];
     private const TABLE_VIEW_WRAPPERS = ['article','aside','div','figure','section'];
+    private const LOCAL_ACTIONS = [
+        'modal' => ['open','close','toggle'], 'drawer' => ['open','close','toggle'], 'offcanvas' => ['open','close','toggle'],
+        'popover' => ['open','close','toggle'], 'dropdown' => ['open','close','toggle'], 'collapse' => ['toggle'],
+        'alert' => ['close'], 'toast' => ['close'],
+    ];
+    private const CONTENT_TARGET = '[data-bp-uif-content-target]';
 
     /** Normalize the optional content_data_attributes section of a trusted theme manifest. */
     public static function normalizeThemeAttributes(mixed $rules): array
@@ -59,14 +65,23 @@ final class SafeHtml
             $dom = new \DOMDocument();
             $dom->loadHTML('<?xml encoding="UTF-8"><!doctype html><html><body>' . $source . '</body></html>', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
             $body = $dom->getElementsByTagName('body')->item(0);
-            return $body === null ? '' : trim(self::children($body, 0, $themeAttributes));
+            if ($body === null) return '';
+            $targets = [];
+            if (stripos($source, 'data-uif-target') !== false) {
+                foreach ($body->getElementsByTagName('*') as $element) {
+                    $id = $element->getAttribute('id');
+                    if ($id === '') continue;
+                    $targets[$id] = array_key_exists($id, $targets) ? null : self::presentationRoot($element);
+                }
+            }
+            return trim(self::children($body, 0, $themeAttributes, $targets));
         } finally {
             libxml_clear_errors();
             libxml_use_internal_errors($previous);
         }
     }
 
-    private static function children(\DOMNode $node, int $depth, array $themeAttributes): string
+    private static function children(\DOMNode $node, int $depth, array $themeAttributes, array $targets): string
     {
         if ($depth > 80) return '';
         $html = '';
@@ -75,7 +90,7 @@ final class SafeHtml
             if (!$child instanceof \DOMElement) continue;
             $tag = strtolower($child->tagName);
             if (in_array($tag, self::DROP, true)) continue;
-            if (!in_array($tag, self::TAGS, true)) { $html .= self::children($child, $depth + 1, $themeAttributes); continue; }
+            if (!in_array($tag, self::TAGS, true)) { $html .= self::children($child, $depth + 1, $themeAttributes, $targets); continue; }
             $attributes = '';
             foreach ($child->attributes as $attribute) {
                 $name = strtolower($attribute->name);
@@ -100,7 +115,12 @@ final class SafeHtml
             }
             // Rebuild only the native presentation widget contract. Do not pass
             // through arbitrary UIF attributes (requests, routes, actions, etc.).
-            foreach (self::presentationAttributes($child) as $name => $value) {
+            $presentation = self::presentationAttributes($child, $targets);
+            if ($tag === 'button' && !$child->hasAttribute('type') && (isset($presentation['data-uif-action'])
+                || in_array($presentation['data-uif-role'] ?? '', ['tab','trigger'], true))) {
+                $attributes .= ' type="button"';
+            }
+            foreach ($presentation as $name => $value) {
                 $attributes .= ' ' . $name . '="' . self::e($value) . '"';
             }
             if ($tag === 'a') $attributes .= ' rel="noopener noreferrer"';
@@ -114,7 +134,7 @@ final class SafeHtml
             }
             $html .= '<' . $tag . $attributes . '>';
             // Libxml's HTML4 parser can nest fallback content below HTML5 void tags.
-            $html .= self::children($child, $depth + 1, $themeAttributes);
+            $html .= self::children($child, $depth + 1, $themeAttributes, $targets);
             if (!in_array($tag, self::VOID, true)) $html .= '</' . $tag . '>';
         }
         return $html;
@@ -138,7 +158,7 @@ final class SafeHtml
     }
 
     /** Native presentation only: never admit arbitrary UIF actions or configuration. */
-    private static function presentationAttributes(\DOMElement $element): array
+    private static function presentationAttributes(\DOMElement $element, array $targets): array
     {
         $attributes = self::galleryAttributes($element);
         $tag = strtolower($element->tagName);
@@ -165,11 +185,27 @@ final class SafeHtml
             return $attributes + self::typedTextAttributes($element);
         }
 
+        if ($tag === 'button' && self::presentationButton($element)) {
+            $target = $element->getAttribute('data-uif-target');
+            $action = $element->getAttribute('data-uif-action');
+            if ($target !== '' && $action !== '') {
+                $target = str_ends_with($target, self::CONTENT_TARGET) ? substr($target, 0, -strlen(self::CONTENT_TARGET)) : $target;
+                if (preg_match('/^#([a-zA-Z_][a-zA-Z0-9_-]{0,79})$/D', $target, $match)
+                    && in_array($action, self::LOCAL_ACTIONS[$targets[$match[1]] ?? ''] ?? [], true)) {
+                    $attributes['data-uif-action'] = $action;
+                    $attributes['data-uif-target'] = $target . self::CONTENT_TARGET;
+                }
+            }
+        }
+
         $root = $element;
         while (($kind = self::presentationRoot($root)) === null) {
             if (self::galleryRoot($root)) return $attributes;
             if (!$root->parentNode instanceof \DOMElement) return $attributes;
             $root = $root->parentNode;
+        }
+        if ($kind === 'tabs' || isset(self::LOCAL_ACTIONS[$kind])) {
+            return $attributes + self::localComponentAttributes($element, $root, $kind);
         }
         if ($element === $root) {
             $attributes['data-uif'] = $kind;
@@ -209,7 +245,7 @@ final class SafeHtml
                     $attributes['data-uif-slide-to'] = (string)$index;
                 }
                 $action = $element->getAttribute('data-uif-action') ?: strtolower(trim($element->textContent));
-                if (in_array($action, ['previous', 'next'], true)) $attributes['data-uif-action'] = $action;
+                if (in_array($action, ['previous', 'next', 'toggle-autoplay'], true)) $attributes['data-uif-action'] = $action;
             }
         } else {
             if ($tag === 'button' && ($role === 'trigger' || self::hasClass($element, 'uif-accordion-trigger') || $element->parentNode === $root)) $attributes['data-uif-role'] = 'trigger';
@@ -220,6 +256,76 @@ final class SafeHtml
             }
         }
         return $attributes;
+    }
+
+    private static function presentationButton(\DOMElement $element): bool
+    {
+        return strtolower($element->tagName) === 'button' && in_array(strtolower($element->getAttribute('type')), ['', 'button'], true);
+    }
+
+    private static function localComponentAttributes(\DOMElement $element, \DOMElement $root, string $kind): array
+    {
+        $role = $element->getAttribute('data-uif-role');
+        $button = self::presentationButton($element);
+        $tag = strtolower($element->tagName);
+        if ($element === $root) {
+            $attributes = ['data-uif' => $kind];
+            if ($kind === 'tabs') {
+                $options = ['orientation' => ['horizontal','vertical'], 'activation' => ['automatic','manual']];
+            } else {
+                $attributes['data-bp-uif-content-target'] = '';
+                if ($element->hasAttribute('hidden')) $attributes['hidden'] = '';
+                $options = match ($kind) {
+                    'modal' => ['backdrop' => ['true','false'], 'keyboard' => ['true'], 'mode' => ['dismissible']],
+                    'drawer', 'offcanvas' => ['mode' => ['left','right','top','bottom']],
+                    'collapse' => ['state' => ['expanded','collapsed']],
+                    default => [],
+                };
+                if ($kind === 'modal') {
+                    if ($role === 'dialog') $attributes['data-uif-role'] = 'dialog';
+                    if ($root->getAttribute('data-uif-backdrop') === 'static' || $root->getAttribute('data-uif-keyboard') === 'false') {
+                        foreach ($root->getElementsByTagName('button') as $close) {
+                            if (self::presentationButton($close) && !$close->hasAttribute('data-uif-target') && !$close->hasAttribute('disabled')
+                                && $close->getAttribute('data-uif-action') === 'close' && self::insideLocalComponent($close, $root)) {
+                                $options['backdrop'][] = 'static';
+                                $options['keyboard'][] = 'false';
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            foreach ($options as $key => $allowed) {
+                $name = 'data-uif-' . $key;
+                $value = $element->getAttribute($name);
+                if (in_array($value, $allowed, true)) $attributes[$name] = $value;
+            }
+            return $attributes;
+        }
+
+        $allowedRole = match ($kind) {
+            'tabs' => ($button && $role === 'tab') || (in_array($tag, ['div','section','article','nav','ul','ol'], true) && in_array($role, ['tablist','tabpanel'], true)),
+            'modal' => in_array($tag, ['div','section','article'], true) && in_array($role, ['dialog','backdrop','modal-body'], true),
+            'drawer', 'offcanvas' => in_array($tag, ['div','section','header','footer'], true) && in_array($role, ['header','body','footer'], true),
+            'dropdown', 'popover' => ($button && $role === 'trigger') || (in_array($tag, ['div','section','ul','li','a','button'], true) && in_array($role, ['panel','item','separator'], true)),
+            default => false,
+        };
+        $attributes = $allowedRole ? ['data-uif-role' => $role] : [];
+        if ($allowedRole && in_array($role, ['panel','tabpanel'], true) && $element->hasAttribute('hidden')) $attributes['hidden'] = '';
+        $action = $element->getAttribute('data-uif-action');
+        if ($button && !$element->hasAttribute('data-uif-target') && in_array($action, self::LOCAL_ACTIONS[$kind] ?? [], true)) {
+            // Dropdown and popover triggers already have their own click handlers.
+            if (!($role === 'trigger' && in_array($kind, ['dropdown','popover'], true))) $attributes['data-uif-action'] = $action;
+        }
+        return $attributes;
+    }
+
+    private static function insideLocalComponent(\DOMElement $element, \DOMElement $root): bool
+    {
+        for ($parent = $element->parentNode; $parent instanceof \DOMElement && $parent !== $root; $parent = $parent->parentNode) {
+            if (in_array(strtolower($parent->tagName), self::DROP, true) || self::presentationRoot($parent) !== null || self::galleryRoot($parent)) return false;
+        }
+        return true;
     }
 
     private static function typedTextAttributes(\DOMElement $element): array
@@ -309,7 +415,10 @@ final class SafeHtml
 
     private static function presentationRoot(\DOMElement $element): ?string
     {
-        if (!in_array(strtolower($element->tagName), ['div', 'section', 'article'], true)) return null;
+        $tag = strtolower($element->tagName);
+        $kind = $element->getAttribute('data-uif');
+        if (in_array($tag, self::TABLE_VIEW_WRAPPERS, true) && ($kind === 'tabs' || isset(self::LOCAL_ACTIONS[$kind]))) return $kind;
+        if (!in_array($tag, ['div', 'section', 'article'], true)) return null;
         if (self::hasClass($element, 'uif-carousel') || $element->getAttribute('data-uif') === 'carousel') return 'carousel';
         if (self::hasClass($element, 'uif-accordion') || self::hasClass($element, 'component-accordion') || $element->getAttribute('data-uif') === 'accordion') return 'accordion';
         return null;

@@ -460,6 +460,19 @@ final class ThemeTemplateController
             AdminLayout::buttonLink('Back to templates', '/admin/theme-templates?theme=' . rawurlencode($theme), 'back', true) . AdminLayout::buttonLink('View site', '/', 'site', true)
         );
         $body .= '<p role="status" data-bp-save-status>' . $this->e($message) . '</p>';
+        if ($key === 'manifest') {
+            $body .= '<details class="bp-editor-assistance"><summary>Declare custom content attributes</summary>'
+                . '<p>Add this property to the existing JSON object. Each rule names its allowed HTML elements and a value type such as <code>enum</code>, <code>token</code>, <code>integer</code>, <code>boolean</code>, or <code>text</code>. Enum rules also list the allowed values.</p>'
+                . '<pre tabindex="0" role="region" aria-label="Theme attribute JSON example"><code>' . $this->e(<<<'JSON'
+"content_data_attributes": {
+  "data-theme-example-layout": {
+    "elements": ["section"],
+    "type": "enum",
+    "values": ["wide", "compact"]
+  }
+}
+JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>data-theme-example-layout="wide"</code> to a <code>&lt;section&gt;</code> in Body HTML source.</p></details>';
+        }
         $active = $this->activeTheme();
         if (str_starts_with($active, ThemeInstaller::DEPLOYMENT_PREFIX) && isset(ThemeDeployment::DRAFT_FILES[$key])) {
             $body .= '<p class="bp-field-help">Theme: ' . $this->e($theme) . ' (inactive). For live-site changes, open the signed theme draft.</p>' . AdminLayout::buttonLink('Edit signed theme draft', '/admin/theme-templates/edit/' . rawurlencode($active) . '/' . $key, 'code', true);
@@ -590,6 +603,18 @@ final class ThemeTemplateController
         }
 
         $validationError = $this->validateSource($source, (string)$template['type']);
+        if ($validationError === null && $key === 'manifest') {
+            $manifest = json_decode($source, true);
+            if (!is_array($manifest) || array_is_list($manifest)) {
+                $validationError = 'The theme manifest must be a JSON object.';
+            } elseif (array_key_exists('content_data_attributes', $manifest)) {
+                try {
+                    \Batoi\Press\Core\SafeHtml::normalizeThemeAttributes($manifest['content_data_attributes']);
+                } catch (RuntimeException $exception) {
+                    $validationError = $exception->getMessage();
+                }
+            }
+        }
         if ($validationError !== null) {
             return Response::html($this->layout('Theme Templates', '<p class="bp-error">' . $this->e($validationError) . '</p><p>' . AdminLayout::buttonLink('Back to editor', '/admin/theme-templates/edit/' . rawurlencode($theme) . '/' . rawurlencode($key), 'back', true) . '</p>'), 400);
         }

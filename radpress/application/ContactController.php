@@ -16,36 +16,61 @@ use RuntimeException;
 
 final class ContactController
 {
+    public const LIMITS = ['name' => 120, 'email' => 254, 'subject' => 160, 'message' => 10000];
+    private const SENT_MESSAGE = 'Thank you. Your message has been sent.';
+
     public function __construct(private readonly Config $config)
     {
     }
 
-    public function submit(Request $request): Response
+    public function submit(Request $request, ?\Closure $renderForm = null): Response
     {
-        $returnPath = $this->contactPath($request);
+        $pages = new PageRepository($this->config->paths(), new FileStore(), new HtmlContent());
+        $page = $pages->findBySlug($request->input('contact_page', 'contact') ?: 'contact');
+        if ($page !== null && (!PublicationState::isPublic($page) || ($page['template'] ?? '') !== 'contact')) $page = null;
+        $returnPath = $page === null ? '/contact'
+            : (($page['slug'] ?? '') === ($this->config->site()['homepage'] ?? 'home') ? '/' : $pages->publicPath($page));
+        $failure = function (array $errors, int $status, array $values = []) use ($page, $renderForm, $returnPath): Response {
+            $contact = ['errors' => $errors, 'values' => $values];
+            $response = $page !== null && $renderForm !== null
+                ? $renderForm($page, $contact, $status)
+                : $this->result($contact, $status, $returnPath);
+            return $response->withHeader('Cache-Control', 'private, no-store')->withHeader('Referrer-Policy', 'no-referrer');
+        };
+
         $ip = (string)($request->server['REMOTE_ADDR'] ?? 'unknown');
         $limiter = new RateLimiter($this->config->paths(), 5, 600);
         $key = 'contact:' . $ip;
         if (!$limiter->consume($key)) {
-            return $this->result('Too many contact attempts. Please wait and try again.', 429, $returnPath);
+            return $failure(['_form' => 'Too many contact attempts. Please wait and try again.'], 429);
         }
-        if ($request->input('website') !== '') {
-            return Response::redirect($returnPath . '?contact=sent');
+        $sent = static fn(): Response => Response::redirect($returnPath . '?contact=sent#bp-contact-feedback', 303)
+            ->withHeader('Cache-Control', 'private, no-store');
+        if ($this->posted($request, 'website') !== '') return $sent();
+
+        $values = $errors = [];
+        foreach (self::LIMITS as $field => $limit) {
+            $value = str_replace(["\r\n", "\r"], "\n", $this->posted($request, $field));
+            // Bound reflected values even when a client submits more than maxlength permits.
+            $values[$field] = substr($value, 0, 4 * $limit);
+            if (preg_match('/\A.{0,' . $limit . '}\z/su', $value) !== 1) {
+                $errors[$field] = ucfirst($field) . ' must be valid text of at most ' . number_format($limit) . ' characters.';
+            }
         }
-        $name = substr(trim($request->input('name')), 0, 120);
-        $email = substr(trim($request->input('email')), 0, 254);
-        $subject = substr(trim($request->input('subject')), 0, 160);
-        $message = trim($request->input('message'));
-        if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $message === '' || strlen($message) > 10000) {
-            return $this->result('Enter your name, a valid email address, and a message of no more than 10,000 characters.', 422, $returnPath);
-        }
+        if ($values['name'] === '') $errors['name'] = 'Enter your name.';
+        if (!isset($errors['email']) && !filter_var($values['email'], FILTER_VALIDATE_EMAIL)) $errors['email'] = 'Enter a valid email address.';
+        if ($values['message'] === '') $errors['message'] = 'Enter your message.';
+        if ($errors !== []) return $failure($errors, 422, $values);
+
         $integrations = $this->config->integrations();
-        if (!$this->verifyRecaptcha($request->input('g-recaptcha-response'), $ip, $integrations, 'contact')) {
-            return $this->result('Human verification failed. Please try again.', 422, $returnPath);
+        if (!$this->verifyRecaptcha($this->posted($request, 'g-recaptcha-response'), $ip, $integrations, 'contact')) {
+            return $failure(['_form' => 'Human verification failed. Please try again.'], 422, $values);
         }
         try {
-            (new MailerService($this->config->paths(), $integrations))->sendContact($name, $email, $subject !== '' ? $subject : 'Website contact from ' . $name, $message);
-        } catch (RuntimeException $exception) {
+            (new MailerService($this->config->paths(), $integrations))->sendContact(
+                $values['name'], $values['email'], $values['subject'] !== '' ? $values['subject'] : 'Website contact from ' . $values['name'], $values['message']
+            );
+        } catch (RuntimeException) {
             // Provider errors can contain private transport details. Record only
             // safe correlation metadata, never the exception, token or enquiry.
             try {
@@ -56,9 +81,9 @@ final class ContactController
             } catch (RuntimeException) {
                 // Logging failure must not expose the original provider error.
             }
-            return $this->result('We could not send your message. Please try again later. Reference: ' . $request->requestId, 503, $returnPath);
+            return $failure(['_form' => 'We could not send your message. Please try again later. Reference: ' . $request->requestId], 503, $values);
         }
-        return Response::redirect($returnPath . '?contact=sent');
+        return $sent();
     }
 
     public function verifyHuman(Request $request): bool
@@ -66,12 +91,11 @@ final class ContactController
         return $this->verifyRecaptcha($request->input('g-recaptcha-response'), (string)($request->server['REMOTE_ADDR'] ?? 'unknown'), $this->config->integrations(), 'form_submit');
     }
 
-    private function contactPath(Request $request): string
+    private function posted(Request $request, string $key): string
     {
-        $pages = new PageRepository($this->config->paths(), new FileStore(), new HtmlContent());
-        $page = $pages->findBySlug($request->input('contact_page', 'contact'));
-        if ($page === null || !PublicationState::isPublic($page) || ($page['template'] ?? '') !== 'contact') return '/contact';
-        return ($page['slug'] ?? '') === ($this->config->site()['homepage'] ?? 'home') ? '/' : $pages->publicPath($page);
+        $value = $request->post[$key] ?? '';
+        if (!is_string($value)) return '';
+        return preg_replace('/^\s+|\s+$/u', '', $value) ?? trim($value);
     }
 
     private function verifyRecaptcha(string $token, string $ip, array $config, string $action): bool
@@ -102,8 +126,37 @@ final class ContactController
         return Recaptcha::accepts($decoded, Recaptcha::version($config), $action, (string)($this->config->site()['base_url'] ?? ''));
     }
 
-    private function result(string $message, int $status, string $returnPath): Response
+    public static function feedback(array $contact): string
     {
-        return Response::html('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contact</title></head><body><main><h1>Contact</h1><p>' . htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><a href="' . htmlspecialchars(function_exists('bp_url') ? \bp_url($returnPath) : $returnPath, ENT_QUOTES, 'UTF-8') . '">Return to contact page</a></p></main></body></html>', $status);
+        $errors = $contact['errors'] ?? [];
+        $marker = 'id="bp-contact-feedback" data-bp-contact-feedback tabindex="-1" autofocus';
+        if ($errors === []) {
+            return ($contact['status'] ?? '') === 'sent' ? '<p class="bp-notice" role="status" ' . $marker . '>' . self::SENT_MESSAGE . '</p>' : '';
+        }
+        if (isset($errors['_form'])) return '<p class="bp-error" role="alert" ' . $marker . '>' . self::escape($errors['_form']) . '</p>';
+
+        $items = '';
+        foreach ($errors as $message) $items .= '<li>' . self::escape($message) . '</li>';
+        return '<div class="bp-error" role="alert" ' . $marker . '><p>Check the following fields and submit again.</p><ul>' . $items . '</ul></div>';
+    }
+
+    public static function withFeedback(string $html, array $contact): string
+    {
+        if (str_contains($html, 'data-bp-contact-feedback')) return $html;
+        $feedback = self::feedback($contact);
+        $legacy = '<p class="bp-notice" role="status">' . self::SENT_MESSAGE . '</p>';
+        return $feedback !== '' && str_contains($html, $legacy) ? str_replace($legacy, $feedback, $html) : $feedback . $html;
+    }
+
+    private static function escape(string $value): string
+    {
+        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    private function result(array $contact, int $status, string $returnPath): Response
+    {
+        $url = function_exists('bp_url') ? \bp_url($returnPath) : $returnPath;
+        return Response::html('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contact</title></head><body><main><h1>Contact</h1>'
+            . self::feedback($contact) . '<p><a href="' . self::escape($url) . '">Return to contact page</a></p></main></body></html>', $status);
     }
 }

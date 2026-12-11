@@ -69,6 +69,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- `4.10.2` adds independent archive layouts, improves Contact validation and confirmation, and preserves supported UIF tabs and overlay controls in saved HTML. See the [4.10.2 release notes](releases/v4.10.2.md).
+
 - `4.10.1` defaults new reCAPTCHA configurations to V3, improves the menu library, and exposes category filters in preserved archive layouts. See the [4.10.1 release notes](releases/v4.10.1.md).
 
 - `4.10.0` adds shared page and post blocks, configurable post category views, advanced widgets, and appearance controls. See the [4.10.0 release notes](releases/v4.10.0.md).

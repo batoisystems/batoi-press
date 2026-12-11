@@ -30,6 +30,9 @@ use Batoi\Press\Security\SecretStore;
 
 require dirname(__DIR__) . '/autoload.php';
 require dirname(__DIR__) . '/helpers/url.php';
+require dirname(__DIR__) . '/helpers/esc.php';
+$_SERVER['DOCUMENT_ROOT'] = '';
+$_SERVER['SCRIPT_NAME'] = '/testsite/index.php';
 
 $root = sys_get_temp_dir() . '/batoi-press-contact-' . bin2hex(random_bytes(4));
 try {
@@ -41,7 +44,7 @@ try {
     $invalid = $controller->submit(new Request('POST', '/contact/submit', [], ['name'=>'','email'=>'invalid','message'=>''], ['REMOTE_ADDR'=>'192.0.2.1']));
     assertContact($invalid->status() === 422, 'contact submissions should validate required fields and email addresses');
     $honeypot = $controller->submit(new Request('POST', '/contact/submit', [], ['website'=>'bot','name'=>'Bot','email'=>'bot@example.com','message'=>'Spam'], ['REMOTE_ADDR'=>'192.0.2.2']));
-    assertContact($honeypot->status() === 302 && str_contains((string)($honeypot->headers()['Location'] ?? ''), 'contact=sent'), 'honeypot submissions should be discarded without mail delivery');
+    assertContact($honeypot->status() === 303 && str_contains((string)($honeypot->headers()['Location'] ?? ''), 'contact=sent') && empty($GLOBALS['contact_mail_calls']), 'honeypot submissions should be discarded without mail delivery');
     $disabled = $controller->submit(new Request('POST', '/contact/submit', [], ['name'=>'Person','email'=>'person@example.com','message'=>'Hello'], ['REMOTE_ADDR'=>'192.0.2.3']));
     assertContact($disabled->status() === 503 && str_contains($disabled->content(), 'Reference:') && !str_contains($disabled->content(), 'delivery is disabled'), 'valid contact submissions should report a neutral correlated delivery failure');
     file_put_contents($root . '/radpress/config/integrations.json', json_encode(['mail_provider'=>'php_mail','mail_from'=>'site@example.com','mail_to'=>'owner@example.com']));
@@ -53,9 +56,41 @@ try {
     $request = new Request('POST', '/contact/submit', [], ['contact_page'=>'get-in-touch','name'=>'Person','email'=>'person@example.com','message'=>'Hello'], ['REMOTE_ADDR'=>'192.0.2.4']);
     for ($attempt = 0; $attempt < 5; $attempt++) {
         $sent = $controller->submit($request);
-        assertContact($sent->status() === 302 && str_contains($sent->headers()['Location'], '/company/get-in-touch?contact=sent'), 'successful submissions must return to the actual contact page');
+        assertContact($sent->status() === 303 && $sent->headers()['Location'] === '/testsite/company/get-in-touch?contact=sent#bp-contact-feedback', 'successful submissions must return to the actual contact page under the installation prefix');
     }
     assertContact($controller->submit($request)->status() === 429, 'successful deliveries must count toward the contact rate limit');
+
+    $files = new \Batoi\Press\Core\FileStore();
+    $themeRoot = $root . '/radpress/theme';
+    $files->writeJson($themeRoot . '/default/theme.json', ['name' => 'Contact theme', 'version' => '1.0.0', 'author' => 'Fixture']);
+    $files->write($themeRoot . '/default/layouts/base.php', '<main data-fixture-theme><?php echo $content; ?></main>');
+    $files->write($themeRoot . '/default/layouts/contact.php', '<?php require ' . var_export(dirname(__DIR__) . '/theme/default/layouts/contact.php', true) . ';');
+    $posts = new \Batoi\Press\Content\PostRepository($config->paths(), $files, new \Batoi\Press\Core\HtmlContent());
+    $router = new \Batoi\Press\Core\Router(new \Batoi\Press\Core\Theme($config->paths(), $config->site()), $pages, $posts, $config);
+    $submit = static fn(array $values, string $ip, array $query = []) => $router->dispatch(new Request('POST', '/contact/submit', $query, ['contact_page' => 'get-in-touch'] + $values, ['REMOTE_ADDR' => $ip]));
+    $initial = $router->dispatch(new Request('GET', '/company/get-in-touch', [], [], []))->content();
+    assertContact(str_contains($initial, 'name="email"') && str_contains($initial, 'action="/testsite/contact/submit"') && !str_contains($initial, 'aria-invalid="true"'), 'A Contact page can render the bundled form with a prefixed action and starts without errors.');
+    $mailCount = count($GLOBALS['contact_mail_calls']);
+    $formError = $submit(['name' => '<Visitor>', 'email' => 'bad', 'message' => ''], '192.0.2.5', ['message' => 'Query values cannot fill a missing field']);
+    assertContact($formError->status() === 422 && ($formError->headers()['Cache-Control'] ?? '') === 'private, no-store'
+        && str_contains($formError->content(), 'data-fixture-theme') && str_contains($formError->content(), 'value="&lt;Visitor&gt;"')
+        && str_contains($formError->content(), 'aria-describedby="bp-contact-error-email"') && str_contains($formError->content(), 'Enter your message.')
+        && count($GLOBALS['contact_mail_calls']) === $mailCount, 'Invalid input is returned escaped to the themed form and never reaches mail.');
+    $fields = ['name' => 'Visitor', 'email' => 'visitor@example.invalid', 'message' => str_repeat('文', 4000)];
+    $GLOBALS['contact_mail_result'] = false;
+    $failed = $submit($fields, '192.0.2.6');
+    unset($GLOBALS['contact_mail_result']);
+    assertContact($failed->status() === 503 && str_contains($failed->content(), 'We could not send your message') && str_contains($failed->content(), $fields['message'])
+        && !str_contains($failed->content(), 'Thank you. Your message has been sent.'), 'Rejection retains the multilingual message and shows a retryable error.');
+    $sent = $submit($fields, '192.0.2.6');
+    $confirmation = $router->dispatch(new Request('GET', '/company/get-in-touch', ['contact' => 'sent'], [], []));
+    assertContact($sent->status() === 303 && substr_count($confirmation->content(), 'Thank you. Your message has been sent.') === 1
+        && str_contains($confirmation->content(), 'id="bp-contact-feedback"') && ($confirmation->headers()['Cache-Control'] ?? '') === 'private, no-store'
+        && count($GLOBALS['contact_mail_calls']) === $mailCount + 2, 'Retry delivers once, redirects with a single confirmation, and GET does not send again.');
+    $legacy = '<p class="bp-notice" role="status">Thank you. Your message has been sent.</p><form>Preserved layout</form>';
+    $legacyNotice = ContactController::withFeedback($legacy, ['status' => 'sent']);
+    assertContact(substr_count($legacyNotice, 'Thank you. Your message has been sent.') === 1 && str_contains($legacyNotice, 'id="bp-contact-feedback"')
+        && str_contains($legacyNotice, '<form>Preserved layout</form>'), 'Preserved templates receive confirmation without a duplicate legacy notice.');
 
     $GLOBALS['contact_mail_calls'] = [];
     $GLOBALS['contact_mailgun_calls'] = [];

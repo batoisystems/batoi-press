@@ -99,7 +99,7 @@ final class Router
         }
 
         if ($request->path === '/contact/submit' && $request->method === 'POST') {
-            return (new ContactController($this->config))->submit($request);
+            return (new ContactController($this->config))->submit($request, $this->renderPage(...));
         }
 
         if (str_starts_with($request->path, '/media/')) {
@@ -227,14 +227,22 @@ final class Router
         }
 
         return $page !== null && PublicationState::isPublic($page)
-            ? $this->theme->render($this->theme->pageLayout((string)($page['template'] ?? 'page')), $this->pageData($page) + [
-                'canonicalPath' => ($page['slug'] ?? '') === $homepage ? '/' : $this->pages->publicPath($page),
-                'isHomepage' => ($page['slug'] ?? '') === $homepage,
-            ])
+            ? $this->renderPage($page, ($page['template'] ?? '') === 'contact' && ($request->query['contact'] ?? '') === 'sent'
+                ? ['status' => 'sent'] : [])
             : $this->notFound();
     }
 
-    private function pageData(array $page): array
+    private function renderPage(array $page, array $contact = [], int $status = 200): Response
+    {
+        $isHomepage = ($page['slug'] ?? '') === Slug::normalize((string)($this->config->site()['homepage'] ?? 'home'));
+        $response = $this->theme->render($this->theme->pageLayout((string)($page['template'] ?? 'page')), $this->pageData($page, $contact) + [
+            'canonicalPath' => $isHomepage ? '/' : $this->pages->publicPath($page),
+            'isHomepage' => $isHomepage,
+        ], $status);
+        return $contact !== [] ? $response->withHeader('Cache-Control', 'private, no-store') : $response;
+    }
+
+    private function pageData(array $page, array $contact = []): array
     {
         $limit = max(1, min(12, (int)($page['latest_posts_limit'] ?? 3)));
         $integrations = $this->config->integrations();
@@ -248,8 +256,8 @@ final class Router
             'title' => (string)($page['title'] ?? ''),
             'postUrls' => $this->posts->publicPaths($publishedPosts),
             'latestPosts' => $showLatest ? array_slice($publishedPosts, 0, $limit) : [],
-            'contact' => [
-                'status' => (string)($_GET['contact'] ?? ''),
+            'contact' => $contact + [
+                'status' => '',
                 'recaptcha_site_key' => (string)($integrations['recaptcha_site_key'] ?? ''),
                 'recaptcha_version' => Recaptcha::version($integrations),
             ],
@@ -386,6 +394,10 @@ final class Router
 
         if ($request->path === '/admin/posts') {
             return (new PostController($this->config, $this->pages, $this->posts, $csrf, $audit, $user))->index();
+        }
+
+        if ($request->path === '/admin/posts/archive-layouts' && in_array($request->method, ['GET', 'POST'], true)) {
+            return (new SettingsController($this->config, $files, $csrf, $audit, $user))->archiveLayouts($request, $this->posts);
         }
 
         if ($request->path === '/admin/posts/new') {

@@ -3,7 +3,12 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Admin;
 
+use Batoi\Press\Application\ContentRevision;
 use Batoi\Press\Application\Recaptcha;
+use Batoi\Press\Content\MenuConflictException;
+use Batoi\Press\Content\PostRepository;
+use Batoi\Press\Content\PublicationState;
+use Batoi\Press\Content\WebsiteDocumentStore;
 use Batoi\Press\Core\Appearance;
 use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\HtmlContent;
@@ -12,6 +17,7 @@ use Batoi\Press\Core\Config;
 use Batoi\Press\Core\DateFormat;
 use Batoi\Press\Core\LocalFontManager;
 use Batoi\Press\Core\FileStore;
+use Batoi\Press\Core\PostCategoryView;
 use Batoi\Press\Core\Request;
 use Batoi\Press\Core\Response;
 use Batoi\Press\Security\Csrf;
@@ -32,6 +38,96 @@ final class SettingsController
     public function edit(): Response
     {
         return Response::html($this->layout('Settings', $this->form($this->config->site(), $this->config->editor(), '', $this->config->integrations())));
+    }
+
+    public function archiveLayouts(Request $request, PostRepository $posts): Response
+    {
+        $path = '/admin/posts/archive-layouts';
+        $archive = $request->input('archive', '/blog');
+        $site = $this->config->site();
+        $layouts = (array)($site['post_archive_layouts'] ?? []);
+        $groups = $public = [];
+        $postsByType = [];
+        foreach ($posts->metadata() as $post) {
+            $type = $post['post_type'] ?? 'blog';
+            if (is_string($type) && ($post['status'] ?? '') !== 'trashed') $postsByType[$type][] = $post;
+        }
+        foreach ($posts->types() as $type) {
+            $prefix = '/' . $type;
+            $items = $postsByType[$type] ?? [];
+            $groups[$prefix] = [$prefix => 'All posts'];
+            $public[$prefix] = true;
+            foreach (PostCategoryView::categories($items) as $category) {
+                $groups[$prefix][PostCategoryView::url($prefix, $category)] = $category;
+            }
+            foreach (PostCategoryView::categories(array_filter($items, [PublicationState::class, 'isPublic'])) as $category) {
+                $public[PostCategoryView::url($prefix, $category)] = true;
+            }
+        }
+        $prefix = explode('?', $archive, 2)[0];
+        if (!isset($groups[$prefix][$archive])) {
+            return Response::html(AdminLayout::message('Archive layouts', 'Select an available archive or category.', true), 404);
+        }
+
+        if ($request->method === 'POST') {
+            if (!$this->csrf->validate($request->input('csrf_token'))) {
+                return Response::html(AdminLayout::message('Archive layouts', 'Security token expired.', true), 400);
+            }
+            $revision = $request->input('expected_revision');
+            if (!hash_equals(ContentRevision::for($site), $revision)) {
+                return Response::html(AdminLayout::message('Archive layouts', 'Site settings changed. Reload before saving.', true), 409);
+            }
+            $layout = $request->input('layout', 'invalid');
+            if ($layout === '') unset($layouts[$archive]);
+            elseif (isset(PostCategoryView::ARCHIVE_LAYOUTS[$layout])) $layouts[$archive] = $layout;
+            else return Response::html(AdminLayout::message('Archive layouts', 'Select a supported layout.', true), 422);
+
+            $site['post_archive_layouts'] = $layouts;
+            try {
+                (new WebsiteDocumentStore($this->config->paths(), $this->files))->commit('site', $site, $revision);
+            } catch (MenuConflictException) {
+                return Response::html(AdminLayout::message('Archive layouts', 'Site settings changed. Reload before saving.', true), 409);
+            } catch (RuntimeException) {
+                return Response::html(AdminLayout::message('Archive layouts', 'Could not save the archive layout.', true), 500);
+            }
+            $this->audit->record((string)($this->user['username'] ?? 'admin'), 'settings.archive_layout.updated', $archive, (string)($request->server['REMOTE_ADDR'] ?? ''));
+            return Response::redirect($path . '?archive=' . rawurlencode($archive) . '&saved=1');
+        }
+
+        $body = AdminLayout::pageHeader('Archive layouts', 'Choose how visitors see each post archive and category.',
+            AdminLayout::buttonLink('Back to Posts', '/admin/posts', 'back', true));
+        if ($request->input('saved') === '1') $body .= '<p class="bp-notice" role="status">Archive layout saved.</p>';
+        $options = '';
+        foreach ($groups as $group => $scopes) {
+            $options .= '<optgroup label="' . $this->e($group) . '">';
+            foreach ($scopes as $scope => $label) {
+                $options .= '<option value="' . $this->e($scope) . '"' . ($scope === $archive ? ' selected' : '') . '>'
+                    . $this->e($group . ' · ' . $label) . '</option>';
+            }
+            $options .= '</optgroup>';
+        }
+        $body .= AdminLayout::section('Archive or category', '<form class="bp-filter-form bp-filter-form-compact" method="get" action="' . $path . '">'
+            . '<div class="bp-filter-field"><label for="bp-archive-scope">Public listing</label><select id="bp-archive-scope" name="archive">' . $options . '</select></div>'
+            . AdminLayout::submitButton('Choose listing', 'check', 'class="bp-button bp-button-secondary"') . '</form>');
+
+        $parentLayout = PostCategoryView::archiveOverride($site, $prefix, '');
+        $inherit = 'Theme default';
+        if ($archive !== $prefix) {
+            $inherit = $parentLayout === null ? 'Category default' : 'Use archive layout (' . PostCategoryView::ARCHIVE_LAYOUTS[$parentLayout] . ')';
+        }
+        $selected = $layouts[$archive] ?? '';
+        $options = '<option value="">' . $this->e($inherit) . '</option>';
+        foreach (PostCategoryView::ARCHIVE_LAYOUTS as $layout => $label) {
+            $options .= '<option value="' . $layout . '"' . ($selected === $layout ? ' selected' : '') . '>' . $label . '</option>';
+        }
+        $actions = isset($public[$archive]) ? AdminLayout::buttonLink('View public listing', $archive, 'site', true, newTab: true) : '';
+        $body .= AdminLayout::section('Layout for ' . $prefix . ' · ' . $groups[$prefix][$archive], '<form class="bp-form" method="post" action="' . $path . '">'
+            . $this->csrf->field() . '<input type="hidden" name="archive" value="' . $this->e($archive) . '">'
+            . '<input type="hidden" name="expected_revision" value="' . $this->e(ContentRevision::for($site)) . '">'
+            . '<div class="bp-form-grid"><label>Layout <select name="layout" aria-describedby="bp-archive-layout-help">' . $options . '</select></label></div>'
+            . '<p class="bp-field-help" id="bp-archive-layout-help">An explicit layout uses Press’s archive template inside your active theme. Categories inherit the archive layout until you choose their own.</p>'
+            . '<div class="bp-form-actions">' . $actions . AdminLayout::submitButton('Save layout', 'save') . '</div></form>');
+        return Response::html($this->layout('Archive layouts', $body));
     }
 
     private function form(array $site, array $editor, string $error = '', ?array $integrations = null): string
@@ -60,7 +156,7 @@ final class SettingsController
             . ($searchEnabled ? '<p>' . AdminLayout::buttonLink('Open website search', \bp_url('/search'), 'site', true, newTab: true) . '</p>' : ''));
         $body .= $this->section('Localization', 'Choose the timezone and display formats used for site dates and times.', '<div class="bp-form-grid">' . $this->input('Locale', 'locale', (string)($site['locale'] ?? 'en')) . $this->timezoneSelect((string)($site['timezone'] ?? 'UTC')) . '</div>' . $this->dateFormatFields($site));
         $body .= $this->section('Posts', 'Control the public blog listing without changing individual posts.', '<div class="bp-form-grid"><label>Posts per page <input type="number" name="posts_per_page" min="1" max="48" value="' . $this->e((string)max(1, min(48, (int)($site['posts_per_page'] ?? 12)))) . '" required><span class="bp-field-help">The blog adds Previous and Next navigation when more posts are available.</span></label></div>');
-        $body .= '<div id="post-category-views">' . $this->section('Post category pages', 'Set how public category results appear. Visitors can choose a category on the post archive.', $this->categoryViewFields($site)) . '</div>';
+        $body .= '<div id="post-category-views">' . $this->section('Post category pages', 'Set the default layout and metadata for public category results.', $this->categoryViewFields($site)) . '</div>';
         $body .= $this->section('Archive widgets', 'Choose a configured widget independently for each post archive.', $this->archiveWidgetFields($site));
         $commentsEnabled = ($site['comments_enabled'] ?? false) === true;
         $body .= $this->section('Post comments', 'Visitors can comment on public posts. Each comment needs approval before it appears.',

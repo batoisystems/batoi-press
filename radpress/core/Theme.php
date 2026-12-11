@@ -18,11 +18,21 @@ final class Theme
         $slug = $manager->activeSlug($this->site);
         $isSearchResults = $layout === 'search' && isset($data['search']);
         $layoutFile = $this->paths->themePath($slug . '/layouts/' . $layout . '.php');
+        $archiveOverride = null;
+        if (in_array($layout, ['blog', 'category'], true) && isset($data['archivePath'])) {
+            $archiveOverride = PostCategoryView::archiveOverride($this->site, $data['archivePath'], $data['category'] ?? '');
+            if ($archiveOverride !== null) {
+                $layoutFile = $this->paths->themePath('default/layouts/blog.php');
+            }
+        }
         if ($isSearchResults && !is_file($layoutFile)) {
             $layoutFile = $this->paths->themePath('default/layouts/search.php');
         }
         if ($layout === 'category' && !is_file($layoutFile)) {
             $layoutFile = $this->paths->themePath('default/layouts/blog.php');
+        }
+        if ($layout === 'contact' && !is_file($layoutFile)) {
+            $layoutFile = $this->paths->themePath('default/layouts/contact.php');
         }
         if (!is_file($layoutFile)) {
             $layoutFile = $this->paths->themePath($slug . '/layouts/404.php');
@@ -70,8 +80,10 @@ final class Theme
             if ($layout === 'post' && isset($data['discussionHtml'])) {
                 $content .= $data['discussionHtml'];
             }
-            if ($layout === 'contact' && $status === 200 && isset($data['contact'])) {
+            if (($layout === 'contact' || ($data['page']['template'] ?? '') === 'contact') && isset($data['contact'])
+                && ($status === 200 || !empty($data['contact']['errors']))) {
                 $content = \Batoi\Press\Application\Recaptcha::upgradeBundledContactMarkup($content, $data['contact']);
+                $content = \Batoi\Press\Application\ContactController::withFeedback($content, $data['contact']);
             }
             $mediaSettings = isset($data['page']) ? (array)$data['page'] + ['lazy_images' => true] : [];
             $content = (new MediaPerformance($this->paths))->markup($content, $mediaSettings, $localizedAssets,
@@ -126,13 +138,14 @@ final class Theme
         }
         $body = $themeBody . $libraries->tags('body', $localizedAssets);
         $asset = static fn(string $path): string => htmlspecialchars($localizedAssets && function_exists('bp_url') ? \bp_url($path) : $path, ENT_QUOTES, 'UTF-8');
-        if (str_contains($html, 'data-bp-widget-uif')) {
+        if (str_contains($html, 'data-bp-widget-uif') || str_contains($content, 'data-uif="tabs"')
+            || str_contains($content, 'data-bp-uif-content-target')) {
             if (!str_contains($html . $head, '/assets/uif/uif.css')) $head .= '<link rel="stylesheet" href="' . $asset('/assets/uif/uif.css') . '">';
             if (!str_contains($html . $head . $body, '/assets/uif/uif.iife.js')) $body .= '<script src="' . $asset('/assets/uif/uif.iife.js') . '" defer></script>';
             if (!str_contains($html . $head . $body, '/assets/uif/uif.js')) $body .= '<script src="' . $asset('/assets/uif/uif.js') . '" defer></script>';
         }
         if (str_contains($html, 'data-bp-countdown')) $body .= '<script src="' . $asset('/assets/js/countdown.js') . '" defer></script>';
-        if (str_contains($html, 'bp-widget-') || str_contains($html, 'bp-category-filter')) {
+        if ($archiveOverride !== null || str_contains($html, 'bp-widget-') || str_contains($html, 'bp-category-filter')) {
             $head .= '<link rel="stylesheet" href="' . $asset('/assets/css/structured-content.css') . '">';
         }
         $integrationsPath = $this->paths->configPath('integrations.json');
@@ -180,6 +193,8 @@ final class Theme
     {
         $manager = new ThemeManager($this->paths);
         $slug = $manager->activeSlug($this->site);
-        return $manager->resolvePageLayout($slug, $template);
+        $layout = $manager->resolvePageLayout($slug, $template);
+        if ($template === 'contact' && $layout === 'page' && ($manager->pageTemplates($slug)['contact']['layout'] ?? '') !== 'page') return 'contact';
+        return $layout;
     }
 }

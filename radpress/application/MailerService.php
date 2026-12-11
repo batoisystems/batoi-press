@@ -21,6 +21,9 @@ final class MailerService
         if ($provider === 'disabled') {
             throw new RuntimeException('Contact email delivery is disabled.');
         }
+        if ($provider === 'php_mail' && !function_exists(__NAMESPACE__ . '\\mail') && !function_exists('mail')) {
+            throw new RuntimeException('Server mail is unavailable on this host.');
+        }
         $from = trim((string)($this->config['mail_from'] ?? ''));
         $to = trim((string)($this->config['mail_to'] ?? ''));
         if (!filter_var($from, FILTER_VALIDATE_EMAIL) || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
