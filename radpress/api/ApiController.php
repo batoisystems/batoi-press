@@ -6,6 +6,8 @@ namespace Batoi\Press\Api;
 use Batoi\Press\Application\ContentMutationException;
 use Batoi\Press\Application\ActivityReadService;
 use Batoi\Press\Application\ContentMutationService;
+use Batoi\Press\Application\HealthIdentity;
+use Batoi\Press\Application\HealthReports;
 use Batoi\Press\Application\IdempotencyStore;
 use Batoi\Press\Application\SiteReadService;
 use Batoi\Press\Content\PageRepository;
@@ -17,6 +19,7 @@ use Batoi\Press\Core\Request;
 use Batoi\Press\Core\Response;
 use Batoi\Press\Security\MachineAccessException;
 use Batoi\Press\Security\MachineAuthenticator;
+use Batoi\Press\Security\AccessTokenRepository;
 
 final class ApiController
 {
@@ -36,23 +39,42 @@ final class ApiController
 
     public function handle(Request $request): Response
     {
-        $requestId = $this->requestId($request);
+        $health = HealthReports::isRoute($request->path);
+        $requestId = $health ? $request->requestId : $this->requestId($request);
+        if ($health && ($https = strtolower((string)($request->server['HTTPS'] ?? ''))) !== 'on' && $https !== '1') {
+            $this->auditHealth($request, $requestId, 400);
+            return $this->error('https_required', 'Use the installation HTTPS endpoint.', 400, $requestId);
+        }
         $requiredScope = $this->requiredScope($request);
         if ($requiredScope === null) {
-            return $this->error('method_not_allowed', 'This method is not available for the requested API route.', 405, $requestId, ['Allow' => 'GET, POST, PATCH']);
+            if ($health) $this->auditHealth($request, $requestId, 405);
+            return $this->error('method_not_allowed', 'This method is not available for the requested API route.', 405, $requestId, ['Allow' => $health ? 'GET' : 'GET, POST, PATCH']);
         }
         try {
-            $access = (new MachineAuthenticator($this->config))->authorize($request, $requiredScope === 'media:read' ? [] : [$requiredScope], false, $requiredScope === 'media:read' ? ['media:read', 'content:read'] : []);
+            $access = (new MachineAuthenticator($this->config))->authorize(
+                $request,
+                $requiredScope === 'media:read' ? [] : [$requiredScope],
+                anyScopes: $requiredScope === 'media:read' ? ['media:read', 'content:read'] : [],
+                allowOAuth: !$health
+            );
         } catch (MachineAccessException $exception) {
+            if ($health) $this->auditHealth($request, $requestId, $exception->status());
             return $this->error($exception->errorCode(), $exception->getMessage(), $exception->status(), $requestId, $exception->headers());
         }
 
         try {
             $response = $this->route($request, $requestId, $access);
+            if ($health && $response->status() === 200) {
+                (new AccessTokenRepository($this->config->paths()))->markHealthRead($access);
+            }
         } catch (ContentMutationException $exception) {
             $response = $this->error($exception->errorCode(), $exception->getMessage(), $exception->httpStatus(), $requestId, [], $exception->details());
         } catch (\Throwable $exception) {
-            $response = $this->error('operation_failed', 'The operation could not be completed. Check proposal status before retrying a mutation.', 500, $requestId);
+            $response = $this->error('operation_failed', $health ? 'The installation health report could not be read.' : 'The operation could not be completed. Check proposal status before retrying a mutation.', 500, $requestId);
+        }
+        if ($health) {
+            $this->auditHealth($request, $requestId, $response->status(), (string)$access['id']);
+            return $response;
         }
         $this->audit->record(
             'token:' . (string)($access['id'] ?? 'unknown'),
@@ -65,13 +87,36 @@ final class ApiController
         return $response;
     }
 
+    private function auditHealth(Request $request, string $requestId, int $status, string $id = ''): void
+    {
+        $this->audit->record($id === '' ? 'anonymous' : 'token:' . $id, 'machine.api.health',
+            $request->path, '', $status < 400 ? 'success' : 'failed', ['request_id' => $requestId, 'status' => $status]);
+    }
+
     private function route(Request $request, string $requestId, array $access): Response
     {
         if ($request->method !== 'GET') {
             return $this->mutate($request, $requestId, $access);
         }
+        if (HealthReports::isRoute($request->path)) {
+            $base = HealthIdentity::base($this->config->site());
+            if ($base === null || strtolower((string)parse_url($base, PHP_URL_SCHEME)) !== 'https') {
+                return $this->error('reporting_unavailable', 'Configure a valid HTTPS Base URL in Press Admin.', 503, $requestId);
+            }
+            $host = strtolower((string)parse_url($base, PHP_URL_HOST));
+            $port = parse_url($base, PHP_URL_PORT);
+            $requestHost = strtolower($request->header('Host'));
+            $authority = $host . ($port === null || $port === 443 ? '' : ':' . $port);
+            if ($requestHost !== '' && ($authority !== $requestHost && !(($port === null || $port === 443) && $host . ':443' === $requestHost))) {
+                return $this->error('installation_host_mismatch', 'Use the configured installation hostname.', 421, $requestId);
+            }
+            $reports = new HealthReports($this->config);
+            return $this->success($request->path === HealthReports::SUMMARY ? $reports->summary() : $reports->findings($request->query), $requestId);
+        }
         if ($request->path === '/api/v2') {
-            return $this->success($this->reads->discovery() + [
+            $discovery = $this->reads->discovery();
+            $discovery['capabilities'][] = 'health_read';
+            return $this->success($discovery + [
                 'links' => [
                     'site' => '/api/v2/site',
                     'pages' => '/api/v2/pages',
@@ -79,6 +124,8 @@ final class ApiController
                     'taxonomies' => '/api/v2/taxonomies',
                     'media' => '/api/v2/media',
                     'content_health' => '/api/v2/content-health',
+                    'health' => HealthReports::SUMMARY,
+                    'health_findings' => HealthReports::FINDINGS,
                     'menus' => '/api/v2/menus',
                     'activity' => '/api/v2/activity',
                     'widgets' => '/api/v2/widgets',
@@ -236,6 +283,7 @@ final class ApiController
 
     private function requiredScope(Request $request): ?string
     {
+        if (HealthReports::isRoute($request->path)) return $request->method === 'GET' ? 'health:read' : null;
         if ($request->path === '/api/v2/theme-kit/validate') return $request->method === 'POST' ? 'theme:read' : null;
         if ($request->path === '/api/v2/theme-drafts') return $request->method === 'POST' ? 'theme:write' : null;
         if ($request->path === '/api/v2/theme-kit' || preg_match('#^/api/v2/theme-drafts/theme_[a-f0-9]{32}$#D',$request->path)) return $request->method === 'GET' ? 'theme:read' : null;

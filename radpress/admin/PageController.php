@@ -212,6 +212,7 @@ final class PageController
         $isEdit = $page !== null;
         $source = $page;
         $originalSlug = (string)($source['slug'] ?? '');
+        $health = HealthEditor::fields($this->config, 'page', $source);
         $baseRevision = $source === null ? '' : ContentRevision::for($source);
         $recovered = is_string($_GET['recovery'] ?? null) && $_GET['recovery'] !== '';
         $recovery = $recovered ? (new \Batoi\Press\Application\EditorRecovery($this->config,$this->user))->forEditor('page',$originalSlug,$_GET['recovery']) : null;
@@ -272,9 +273,10 @@ final class PageController
             $pageAssets .= '<label>' . $label . '<select name="' . $field . '"><option value="0">Disabled</option><option value="1"' . ($enabled ? ' selected' : '') . '>Enabled</option></select></label>';
         }
         $pageAssets .= '<label>Hero priority <select name="hero_priority"><option value="auto">Automatic</option><option value="high"' . (($page['hero_priority'] ?? '') === 'high' ? ' selected' : '') . '>High</option></select></label></div></details>';
-        $content = '<div class="bp-form-grid">' . $this->input('Title', 'title', (string)($page['title'] ?? ''), true, 'data-bp-slug-source') . $this->input('Slug', 'slug', $slug, true, 'data-bp-slug-target') . $modeSwitch . $editor . $pageAssets . '</div>';
+        $content = '<div class="bp-form-grid">' . $this->input('Title', 'title', (string)($page['title'] ?? ''), true, 'data-bp-slug-source') . $this->input('Slug', 'slug', $slug, true, 'data-bp-slug-target') . $modeSwitch . $editor . $pageAssets . $health['body'] . '</div>';
         $publishing = $this->select((string)($page['status'] ?? 'draft')) . $this->workflowFields($page) . $this->parentSelect($requestedParent, $slug) . $this->templateSelect((string)($page['template'] ?? 'page')) . $this->latestPostsFields($page) . $this->workflowHistory($page) . $this->metaList($page);
         $seo = $this->input('SEO Title', 'seo_title', (string)($page['seo_title'] ?? ''), false) . '<label>SEO Description <textarea name="seo_description">' . $this->e((string)($page['seo_description'] ?? '')) . '</textarea><span class="bp-field-help">Short page summary for search snippets and social previews.</span></label>';
+        $seo .= $health['seo'];
         $seo .= '<details><summary>Social sharing metadata</summary><p>Leave blank to use page defaults. Images and OG URL require absolute HTTPS URLs. Twitter card accepts summary or summary_large_image.</p>';
         foreach (\Batoi\Press\Core\SocialMetadata::FIELDS as $field) {
             $seo .= $this->input(strtoupper(str_replace('_', ' ', $field)), $field, (string)($page[$field] ?? ''), false);

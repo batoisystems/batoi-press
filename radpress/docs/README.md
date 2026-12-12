@@ -9,7 +9,7 @@
 | Merchant | [Commerce development guide](commerce.md) | [Product/order schemas](schemas/product.schema.json), Stripe sandbox acceptance and backup requirements |
 | Theme creator or AI user | [UIF theme workflow](theme-development.md#portable-uif-theme-generation) | [Starter JSON](examples/uif-theme-starter.json), [schema](schemas/uif-theme.schema.json), Admin → Themes → Create UIF theme |
 | Plugin developer | [Plugin SDK](plugins.md#developer-starter-workflow) | [Developer tool](examples/plugin-tool.php), [schema](schemas/plugin.schema.json), package trust and recovery |
-| Integrator | [API and MCP](machine-interfaces.md) | [UIF/AIF](uif-aif.md), [security](security.md) |
+| Integrator | [API and MCP](machine-interfaces.md) | [UIF/AIF](uif-aif.md), [security](security.md), [Studio health reporting](studio-health.md) |
 | Operator | [Installation](installation.md) | [Update recovery](update-recovery.md), [security](security.md), [releases](releases/v4.1.0.md) |
 
 ## Versions and evidence

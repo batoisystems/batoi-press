@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Core;
 
+use Batoi\Press\Application\HealthReports;
 use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
 use Batoi\Press\Content\ProductRepository;
@@ -24,12 +25,13 @@ final class App
         $site = $config->site();
         $redirect = PublicDelivery::canonicalHost($request, (string)($site['base_url'] ?? ''));
         if ($redirect !== null) return SecurityHeaders::apply($redirect, $request, $config)->withHeader('X-Request-ID', $request->requestId);
-        if (!str_starts_with($request->path, '/admin')) {
+        $healthReport = HealthReports::isRoute($request->path);
+        if (!$healthReport && !str_starts_with($request->path, '/admin')) {
             try { $GLOBALS['bp_plugin_context'] = (new PluginManager($config->paths()))->boot(); }
             catch (\RuntimeException) { return SecurityHeaders::apply(Response::html('An optional extension is unavailable. Please try again later.', 503), $request, $config); }
         }
         $maintenance = new MaintenanceMode($config->paths());
-        if ($maintenance->active() && !str_starts_with($request->path, '/admin')) {
+        if (!$healthReport && $maintenance->active() && !str_starts_with($request->path, '/admin')) {
             return SecurityHeaders::apply($maintenance->response(), $request, $config);
         }
 
@@ -41,7 +43,7 @@ final class App
         $posts = new PostRepository($config->paths(), $files, $html);
         $products = new ProductRepository($config->paths(), $files, $html);
 
-        $manualMaintenance = !empty($site['maintenance_enabled']) && !str_starts_with($request->path, '/admin');
+        $manualMaintenance = !$healthReport && !empty($site['maintenance_enabled']) && !str_starts_with($request->path, '/admin');
         $assetRequest = preg_match('#^/(?:assets|theme-assets|media)/#', $request->path) === 1;
         $adminPreview = false;
         if ($manualMaintenance && !$assetRequest) {

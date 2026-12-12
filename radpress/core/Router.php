@@ -198,7 +198,7 @@ final class Router
             return $this->admin($request);
         }
 
-        $homepage = Slug::normalize((string)($this->config->site()['homepage'] ?? 'home'));
+        $homepage = self::homepageSlug($this->config->site());
         $page = $request->path === '/'
             ? $this->pages->findBySlug($homepage)
             : $this->pages->findByPath($request->path);
@@ -232,9 +232,30 @@ final class Router
             : $this->notFound();
     }
 
+    public static function homepageSlug(array $site): string
+    {
+        return Slug::normalize((string)($site['homepage'] ?? 'home'));
+    }
+
+    /** Routes dispatched before the general page resolver. */
+    public static function shadowsPage(string $path, array $postTypes): bool
+    {
+        if ($path === '/') return false;
+        $prefix = explode('/', ltrim($path, '/'), 2)[0];
+        return in_array($prefix, $postTypes, true)
+            || in_array($path, ['/sitemap.xml', '/robots.txt', '/feed.xml', '/shop', '/mcp',
+                '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/api/v2', '/commerce'], true)
+            || preg_match('#^/(?:api/v2/|commerce/|media/|assets/|theme-assets/|product/|admin|forms/[a-z][a-z0-9-]{0,63}$)#D', $path) === 1;
+    }
+
+    public static function reservedPostPrefix(string $prefix): bool
+    {
+        return in_array($prefix, ['commerce', 'media', 'assets', 'theme-assets'], true);
+    }
+
     private function renderPage(array $page, array $contact = [], int $status = 200): Response
     {
-        $isHomepage = ($page['slug'] ?? '') === Slug::normalize((string)($this->config->site()['homepage'] ?? 'home'));
+        $isHomepage = ($page['slug'] ?? '') === self::homepageSlug($this->config->site());
         $response = $this->theme->render($this->theme->pageLayout((string)($page['template'] ?? 'page')), $this->pageData($page, $contact) + [
             'canonicalPath' => $isHomepage ? '/' : $this->pages->publicPath($page),
             'isHomepage' => $isHomepage,
@@ -550,8 +571,11 @@ final class Router
             return (new ThemeTemplateController($this->config, $files, $csrf, $audit, $user))->preview(rawurldecode(substr($request->path, 22)), $request->input('layout'));
         }
 
-        if ($request->path === '/admin/health' && $request->method === 'GET') {
-            return (new \Batoi\Press\Admin\HealthController($this->config, $user))->index();
+        if (in_array($request->path, ['/admin/health', '/admin/health/refresh'], true)) {
+            $health = new \Batoi\Press\Admin\HealthController($this->config, $user);
+            if ($request->path === '/admin/health' && $request->method === 'GET') return $health->index($request, $csrf);
+            if ($request->path === '/admin/health/refresh' && $request->method === 'POST') return $health->refresh($request, $csrf);
+            return Response::html('Method not allowed.', 405)->withHeader('Allow', $request->path === '/admin/health' ? 'GET' : 'POST');
         }
 
         if ($request->path === '/admin/theme-templates') {

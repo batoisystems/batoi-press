@@ -1,0 +1,658 @@
+{
+  "complete_summary": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-01"
+    },
+    "body": {
+      "request_id": "example-01",
+      "data": {
+        "schema_version": 1,
+        "rule_version": 1,
+        "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
+        "base_url": "https://example.org/press",
+        "press_version": "4.11.0",
+        "theme_id": "default",
+        "capabilities": {
+          "findings_path": "/press/api/v2/health/findings",
+          "max_limit": 100,
+          "types": [
+            "site",
+            "page",
+            "post"
+          ],
+          "severities": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "codes": [
+            "missing_seo_description",
+            "missing_image_alt",
+            "title_missing",
+            "title_duplicate",
+            "title_multiple",
+            "description_missing",
+            "canonical_missing",
+            "canonical_conflict",
+            "h1_missing",
+            "h1_multiple",
+            "h2_missing",
+            "main_missing",
+            "json_ld_missing",
+            "json_ld_invalid",
+            "homepage_unavailable",
+            "homepage_render_failed",
+            "runtime_blocker",
+            "csp_not_enforced"
+          ]
+        },
+        "maintenance": false,
+        "homepage": {
+          "state": "public",
+          "reason": null,
+          "target_exists": true,
+          "resolves_public": true,
+          "in_sitemap": true,
+          "public_path": "/press/",
+          "admin_path": "/press/admin/pages/edit/home",
+          "render": {
+            "state": "complete",
+            "reason": null,
+            "facts": {
+              "title_count": 1,
+              "title_present": true,
+              "description_present": true,
+              "canonical_count": 1,
+              "canonical_matches": true,
+              "h1_count": 0,
+              "h2_present": true,
+              "main_present": true,
+              "images_missing_alt": 0,
+              "json_ld_blocks": 0,
+              "json_ld_invalid": 0,
+              "json_ld_types": []
+            }
+          },
+          "assessment_state": "complete",
+          "assessment_reason": null
+        },
+        "content": {
+          "state": "complete",
+          "reason": null,
+          "eligible": 1,
+          "evaluated": 1,
+          "affected": 1,
+          "by_code": {
+            "h1_missing": 1,
+            "json_ld_missing": 1,
+            "missing_seo_description": 1
+          },
+          "by_type": {
+            "page": {
+              "eligible": 1,
+              "evaluated": 1,
+              "affected": 1,
+              "saved_evaluated": 1,
+              "local_render_evaluated": 1
+            },
+            "post": {
+              "eligible": 0,
+              "evaluated": 0,
+              "affected": 0,
+              "saved_evaluated": 0,
+              "local_render_evaluated": 0
+            }
+          },
+          "saved_evaluated": 1,
+          "local_render_evaluated": 1,
+          "coverage": 1,
+          "affected_fraction": 1,
+          "observed_at": "2026-12-13T00:00:00Z",
+          "structure": {
+            "title_present": 1,
+            "description_present": 1,
+            "canonical_matches": 1,
+            "h1_missing": 1,
+            "h1_single": 0,
+            "h1_multiple": 0,
+            "h2_present": 1,
+            "main_present": 1,
+            "images_missing_alt": 0,
+            "json_ld_blocks": 0,
+            "json_ld_invalid": 0,
+            "json_ld_types": {}
+          }
+        },
+        "runtime": {
+          "state": "complete",
+          "reason": null,
+          "capabilities": {
+            "php": {
+              "available": true,
+              "requirement": "core"
+            },
+            "json": {
+              "available": true,
+              "requirement": "core"
+            },
+            "session": {
+              "available": true,
+              "requirement": "core"
+            },
+            "hash": {
+              "available": true,
+              "requirement": "core"
+            },
+            "filter": {
+              "available": true,
+              "requirement": "core"
+            },
+            "password": {
+              "available": true,
+              "requirement": "core"
+            },
+            "dom": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "fileinfo": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "mbstring": {
+              "available": true,
+              "requirement": "recommended"
+            },
+            "zip": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "collection_xlsx": {
+              "available": false,
+              "requirement": "feature"
+            },
+            "signatures": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "encryption": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "http": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "images": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "opcache": {
+              "available": false,
+              "requirement": "recommended"
+            }
+          },
+          "writable_areas": {
+            "config": true,
+            "content": true,
+            "data": true,
+            "cache": true,
+            "log": true,
+            "sessions": true,
+            "tmp": true
+          },
+          "blocker_count": 0
+        },
+        "security": {
+          "state": "complete",
+          "reason": null,
+          "configured_csp_mode": "report-only",
+          "configured_hsts": true,
+          "configured_hsts_max_age": 31536000,
+          "configured_referrer_policy": "strict-origin-when-cross-origin",
+          "configured_mime_policy": "nosniff"
+        },
+        "storage": {
+          "media": {
+            "state": "complete",
+            "reason": null,
+            "bytes": 0,
+            "file_count": 0,
+            "scope": "managed_regular_files",
+            "observed_at": "2026-12-13T00:00:00Z"
+          },
+          "cache": {
+            "state": "complete",
+            "reason": null,
+            "bytes": 0,
+            "file_count": 0,
+            "scope": "managed_regular_files",
+            "observed_at": "2026-12-13T00:00:00Z"
+          }
+        },
+        "cache": {
+          "available": true,
+          "writable": true,
+          "state": "complete",
+          "reason": null,
+          "file_count": 0
+        },
+        "state": "complete",
+        "reason": null,
+        "assessment_id": "1d94104623a84308b878d4c4296028cb9",
+        "observed_at": "2026-12-13T00:00:00Z",
+        "expires_at": "2026-12-14T00:00:00Z",
+        "finding_counts": {
+          "error": 0,
+          "warning": 2,
+          "info": 2
+        }
+      }
+    }
+  },
+  "complete_findings": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-02"
+    },
+    "body": {
+      "request_id": "example-02",
+      "data": {
+        "assessment_id": "1d94104623a84308b878d4c4296028cb9",
+        "items": [
+          {
+            "key": "page:pg_home:local_render:h1_missing",
+            "code": "h1_missing",
+            "severity": "warning",
+            "source": "local_render",
+            "entity_type": "page",
+            "entity_id": "pg_home",
+            "public_path": "/press/",
+            "observed": 0,
+            "expected": 1,
+            "action": "Review the page heading and active layout.",
+            "admin_path": "/press/admin/pages/edit/home"
+          },
+          {
+            "key": "page:pg_home:saved_content:missing_seo_description",
+            "code": "missing_seo_description",
+            "severity": "warning",
+            "source": "saved_content",
+            "entity_type": "page",
+            "entity_id": "pg_home",
+            "public_path": "/press/",
+            "observed": false,
+            "expected": true,
+            "action": "Add a concise search description.",
+            "admin_path": "/press/admin/pages/edit/home"
+          },
+          {
+            "key": "page:pg_home:local_render:json_ld_missing",
+            "code": "json_ld_missing",
+            "severity": "info",
+            "source": "local_render",
+            "entity_type": "page",
+            "entity_id": "pg_home",
+            "public_path": "/press/",
+            "observed": 0,
+            "expected": "review_if_applicable",
+            "action": "Review whether structured data applies to this content.",
+            "admin_path": "/press/admin/pages/edit/home"
+          },
+          {
+            "key": "site:-:configuration:csp_not_enforced",
+            "code": "csp_not_enforced",
+            "severity": "info",
+            "source": "configuration",
+            "entity_type": "site",
+            "entity_id": null,
+            "public_path": null,
+            "observed": "report-only",
+            "expected": "review",
+            "action": "Review application CSP configuration and compare with external response headers.",
+            "admin_path": "/press/admin/security"
+          }
+        ],
+        "total": 4,
+        "next_cursor": null,
+        "end": true
+      }
+    }
+  },
+  "partial_summary": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-03"
+    },
+    "body": {
+      "request_id": "example-03",
+      "data": {
+        "schema_version": 1,
+        "rule_version": 1,
+        "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
+        "base_url": "https://example.org/press",
+        "press_version": "4.11.0",
+        "theme_id": "custom-example",
+        "capabilities": {
+          "findings_path": "/press/api/v2/health/findings",
+          "max_limit": 100,
+          "types": [
+            "site",
+            "page",
+            "post"
+          ],
+          "severities": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "codes": [
+            "missing_seo_description",
+            "missing_image_alt",
+            "title_missing",
+            "title_duplicate",
+            "title_multiple",
+            "description_missing",
+            "canonical_missing",
+            "canonical_conflict",
+            "h1_missing",
+            "h1_multiple",
+            "h2_missing",
+            "main_missing",
+            "json_ld_missing",
+            "json_ld_invalid",
+            "homepage_unavailable",
+            "homepage_render_failed",
+            "runtime_blocker",
+            "csp_not_enforced"
+          ]
+        },
+        "maintenance": false,
+        "homepage": {
+          "state": "public",
+          "reason": null,
+          "target_exists": true,
+          "resolves_public": true,
+          "in_sitemap": true,
+          "public_path": "/press/",
+          "admin_path": "/press/admin/pages/edit/home",
+          "render": {
+            "state": "unavailable",
+            "reason": "theme_or_extensions_not_verified"
+          },
+          "assessment_state": "partial",
+          "assessment_reason": "theme_or_extensions_not_verified"
+        },
+        "content": {
+          "state": "partial",
+          "reason": "theme_or_extensions_not_verified",
+          "eligible": 1,
+          "evaluated": 1,
+          "affected": 1,
+          "by_code": {
+            "missing_seo_description": 1
+          },
+          "by_type": {
+            "page": {
+              "eligible": 1,
+              "evaluated": 1,
+              "affected": 1,
+              "saved_evaluated": 1,
+              "local_render_evaluated": 0
+            },
+            "post": {
+              "eligible": 0,
+              "evaluated": 0,
+              "affected": 0,
+              "saved_evaluated": 0,
+              "local_render_evaluated": 0
+            }
+          },
+          "saved_evaluated": 1,
+          "local_render_evaluated": 0,
+          "coverage": 1,
+          "affected_fraction": 1,
+          "observed_at": "2026-12-13T00:00:00Z",
+          "structure": null
+        },
+        "runtime": {
+          "state": "complete",
+          "reason": null,
+          "capabilities": {
+            "php": {
+              "available": true,
+              "requirement": "core"
+            },
+            "json": {
+              "available": true,
+              "requirement": "core"
+            },
+            "session": {
+              "available": true,
+              "requirement": "core"
+            },
+            "hash": {
+              "available": true,
+              "requirement": "core"
+            },
+            "filter": {
+              "available": true,
+              "requirement": "core"
+            },
+            "password": {
+              "available": true,
+              "requirement": "core"
+            },
+            "dom": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "fileinfo": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "mbstring": {
+              "available": true,
+              "requirement": "recommended"
+            },
+            "zip": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "collection_xlsx": {
+              "available": false,
+              "requirement": "feature"
+            },
+            "signatures": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "encryption": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "http": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "images": {
+              "available": true,
+              "requirement": "feature"
+            },
+            "opcache": {
+              "available": false,
+              "requirement": "recommended"
+            }
+          },
+          "writable_areas": {
+            "config": true,
+            "content": true,
+            "data": true,
+            "cache": true,
+            "log": true,
+            "sessions": true,
+            "tmp": true
+          },
+          "blocker_count": 0
+        },
+        "security": {
+          "state": "complete",
+          "reason": null,
+          "configured_csp_mode": "report-only",
+          "configured_hsts": true,
+          "configured_hsts_max_age": 31536000,
+          "configured_referrer_policy": "strict-origin-when-cross-origin",
+          "configured_mime_policy": "nosniff"
+        },
+        "storage": {
+          "media": {
+            "state": "complete",
+            "reason": null,
+            "bytes": 0,
+            "file_count": 0,
+            "scope": "managed_regular_files",
+            "observed_at": "2026-12-13T00:00:00Z"
+          },
+          "cache": {
+            "state": "complete",
+            "reason": null,
+            "bytes": 0,
+            "file_count": 0,
+            "scope": "managed_regular_files",
+            "observed_at": "2026-12-13T00:00:00Z"
+          }
+        },
+        "cache": {
+          "available": true,
+          "writable": true,
+          "state": "complete",
+          "reason": null,
+          "file_count": 0
+        },
+        "state": "partial",
+        "reason": "incomplete_sections",
+        "assessment_id": "3422652d579841c6b6d972799440de47",
+        "observed_at": "2026-12-13T00:00:00Z",
+        "expires_at": "2026-12-14T00:00:00Z",
+        "finding_counts": {
+          "error": 0,
+          "warning": 1,
+          "info": 1
+        }
+      }
+    }
+  },
+  "stale_summary": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-04"
+    },
+    "body": {
+      "request_id": "example-04",
+      "data": {
+        "schema_version": 1,
+        "rule_version": 1,
+        "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
+        "base_url": "https://example.org/press",
+        "press_version": "4.11.0",
+        "theme_id": "default",
+        "capabilities": {
+          "findings_path": "/press/api/v2/health/findings",
+          "max_limit": 100,
+          "types": [
+            "site",
+            "page",
+            "post"
+          ],
+          "severities": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "codes": [
+            "missing_seo_description",
+            "missing_image_alt",
+            "title_missing",
+            "title_duplicate",
+            "title_multiple",
+            "description_missing",
+            "canonical_missing",
+            "canonical_conflict",
+            "h1_missing",
+            "h1_multiple",
+            "h2_missing",
+            "main_missing",
+            "json_ld_missing",
+            "json_ld_invalid",
+            "homepage_unavailable",
+            "homepage_render_failed",
+            "runtime_blocker",
+            "csp_not_enforced"
+          ]
+        },
+        "maintenance": false,
+        "homepage": null,
+        "content": null,
+        "runtime": null,
+        "security": null,
+        "storage": null,
+        "cache": null,
+        "state": "unavailable",
+        "reason": "assessment_stale",
+        "assessment_id": null,
+        "observed_at": null,
+        "expires_at": null,
+        "finding_counts": null
+      }
+    }
+  },
+  "expired_assessment": {
+    "status": 410,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-05"
+    },
+    "body": {
+      "request_id": "example-05",
+      "error": {
+        "code": "assessment_expired",
+        "message": "Fetch the summary again for a current assessment ID."
+      }
+    }
+  },
+  "unauthorized": {
+    "status": 401,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-06",
+      "WWW-Authenticate": "Bearer realm=\"Batoi Press\", error=\"invalid_token\", scope=\"health:read\""
+    },
+    "body": {
+      "request_id": "example-06",
+      "error": {
+        "code": "unauthorized",
+        "message": "A bearer access token is required."
+      }
+    }
+  },
+  "insufficient_scope": {
+    "status": 403,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-07",
+      "WWW-Authenticate": "Bearer realm=\"Batoi Press\", error=\"insufficient_scope\", scope=\"health:read\""
+    },
+    "body": {
+      "request_id": "example-07",
+      "error": {
+        "code": "insufficient_scope",
+        "message": "The access token does not grant the required scope."
+      }
+    }
+  }
+}

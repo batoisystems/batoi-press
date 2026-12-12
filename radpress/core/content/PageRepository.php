@@ -200,16 +200,12 @@ final class PageRepository
         if (is_string($page)) {
             $page = $this->findBySlug($page) ?? ['slug' => Slug::normalize($page)];
         }
-        if ((string)($page['parent_slug'] ?? '') === '') return '/' . rawurlencode(Slug::normalize((string)($page['slug'] ?? '')));
+        return $this->pathFromCatalog($page, (string)($page['parent_slug'] ?? '') === '' ? [] : array_column($this->metadata(), null, 'slug'));
+    }
 
-        $pages = [];
-        foreach ($this->metadata() as $candidate) {
-            $candidateSlug = (string)($candidate['slug'] ?? '');
-            if ($candidateSlug !== '') {
-                $pages[$candidateSlug] = $candidate;
-            }
-        }
-
+    /** Resolve the same hierarchy using an already-observed metadata catalog. */
+    public function pathFromCatalog(array $page, array $pages): string
+    {
         $segments = [];
         $current = $page;
         $visited = [];

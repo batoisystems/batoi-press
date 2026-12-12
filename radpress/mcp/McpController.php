@@ -42,6 +42,9 @@ final class McpController
         $this->requestId = $this->requestId($request);
         try {
             $access = (new MachineAuthenticator($this->config))->authorize($request, [], true);
+            if ($access['scopes'] === ['health:read']) {
+                throw new MachineAccessException('This credential is limited to the health API.', 403, 'insufficient_scope');
+            }
         } catch (MachineAccessException $exception) {
             return $this->transportError($exception);
         }

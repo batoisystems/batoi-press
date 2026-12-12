@@ -21,6 +21,13 @@ final class Cache
         ];
     }
 
+    public function availability(): array
+    {
+        $dir = $this->paths->dataPath('cache');
+        return ['available' => is_dir($dir) && !is_link($dir) && is_readable($dir),
+            'writable' => is_dir($dir) && !is_link($dir) && is_writable($dir)];
+    }
+
     public function clear(): int
     {
         $dir = $this->paths->dataPath('cache');

@@ -15,7 +15,7 @@ final class MachineAuthenticator
         $this->tokens = new AccessTokenRepository($config->paths());
     }
 
-    public function authorize(Request $request, array $requiredScopes, bool $validateOrigin = false, array $anyScopes = []): array
+    public function authorize(Request $request, array $requiredScopes, bool $validateOrigin = false, array $anyScopes = [], bool $allowOAuth = true): array
     {
         if ($validateOrigin) {
             $this->validateOrigin($request->header('Origin'));
@@ -35,7 +35,7 @@ final class MachineAuthenticator
         }
 
         $access = $this->tokens->authenticate($matches[1]);
-        if ($access === null) {
+        if ($access === null && $allowOAuth) {
             $verifier = new OAuthTokenVerifier($this->config->paths(), $this->oauthConfiguration());
             $access = $verifier->verify($matches[1]);
             if ($access === null && $verifier->providerUnavailable()) {

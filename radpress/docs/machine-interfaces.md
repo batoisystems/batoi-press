@@ -57,7 +57,8 @@ console requires current-password reauthentication, enforces an expiry, shows
 the secret once, disables response caching, and retains only safe token metadata
 afterward. Draft-write and publish scopes are separate choices.
 
-Connections now offers read-only, draft-editor, publisher, and custom profiles.
+Connections offers read-only, draft-editor, publisher, Press Studio reporting, and custom profiles.
+The reporting profile uses only `health:read`. See [Studio health reporting](studio-health.md) for the scoped API, installation binding and examples.
 An owner can delegate a connection to an active local admin/editor; the recorded
 issuer remains the owner while authorization uses the delegated principal.
 The screen shows effective scopes and policy-blocked credentials rather than

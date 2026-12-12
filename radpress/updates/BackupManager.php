@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Update;
 
+use Batoi\Press\Application\HealthIdentity;
 use Batoi\Press\Core\Paths;
 use ZipArchive;
 
@@ -84,6 +85,7 @@ final class BackupManager
             $this->paths->root() . '/README.md',
             $this->paths->root() . '/LICENSE',
             $this->paths->dataPath('updates/installed-release.json'),
+            $this->paths->dataPath(HealthIdentity::STORAGE),
         ];
     }
 

@@ -34,7 +34,7 @@ final class OAuthMetadataController
             return Response::json(['error' => 'oauth_configuration_invalid'], 503, $this->headers());
         }
         $configuredScopes = array_map('strval', (array)($oauth['scopes_supported'] ?? ['site:read', 'content:read']));
-        $scopes = array_values(array_intersect(AccessTokenRepository::SCOPES, $configuredScopes));
+        $scopes = array_values(array_diff(array_intersect(AccessTokenRepository::SCOPES, $configuredScopes), ['health:read']));
         return Response::json([
             'resource' => $resource,
             'authorization_servers' => array_values(array_unique($servers)),

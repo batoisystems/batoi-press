@@ -40,6 +40,23 @@ final class SecurityHeaders
         return $response;
     }
 
+    public static function configured(Config $config): array
+    {
+        $settings = (array)($config->security()['headers'] ?? []);
+        $mode = strtolower((string)($settings['csp_mode'] ?? 'report-only'));
+        if (array_key_exists('content_security_policy', $settings) && trim((string)$settings['content_security_policy']) === '') $mode = 'off';
+        $referrer = strtolower((string)($settings['referrer_policy'] ?? 'strict-origin-when-cross-origin'));
+        return [
+            'state' => 'complete', 'reason' => null,
+            'configured_csp_mode' => in_array($mode, ['off', 'report-only', 'enforce'], true) ? $mode : 'unknown',
+            'configured_hsts' => ($settings['hsts'] ?? true) === true,
+            'configured_hsts_max_age' => max(300, min(63072000, (int)($settings['hsts_max_age'] ?? 31536000))),
+            'configured_referrer_policy' => in_array($referrer, ['no-referrer', 'no-referrer-when-downgrade', 'origin',
+                'origin-when-cross-origin', 'same-origin', 'strict-origin', 'strict-origin-when-cross-origin', 'unsafe-url'], true) ? $referrer : 'unknown',
+            'configured_mime_policy' => 'nosniff',
+        ];
+    }
+
     private static function defaultPolicy(Request $request, Config $config, bool $enforced): string
     {
         $integrations = $config->integrations();

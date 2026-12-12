@@ -2,17 +2,20 @@
 declare(strict_types=1);
 namespace Batoi\Press\Admin;
 
-use Batoi\Press\Core\{Config, Response, AssetResponse};
-use Batoi\Press\Security\AdminAccess;
+use Batoi\Press\Application\{ContentMutationException, HealthReports, HealthRules};
+use Batoi\Press\Core\{Config, Request, Response, AssetResponse, View};
+use Batoi\Press\Security\{AdminAccess, Csrf};
 use Batoi\Press\Update\UpdateHealthCheck;
 
 final class HealthController
 {
     public function __construct(private readonly Config $config, private readonly array $user) {}
-    public function index(): Response
+    public function index(?Request $request = null, ?Csrf $csrf = null): Response
     {
         if (!in_array(AdminAccess::role($this->user), ['owner', 'admin'], true)) return Response::html('Forbidden', 403)->withHeader('Cache-Control', 'private, no-store');
-        $body = AdminLayout::pageHeader('Hosting Health', 'Local checks from the active PHP runtime. No outbound requests are made.');
+        $body = AdminLayout::pageHeader('Hosting Health', 'Review the installation and its public content.');
+        if ($request !== null && $csrf !== null) $body .= $this->report($request, $csrf);
+        $body .= '<h2>Hosting diagnostics</h2>';
         $rows = (new UpdateHealthCheck($this->config->paths()))->hosting();
         $rows[] = ['name' => 'Public asset Cache-Control', 'status' => 'Application policy', 'help' => AssetResponse::policy($this->config->site())];
         $rows[] = ['name' => 'Verified theme fingerprint Cache-Control', 'status' => 'Application policy', 'help' => AssetResponse::policy($this->config->site(), true)];
@@ -26,5 +29,98 @@ final class HealthController
         }
         $body .= '</tbody></table></div><p>Application cache policies above apply to PHP-served public assets. Direct static files and reverse proxies may use different headers; verify those in your browser.</p>';
         return Response::html(AdminLayout::render('Hosting Health', $body))->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    public function refresh(Request $request, Csrf $csrf): Response
+    {
+        if (!in_array(AdminAccess::role($this->user), ['owner', 'admin'], true)) return Response::html('Forbidden', 403);
+        if (!$csrf->validate($request->input('csrf_token'))) return Response::html(AdminLayout::message('Hosting Health', 'Security token expired. Reload Hosting Health and try again.', true), 400);
+        try {
+            (new HealthReports($this->config))->refresh();
+            return Response::redirect('/admin/health', 303);
+        } catch (\Throwable) {
+            return Response::html(AdminLayout::message('Hosting Health', 'The assessment could not finish. Check storage permissions and retry after other updates finish.', true), 503);
+        }
+    }
+
+    private function report(Request $request, Csrf $csrf): string
+    {
+        $reports = new HealthReports($this->config);
+        try {
+            $summary = $reports->summary();
+        } catch (\Throwable) {
+            $summary = ['assessment_id' => null, 'reason' => 'snapshot_unavailable'];
+        }
+        $html = '<section class="bp-admin-section"><header><div><h2>Public content assessment</h2><p>Local evidence for Studio and site editors.</p></div>'
+            . '<form method="post" action="/admin/health/refresh">' . $csrf->field()
+            . AdminLayout::submitButton('Refresh assessment', 'refresh') . '</form></header>';
+        if ($summary['assessment_id'] === null) {
+            return $html . '<p role="status">' . View::text(match ($summary['reason']) {
+                'assessment_missing' => 'No assessment has run yet.',
+                'assessment_changed' => 'Content or settings changed. Refresh to see current findings.',
+                'assessment_stale' => 'The last assessment expired. Refresh for current findings.',
+                default => 'The current assessment is unavailable. Refresh or review the hosting diagnostics.',
+            }) . '</p></section>';
+        }
+        $content = $summary['content'];
+        $home = $summary['homepage'];
+        $html .= '<p>Last assessment <time datetime="' . View::text($summary['observed_at']) . '">'
+            . View::text(str_replace(['T', 'Z'], [' ', ' UTC'], $summary['observed_at'])) . '</time> · '
+            . View::text(ucfirst($summary['state'])) . '</p><dl class="bp-admin-stats bp-admin-stats-compact">'
+            . AdminLayout::statCard('Home page', ucfirst(str_replace('_', ' ', $home['state'])),
+                'Local render ' . $home['render']['state'] . '.')
+            . AdminLayout::statCard('Content coverage', $content['eligible'] === null ? 'Unavailable' : $content['evaluated'] . ' / ' . $content['eligible'],
+                $content['local_render_evaluated'] . ' rendered. ' . ($content['reason'] === null ? '' : str_replace('_', ' ', $content['reason']) . '.'))
+            . AdminLayout::statCard('Runtime blockers', (string)$summary['runtime']['blocker_count'], 'See hosting diagnostics.')
+            . '</dl></section>';
+        $html .= '<section class="bp-admin-section"><header><div><h2>Findings</h2><p>'
+            . (int)$summary['finding_counts']['error'] . ' errors · ' . (int)$summary['finding_counts']['warning'] . ' warnings · '
+            . (int)$summary['finding_counts']['info'] . ' informational</p></div></header>';
+        $query = array_intersect_key($request->query, array_flip(['type', 'severity', 'code', 'cursor']));
+        try {
+            $filters = HealthReports::filters($query);
+            $page = $reports->findings($query + ['assessment_id' => $summary['assessment_id'], 'limit' => 20]);
+        } catch (ContentMutationException $error) {
+            return $html . '<p role="status">' . View::text($error->getMessage()) . '</p>'
+                . AdminLayout::buttonLink('Reset filters', '/admin/health', 'back', true) . '</section>';
+        }
+        $html .= '<form method="get" action="/admin/health" class="bp-form"><div class="bp-form-grid">'
+            . self::select('Content type', 'type', $filters['type'], ['site', 'page', 'post'])
+            . self::select('Severity', 'severity', $filters['severity'], ['error', 'warning', 'info'])
+            . self::select('Issue', 'code', $filters['code'], HealthRules::reportCodes())
+            . '</div>' . AdminLayout::submitButton('Apply filters', 'filter') . '</form>';
+        if ($page['items'] === []) return $html . '<p>No matching findings.</p></section>';
+        $html .= '<div class="bp-table-wrap"><table class="bp-table"><thead><tr><th scope="col">Severity</th><th scope="col">Issue</th><th scope="col">Affected route</th><th scope="col">Action</th></tr></thead><tbody>';
+        foreach ($page['items'] as $finding) {
+            $destination = $finding['admin_path'];
+            $label = match (true) {
+                str_ends_with($destination, '/admin/security') => 'Review security',
+                str_ends_with($destination, '/admin/settings') => 'Review settings',
+                str_ends_with($destination, '/admin/themes') => 'Review theme',
+                str_contains($destination, '/admin/pages/edit/') => 'Edit page',
+                str_contains($destination, '/admin/posts/edit/') => 'Edit post',
+                default => 'Review diagnostics',
+            };
+            $html .= '<tr><td>' . View::text(ucfirst($finding['severity'])) . '</td><td>'
+                . View::text(str_replace('_', ' ', $finding['code'])) . '<small>'
+                . View::text(str_replace('_', ' ', $finding['source'])) . '</small></td><td>'
+                . View::text($finding['public_path'] ?? 'Installation') . '</td><td>'
+                . AdminLayout::buttonLink($label, $destination, 'edit', true) . '<small>'
+                . View::text($finding['action']) . '</small></td></tr>';
+        }
+        $html .= '</tbody></table></div><div class="bp-form-actions">';
+        if (isset($query['cursor'])) $html .= AdminLayout::buttonLink('First page', '/admin/health?' . http_build_query($filters), 'back', true);
+        if (!$page['end']) $html .= AdminLayout::buttonLink('Next page', '/admin/health?' . http_build_query($filters + ['cursor' => $page['next_cursor']]), 'next', true);
+        return $html . '</div></section>';
+    }
+
+    private static function select(string $label, string $name, string $selected, array $values): string
+    {
+        $html = '<label>' . View::text($label) . '<select name="' . View::text($name) . '"><option value="">All</option>';
+        foreach ($values as $value) {
+            $html .= '<option value="' . View::text($value) . '"' . ($selected === $value ? ' selected' : '') . '>'
+                . View::text(ucfirst(str_replace('_', ' ', $value))) . '</option>';
+        }
+        return $html . '</select></label>';
     }
 }

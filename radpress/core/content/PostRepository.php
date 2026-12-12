@@ -198,7 +198,7 @@ final class PostRepository
         if (is_string($post)) {
             $post = $this->findBySlug($post) ?? ['slug' => Slug::normalize($post)];
         }
-        return $this->pathWithParents($post, (string)($post['parent_slug'] ?? '') === '' ? [] : $this->parentIndex());
+        return $this->pathFromCatalog($post, (string)($post['parent_slug'] ?? '') === '' ? [] : $this->parentIndex());
     }
 
     public function publicPaths(array $posts): array
@@ -213,7 +213,7 @@ final class PostRepository
         $urls = [];
         foreach ($posts as $post) {
             $slug = (string)($post['slug'] ?? '');
-            if ($slug !== '') $urls[$slug] = $this->pathWithParents($post, $parents);
+            if ($slug !== '') $urls[$slug] = $this->pathFromCatalog($post, $parents);
         }
         return $urls;
     }
@@ -230,7 +230,7 @@ final class PostRepository
         return $posts;
     }
 
-    private function pathWithParents(array $post, array $posts): string
+    public function pathFromCatalog(array $post, array $posts): string
     {
         $segments = [];
         $current = $post;
@@ -253,8 +253,13 @@ final class PostRepository
 
     public function types(): array
     {
+        return self::typeKeys($this->metadata());
+    }
+
+    public static function typeKeys(array $records): array
+    {
         $types = ['blog'];
-        foreach ($this->metadata() as $post) {
+        foreach ($records as $post) {
             $type = (string)($post['post_type'] ?? 'blog');
             if (preg_match('/^[a-z][a-z0-9-]{0,59}$/D', $type)) $types[] = $type;
         }

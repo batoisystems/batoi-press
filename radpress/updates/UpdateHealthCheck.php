@@ -78,13 +78,21 @@ final class UpdateHealthCheck
         $add = static function (string $name, bool $ok, string $severity, string $help) use (&$rows): void {
             $rows[] = ['name' => $name, 'status' => $ok ? 'OK' : $severity, 'help' => $ok ? 'Available' : $help];
         };
-        foreach (['Config' => $this->paths->configPath(), 'Content' => $this->paths->contentPath(), 'Data' => $this->paths->dataPath()] as $name => $path) $add($name . ' writable', is_dir($path) && is_writable($path), 'Blocking', 'Ask the host to correct write permissions.');
-        foreach ($this->requiredWritableDirs() as $dir) {
-            $path = $this->paths->dataPath($dir);
-            $add('Runtime ' . $dir . ' writable', is_dir($path) && is_writable($path), 'Blocks related operations', 'Create the runtime directory and grant web PHP write access.');
+        foreach ($this->writableAreas() as $area => $ok) {
+            $name = in_array($area, ['config', 'content', 'data'], true) ? ucfirst($area) : 'Runtime ' . $area;
+            $blocking = in_array($area, ['config', 'content', 'data'], true);
+            $add($name . ' writable', $ok, $blocking ? 'Blocking' : 'Blocks related operations',
+                $blocking ? 'Ask the host to correct write permissions.' : 'Create the runtime directory and grant web PHP write access.');
         }
         foreach (['imagewebp' => 'WebP derivatives', 'imageavif' => 'AVIF derivatives'] as $function => $name) $add($name, function_exists($function), 'Optional', 'Install GD with this encoder; originals remain usable.');
         return $rows;
+    }
+
+    public function writableAreas(): array
+    {
+        $areas = ['config' => $this->paths->configPath(), 'content' => $this->paths->contentPath(), 'data' => $this->paths->dataPath()];
+        foreach ($this->requiredWritableDirs() as $dir) $areas[$dir] = $this->paths->dataPath($dir);
+        return array_map(static fn (string $path): bool => is_dir($path) && is_writable($path), $areas);
     }
 
     private function requiredFiles(): array

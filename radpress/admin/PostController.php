@@ -177,6 +177,7 @@ final class PostController
         $isEdit = $post !== null;
         $source = $post;
         $originalSlug = (string)($source['slug'] ?? '');
+        $health = HealthEditor::fields($this->config, 'post', $source);
         $baseRevision = $source === null ? '' : ContentRevision::for($source);
         $recovered = is_string($_GET['recovery'] ?? null) && $_GET['recovery'] !== '';
         if ($recovered) $post = \Batoi\Press\Application\EditorRecovery::values($source,(new \Batoi\Press\Application\EditorRecovery($this->config,$this->user))->forEditor('post',$originalSlug,$_GET['recovery']),'post',new HtmlContent($this->config->paths(), $this->config->site()));
@@ -203,7 +204,7 @@ final class PostController
         $body .= '<input type="hidden" name="original_slug" value="' . $this->e($originalSlug) . '">';
         $body .= '<input type="hidden" name="expected_revision" value="' . $this->e($baseRevision) . '">';
 
-        $content = '<div class="bp-form-grid">' . $this->input('Title', 'title', (string)($post['title'] ?? ''), true, 'data-bp-slug-source') . $this->input('Slug', 'slug', $slug, true, 'data-bp-slug-target') . '<label class="bp-field-wide">Subtitle <textarea name="subtitle" rows="3" maxlength="300">' . $this->e((string)($post['subtitle'] ?? '')) . '</textarea><span class="bp-field-help">Optional short description shown below the article title.</span></label>' . (new ContentBlockEditor($this->config, $this->posts, $this->user))->render($post, (string)($post['body'] ?? ''), $recovered || ($_GET['editor'] ?? '') === 'html', 'Post') . '</div>';
+        $content = '<div class="bp-form-grid">' . $this->input('Title', 'title', (string)($post['title'] ?? ''), true, 'data-bp-slug-source') . $this->input('Slug', 'slug', $slug, true, 'data-bp-slug-target') . '<label class="bp-field-wide">Subtitle <textarea name="subtitle" rows="3" maxlength="300">' . $this->e((string)($post['subtitle'] ?? '')) . '</textarea><span class="bp-field-help">Optional short description shown below the article title.</span></label>' . (new ContentBlockEditor($this->config, $this->posts, $this->user))->render($post, (string)($post['body'] ?? ''), $recovered || ($_GET['editor'] ?? '') === 'html', 'Post') . $health['body'] . '</div>';
         $types = ['blog', (string)($source['post_type'] ?? 'blog')];
         $categories = ['General', (string)($source['category'] ?? 'General')];
         foreach ($this->posts->all() as $candidate) {
@@ -220,6 +221,7 @@ final class PostController
             . '<option value="0"' . (!$commentsClosed ? ' selected' : '') . '>Use site setting</option><option value="1"' . ($commentsClosed ? ' selected' : '') . '>Off for this post</option></select>'
             . '<p id="bp-post-comments-help" class="bp-field-help">Turning comments off hides the discussion and keeps existing comments in moderation.</p>';
         $seo = $this->input('SEO Title', 'seo_title', (string)($post['seo_title'] ?? ''), false) . '<label>SEO Description <textarea name="seo_description">' . $this->e((string)($post['seo_description'] ?? '')) . '</textarea><span class="bp-field-help">Short article summary for search snippets and social previews.</span></label>';
+        $seo .= $health['seo'];
         $seo .= '<details><summary>Social sharing metadata</summary><p>Leave blank to use post defaults. Images and OG URL require absolute HTTPS URLs. Twitter card accepts summary or summary_large_image.</p>';
         foreach (\Batoi\Press\Core\SocialMetadata::FIELDS as $field) {
             $seo .= $this->input(strtoupper(str_replace('_', ' ', $field)), $field, (string)($post[$field] ?? ''), false);

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Security;
 
+use Batoi\Press\Application\HealthIdentity;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\Paths;
 
@@ -61,6 +62,18 @@ final class MachineAccessPolicy
         };
         if (isset($security['machine_allowed_scopes'])) {
             $allowed = array_intersect($allowed, (array)$security['machine_allowed_scopes']);
+        }
+        if (in_array('health:read', $scopes, true)) {
+            try {
+                $identity = (new HealthIdentity($this->paths))->current();
+            } catch (\RuntimeException) {
+                $identity = null;
+            }
+            // The Connections issuance preflight has no token ID yet.
+            if (($access['oauth'] ?? false) || (isset($access['id'])
+                && ($identity === null || ($access['reporting_installation_id'] ?? null) !== $identity))) {
+                return null;
+            }
         }
         $access['scopes'] = array_values(array_intersect($scopes, $allowed));
         if ($access['scopes'] === []) return null;

@@ -144,8 +144,8 @@ final class SiteReadService
             foreach ($group['items'] as $item) {
                 if ($identifier !== '' && ($item['id'] ?? '') !== $identifier && ($item['slug'] ?? '') !== $identifier) continue;
                 $issues = [];
-                if (trim((string)($item['seo_description'] ?? '')) === '') $issues[] = ['code' => 'missing_seo_description', 'severity' => 'warning', 'message' => 'Add a concise search description.'];
-                if (preg_match('/<img\b(?![^>]*\balt\s*=)[^>]*>/i', (string)($item['body'] ?? '')) === 1) $issues[] = ['code' => 'missing_image_alt', 'severity' => 'error', 'message' => 'One or more images need an alt attribute.'];
+                if (HealthRules::missingSavedDescription($item)) $issues[] = ['code' => 'missing_seo_description', 'severity' => 'warning', 'message' => 'Add a concise search description.'];
+                if (HealthRules::missingSavedImageAlt((string)($item['body'] ?? ''))) $issues[] = ['code' => 'missing_image_alt', 'severity' => 'error', 'message' => 'One or more images need an alt attribute.'];
                 if (!preg_match('/<h[12]\b/i', (string)($item['body'] ?? ''))) $issues[] = ['code' => 'missing_primary_heading', 'severity' => 'warning', 'message' => 'Add an H1 or H2 heading to establish structure.'];
                 $updated = strtotime((string)($item['updated_at'] ?? ''));
                 if ($updated !== false && $updated < time() - 31536000) $issues[] = ['code' => 'stale_content', 'severity' => 'info', 'message' => 'This content has not been updated in more than one year.'];

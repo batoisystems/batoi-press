@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Security;
 
+use Batoi\Press\Application\HealthIdentity;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\Paths;
 use DateTimeImmutable;
@@ -13,6 +14,7 @@ use RuntimeException;
 final class AccessTokenRepository
 {
     public const SCOPES = [
+        'health:read',
         'site:read',
         'site:write',
         'content:read',
@@ -81,6 +83,9 @@ final class AccessTokenRepository
             'expires_at' => $expiresAt?->format(DATE_ATOM),
             'revoked_at' => null,
         ];
+        if (in_array('health:read', $normalizedScopes, true)) {
+            $record['reporting_installation_id'] = (new HealthIdentity($this->paths))->initialize();
+        }
         $usersPath = $this->paths->configPath('users.json');
         if (is_file($usersPath)) {
             foreach ((array)($this->files->readJson($usersPath)['users'] ?? []) as $user) {
@@ -144,6 +149,8 @@ final class AccessTokenRepository
                 $secret = $this->base64Url(random_bytes(32));
                 $record['secret_hash'] = password_hash($secret, PASSWORD_DEFAULT);
                 $record['rotated_at'] = date(DATE_ATOM);
+                $record['rotation_id'] = bin2hex(random_bytes(12));
+                unset($record['last_health_read_at']);
                 $issued = ['token' => 'bp2_' . $id . '_' . $secret, 'access' => $this->publicRecord($record)];
                 break;
             }
@@ -166,6 +173,21 @@ final class AccessTokenRepository
                 }
             }
             unset($record);
+            return $data;
+        });
+    }
+
+    public function markHealthRead(array $access): void
+    {
+        if (!empty($access['last_health_read_at']) && time() - (int)strtotime($access['last_health_read_at']) < 60) return;
+        $this->mutate(function (array $data) use ($access): array {
+            foreach ($data['tokens'] as &$record) {
+                if (($record['id'] ?? '') === $access['id'] && $this->active($record)
+                    && ($record['rotation_id'] ?? null) === ($access['rotation_id'] ?? null)) {
+                    $record['last_health_read_at'] = gmdate(DATE_ATOM);
+                    break;
+                }
+            }
             return $data;
         });
     }
@@ -251,6 +273,9 @@ final class AccessTokenRepository
             'expires_at' => isset($record['expires_at']) ? (string)$record['expires_at'] : null,
             'revoked_at' => isset($record['revoked_at']) ? (string)$record['revoked_at'] : null,
             'rotated_at' => $record['rotated_at'] ?? null,
+            'reporting_installation_id' => $record['reporting_installation_id'] ?? null,
+            'rotation_id' => $record['rotation_id'] ?? null,
+            'last_health_read_at' => $record['last_health_read_at'] ?? null,
             'last_used_at' => $record['last_used_at'] ?? null,
             'active' => $this->active($record),
         ];

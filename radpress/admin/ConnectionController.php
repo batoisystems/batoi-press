@@ -21,6 +21,7 @@ use InvalidArgumentException;
 final class ConnectionController
 {
     private const ISSUABLE_SCOPES = [
+        'health:read' => 'Read Press Studio health reports for this installation (Owner or Admin principal).',
         'site:read' => 'Read site identity, public configuration, navigation, and widgets.',
         'site:write' => 'Propose navigation, widgets and public settings for administrator approval; also grant site:read.',
         'content:read' => 'Read and search pages and posts, including drafts.',
@@ -73,6 +74,7 @@ final class ConnectionController
             . AdminLayout::statCard('OAuth provider', $this->oauthConfigured() ? 'Configured' : 'Not configured', $this->oauthConfigured() ? 'Remote connector discovery is available.' : 'Personal tokens are available for controlled clients.')
             . AdminLayout::statCard('Write tools', 'Governed', 'Draft writes require revisions; publishing has a separate scope.')
             . '</dl>';
+        $body .= $this->reporting($tokens);
         $body .= '<div class="bp-admin-editor"><div class="bp-editor-main">' . $this->tokenList($tokens) . $this->oauthBindings() . $this->clientGuide() . '</div><aside class="bp-editor-side">' . $this->issueForm() . $this->securityGuide() . '</aside></div>';
         return Response::html($this->layout('Connections', $body), $status)->withHeader('Cache-Control', 'private, no-store');
     }
@@ -93,6 +95,7 @@ final class ConnectionController
         $scopes = isset($request->post['scopes']) && is_array($request->post['scopes']) ? array_values($request->post['scopes']) : [];
         $scopes = array_values(array_intersect(array_keys(self::ISSUABLE_SCOPES), array_map('strval', $scopes)));
         $profiles = [
+            'reporting' => ['health:read'],
             'read' => ['site:read', 'content:read'],
             'editor' => ['site:read', 'content:read', 'content:write'],
             'publisher' => ['site:read', 'content:read', 'content:write', 'content:publish'],
@@ -257,6 +260,31 @@ final class ConnectionController
         return $html;
     }
 
+    private function reporting(array $tokens): string
+    {
+        $identity = new \Batoi\Press\Application\HealthIdentity($this->config->paths());
+        try {
+            $id = $identity->current();
+        } catch (\RuntimeException) {
+            $id = null;
+        }
+        $base = \Batoi\Press\Application\HealthIdentity::base($this->config->site());
+        $lastRead = '';
+        foreach ($tokens as $token) {
+            if ($token['active'] && in_array('health:read', $token['effective_scopes'], true)) {
+                $lastRead = max($lastRead, (string)($token['last_health_read_at'] ?? ''));
+            }
+        }
+        $endpoint = $base !== null && strtolower((string)parse_url($base, PHP_URL_SCHEME)) === 'https'
+            ? $base . \Batoi\Press\Application\HealthReports::SUMMARY : 'Configure an HTTPS Base URL in Settings.';
+        return '<section class="bp-admin-section"><header><div><h2>Press Studio reporting</h2>'
+            . '<p>Choose the Press Studio reporting profile to issue a token with only <code>health:read</code>.</p></div></header>'
+            . '<dl><dt>Installation ID</dt><dd>' . $this->e($id ?? 'Created on first assessment or reporting token issuance.') . '</dd>'
+            . '<dt>Configured Base URL</dt><dd>' . $this->e($base ?? 'Unavailable') . '</dd>'
+            . '<dt>Report endpoint</dt><dd><code>' . $this->e($endpoint) . '</code></dd>'
+            . '<dt>Last successful authorized read</dt><dd>' . ($lastRead === '' ? 'No authorized read recorded for current reporting credentials.' : $this->e($this->date($lastRead))) . '</dd></dl></section>';
+    }
+
     private function issueForm(): string
     {
         $scopeFields = '';
@@ -266,7 +294,7 @@ final class ConnectionController
         return '<section class="bp-editor-panel"><header><h2>Issue connection token</h2><p>Create one credential per client so it can be revoked independently.</p></header><form method="post" action="/admin/connections/issue" class="bp-form">' . $this->csrf->field()
             . '<label>Connection name<input type="text" name="name" required maxlength="80" placeholder="Claude editorial review"></label>'
             . '<label>Local administrator<select name="principal">' . $this->principalOptions() . '</select><span class="bp-field-help">Every request uses this account’s current permissions, not the issuer’s role.</span></label>'
-            . '<label>Permission profile<select name="profile"><option value="read" selected>Read only (includes drafts)</option><option value="editor">Draft editor</option><option value="publisher">Publisher (approval required)</option><option value="custom">Custom scopes below</option></select></label>'
+            . '<label>Permission profile<select name="profile"><option value="read" selected>Read only (includes drafts)</option><option value="editor">Draft editor</option><option value="publisher">Publisher (approval required)</option><option value="reporting">Press Studio reporting</option><option value="custom">Custom scopes below</option></select></label>'
             . '<fieldset><legend>Scopes</legend><div class="bp-check-stack">' . $scopeFields . '</div></fieldset>'
             . '<label>Expires after<select name="expires_days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>'
             . '<label>Current password<input type="password" name="current_password" required autocomplete="current-password"><span class="bp-field-help">Required immediately before issuing a credential.</span></label>'
