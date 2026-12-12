@@ -58,6 +58,8 @@ the secret once, disables response caching, and retains only safe token metadata
 afterward. Draft-write and publish scopes are separate choices.
 
 Connections offers read-only, draft-editor, publisher, Press Studio reporting, and custom profiles.
+For automatic Studio setup, use [Owner-approved pairing v1](studio-health.md#owner-approved-connection-v1) and the [wire examples](examples/studio-health.json). Press supports pairing from 4.13.0. The authenticated discovery capability is `health_pairing_v1`. The backend-only JSON POST routes `/api/v2/health/pairing/exchange` and `/api/v2/health/pairing/confirm` require proof of a specific Owner-reviewed request. They reject bearer authorization. A staged credential verifies identity only on `GET /api/v2/health` until confirmed. Managed credentials cannot administer grants or use the manual rotation path. External OAuth is unchanged.
+
 The reporting profile uses only `health:read`. See [Studio health reporting](studio-health.md) for the scoped API, installation binding and examples.
 An owner can delegate a connection to an active local admin/editor; the recorded
 issuer remains the owner while authorization uses the delegated principal.

@@ -1833,3 +1833,32 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     window.setTimeout(advance, 1000);
 });
+
+document.addEventListener('DOMContentLoaded', () => {
+    const refresh = document.querySelector('[data-bp-studio-refresh]');
+    if (!refresh || !window.fetch || new URL(refresh.href).origin !== location.origin) return;
+    const deadline = Date.now() + 430000;
+    let editing = false;
+    document.addEventListener('input', () => { editing = true; }, { once: true });
+    async function check() {
+        if (editing) return;
+        if (Date.now() > deadline) {
+            refresh.textContent = 'Check status again or restart in Studio';
+            return;
+        }
+        if (!document.hidden) {
+            try {
+                const response = await fetch(refresh.href, {
+                    credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+                    headers: { 'X-Press-Studio-Status': '1' }
+                });
+                if (response.ok && (await response.json()).status !== 'Connecting' && !editing) {
+                    location.replace(refresh.href);
+                    return;
+                }
+            } catch { /* The manual refresh link remains available. */ }
+        }
+        window.setTimeout(check, 3000);
+    }
+    window.setTimeout(check, 3000);
+});

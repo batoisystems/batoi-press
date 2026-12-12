@@ -20,6 +20,8 @@ use InvalidArgumentException;
 
 final class ConnectionController
 {
+    use StudioConnection;
+
     private const ISSUABLE_SCOPES = [
         'health:read' => 'Read Press Studio health reports for this installation (Owner or Admin principal).',
         'site:read' => 'Read site identity, public configuration, navigation, and widgets.',
@@ -56,7 +58,7 @@ final class ConnectionController
         $active = count(array_filter($tokens, static fn (array $token): bool => ($token['active'] ?? false) === true));
         $body = AdminLayout::pageHeader(
             'Connections',
-            'Issue and revoke scoped machine credentials for the JSON API and MCP.',
+            'Manage Studio reporting and scoped machine credentials.',
             '<span class="bp-status-badge is-published">Owner only</span>'
         );
         if ($notice !== '') {
@@ -68,13 +70,14 @@ final class ConnectionController
         if ($oneTimeToken !== '') {
             $body .= '<section class="bp-admin-section bp-connection-secret" aria-labelledby="connection-secret-title"><header><div><h2 id="connection-secret-title">Copy this token now</h2><p>It will not be shown again. Store it in the client secret manager, then leave this page.</p></div></header><label>Bearer token<input type="text" readonly value="' . $this->e($oneTimeToken) . '" autocomplete="off" spellcheck="false" data-bp-one-time-token></label></section>';
         }
+        $body .= $this->studioPanel();
         $body .= '<dl class="bp-admin-stats bp-admin-stats-compact">'
             . AdminLayout::statCard('Unexpired tokens', (string)$active, 'Acceptance also requires an active administrator and current policy grants.')
             . AdminLayout::statCard('Revoked or expired', (string)(count($tokens) - $active), 'Credentials retained as safe metadata for governance.')
             . AdminLayout::statCard('OAuth provider', $this->oauthConfigured() ? 'Configured' : 'Not configured', $this->oauthConfigured() ? 'Remote connector discovery is available.' : 'Personal tokens are available for controlled clients.')
             . AdminLayout::statCard('Write tools', 'Governed', 'Draft writes require revisions; publishing has a separate scope.')
             . '</dl>';
-        $body .= $this->reporting($tokens);
+        $body .= '<details class="bp-details"><summary>Manual reporting credentials</summary>' . $this->reporting($tokens) . '</details>';
         $body .= '<div class="bp-admin-editor"><div class="bp-editor-main">' . $this->tokenList($tokens) . $this->oauthBindings() . $this->clientGuide() . '</div><aside class="bp-editor-side">' . $this->issueForm() . $this->securityGuide() . '</aside></div>';
         return Response::html($this->layout('Connections', $body), $status)->withHeader('Cache-Control', 'private, no-store');
     }
@@ -292,7 +295,7 @@ final class ConnectionController
             $report === 'Unavailable' => 'Refresh the assessment in Hosting Health.',
             default => 'Review coverage and findings in Hosting Health.',
         };
-        return '<section class="bp-admin-section"><header><div><h2>Press Studio reporting</h2>'
+        return '<section class="bp-admin-section"><header><div><h2>Manual setup</h2>'
             . '<p>Choose the Press Studio reporting profile to issue a token with only <code>health:read</code>.</p></div></header>'
             . '<dl><dt>Installation ID</dt><dd>' . $this->e($id ?? 'Created on first assessment or reporting token issuance.') . '</dd>'
             . '<dt>Configured Base URL</dt><dd>' . $this->e($base ?? 'Unavailable') . '</dd>'
@@ -324,7 +327,7 @@ final class ConnectionController
         return '<section class="bp-editor-panel"><header><h2>Connection policy</h2><p>Keep external access narrow and attributable.</p></header><ul class="bp-admin-checklist"><li>' . AdminLayout::icon('shield') . '<span>Use HTTPS and one token per client or automation.</span></li><li>' . AdminLayout::icon('shield') . '<span>Grant <code>content:write</code> for drafts without granting publication.</span></li><li>' . AdminLayout::icon('shield') . '<span>Grant <code>content:publish</code> only to clients approved to make content public.</span></li><li>' . AdminLayout::icon('shield') . '<span>Revoke tokens immediately when a device, client, or operator changes.</span></li></ul></section>';
     }
 
-    private function principalOptions(): string
+    private function principalOptions(bool $reporting = false): string
     {
         $path = $this->config->paths()->configPath('users.json');
         $users = is_file($path) ? (array)((new FileStore())->readJson($path)['users'] ?? []) : [];
@@ -333,6 +336,9 @@ final class ConnectionController
             if (!is_array($user) || !in_array($user['role'] ?? '', ['owner', 'admin', 'editor'], true)
                 || (string)($user['disabled_at'] ?? '') !== '' || ($user['status'] ?? '') === 'disabled') continue;
             $username = (string)($user['username'] ?? '');
+            if ($reporting && !(new MachineAccessPolicy($this->config->paths()))->resolve([
+                'principal_username' => $username, 'created_at' => date(DATE_ATOM), 'scopes' => ['health:read'],
+            ])) continue;
             $html .= '<option value="' . $this->e($username) . '"' . ($username === $this->username() ? ' selected' : '') . '>' . $this->e($username . ' (' . $user['role'] . ')') . '</option>';
         }
         return $html;

@@ -63,6 +63,14 @@ final class MachineAccessPolicy
         if (isset($security['machine_allowed_scopes'])) {
             $allowed = array_intersect($allowed, (array)$security['machine_allowed_scopes']);
         }
+        if (isset($access['studio'])) {
+            if ($scopes !== ['health:read'] || ($access['studio']['base_url'] ?? '') !== HealthIdentity::base(\Batoi\Press\Core\Config::load($this->paths->root())->site())
+                || (isset($access['studio']['pending_until']) && $access['studio']['pending_until'] <= time())) return null;
+            $approver = $this->resolve(['principal_username' => $access['issued_by'] ?? '',
+                'principal_created_at' => $access['studio']['owner_created_at'] ?? '', 'scopes' => ['health:read'],
+                'created_at' => $access['created_at'] ?? '']);
+            if (($approver['role'] ?? '') !== 'owner') return null;
+        }
         if (in_array('health:read', $scopes, true)) {
             try {
                 $identity = (new HealthIdentity($this->paths))->current();

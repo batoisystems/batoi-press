@@ -30,6 +30,7 @@ use Batoi\Press\Application\Recaptcha;
 use Batoi\Press\Application\PostDiscussion;
 use Batoi\Press\Application\SiteSearch;
 use Batoi\Press\Api\ApiController;
+use Batoi\Press\Security\{StudioPairing, StudioResolver};
 use Batoi\Press\Api\OAuthMetadataController;
 use Batoi\Press\Content\CommentRepository;
 use Batoi\Press\Content\PageRepository;
@@ -54,7 +55,8 @@ final class Router
         private readonly PageRepository $pages,
         private readonly PostRepository $posts,
         private readonly Config $config,
-        private readonly ?ProductRepository $productRepository = null
+        private readonly ?ProductRepository $productRepository = null,
+        private readonly StudioResolver $studioResolver = new StudioResolver()
     ) {
     }
 
@@ -72,7 +74,7 @@ final class Router
         }
 
         if ($request->path === '/api/v2' || str_starts_with($request->path, '/api/v2/')) {
-            return (new ApiController($this->config, $this->pages, $this->posts))->handle($request);
+            return (new ApiController($this->config, $this->pages, $this->posts, $this->studioResolver))->handle($request);
         }
 
         if ($request->path === '/mcp') {
@@ -325,10 +327,20 @@ final class Router
 
         $user = $auth->user();
         if ($user === null) {
-            return Response::redirect('/admin/login');
+            if ($request->method === 'GET' && $request->path === StudioPairing::REVIEW
+                && array_keys($request->query) === ['request'] && StudioPairing::validId($request->query['request'])) {
+                try {
+                    StudioPairing::origin($this->config, $request);
+                    $session->set('studio_login', ['id' => $request->query['request'], 'until' => time() + 600]);
+                } catch (\Batoi\Press\Security\MachineAccessException $error) {
+                    return Response::html('Invalid Studio origin.', $error->status());
+                }
+            }
+            return Response::redirect('/admin/login')->withHeader('Referrer-Policy', 'no-referrer');
         }
         $user['_commerce_active'] = (new \Batoi\Press\Commerce\StoreSettings($this->config))->read()['enabled'] || is_file($this->config->paths()->dataPath('commerce/state.json')) || is_dir($this->config->paths()->dataPath('commerce/orders'));
-        if ($request->path !== '/admin/updates/upgrade-status' || $request->method !== 'GET') {
+        $statusPoll = $request->method === 'GET' && $request->path === '/admin/connections' && $request->header('X-Press-Studio-Status') === '1';
+        if (!$statusPoll && ($request->path !== '/admin/updates/upgrade-status' || $request->method !== 'GET')) {
             $audit->recordRequest($user, $request);
         }
         AdminLayout::setUser($user);
@@ -603,7 +615,15 @@ final class Router
             return (new UserController($this->config, $files, $csrf, $audit, $user))->index();
         }
 
+        if (in_array($request->path, [StudioPairing::REVIEW, StudioPairing::DECISION], true)) {
+            return (new ConnectionController($this->config, new AccessTokenRepository($this->config->paths(), $files), $csrf, $audit, $user))
+                ->studio($request, $this->studioResolver)->withHeader('Referrer-Policy', 'no-referrer');
+        }
         if ($request->path === '/admin/connections') {
+            if ($statusPoll) {
+                $state = (new AccessTokenRepository($this->config->paths(), $files))->studioStatus();
+                return Response::json(['status' => $state['status']])->withHeader('Cache-Control', 'private, no-store');
+            }
             return (new ConnectionController($this->config, new AccessTokenRepository($this->config->paths(), $files), $csrf, $audit, $user))->index();
         }
 

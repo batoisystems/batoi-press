@@ -13,6 +13,8 @@ use RuntimeException;
 
 final class AccessTokenRepository
 {
+    use StudioGrants;
+
     public const SCOPES = [
         'health:read',
         'site:read',
@@ -107,7 +109,7 @@ final class AccessTokenRepository
         ];
     }
 
-    public function authenticate(string $token, array $requiredScopes = []): ?array
+    public function authenticate(string $token, array $requiredScopes = [], bool $identityCheck = false): ?array
     {
         if (preg_match(self::TOKEN_PATTERN, trim($token), $matches) !== 1) {
             return null;
@@ -115,11 +117,13 @@ final class AccessTokenRepository
 
         $requiredScopes = $this->normalizeScopes($requiredScopes);
         $record = $this->find($matches[1]);
-        if ($record === null || !$this->active($record)) {
+        if ($record === null || !$this->active($record) || (isset($record['studio']['pending_until']) && !$identityCheck)) {
             return null;
         }
 
-        $secretHash = (string)($record['secret_hash'] ?? '');
+        // Staged hashes are deliberately invisible to pre-pairing releases.
+        $field = isset($record['studio']['pending_until']) ? 'pending_hash' : 'secret_hash';
+        $secretHash = (string)($record[$field] ?? '');
         if ($secretHash === '' || !password_verify($matches[2], $secretHash)) {
             return null;
         }
@@ -129,12 +133,17 @@ final class AccessTokenRepository
             return null;
         }
 
+        if (isset($record['studio'])) {
+            $record = $this->find($matches[1]);
+            if (!$record || !$this->active($record) || !hash_equals($secretHash, $record[$field] ?? '')) return null;
+        }
         return $this->publicRecord($record);
     }
 
     public function all(): array
     {
-        $records = array_map(fn (array $record): array => $this->publicRecord($record), $this->read()['tokens']);
+        $records = array_map(fn (array $record): array => $this->publicRecord($record),
+            array_filter($this->read()['tokens'], static fn (array $record): bool => !isset($record['studio'])));
         usort($records, static fn (array $a, array $b): int => strcmp((string)$b['created_at'], (string)$a['created_at']));
         return $records;
     }
@@ -145,7 +154,7 @@ final class AccessTokenRepository
         $issued = null;
         $this->mutate(function (array $data) use ($id, &$issued): array {
             foreach ($data['tokens'] as &$record) {
-                if (($record['id'] ?? '') !== $id || !$this->active($record)) continue;
+                if (($record['id'] ?? '') !== $id || isset($record['studio']) || !$this->active($record)) continue;
                 $secret = $this->base64Url(random_bytes(32));
                 $record['secret_hash'] = password_hash($secret, PASSWORD_DEFAULT);
                 $record['rotated_at'] = date(DATE_ATOM);
@@ -184,7 +193,11 @@ final class AccessTokenRepository
             foreach ($data['tokens'] as &$record) {
                 if (($record['id'] ?? '') === $access['id'] && $this->active($record)
                     && ($record['rotation_id'] ?? null) === ($access['rotation_id'] ?? null)) {
-                    $record['last_health_read_at'] = gmdate(DATE_ATOM);
+                    if (isset($access['studio']['pending_until'])) {
+                        if (isset($record['studio']['pending_until'])) $record['studio']['verified_at'] = time();
+                    } else {
+                        $record['last_health_read_at'] = gmdate(DATE_ATOM);
+                    }
                     break;
                 }
             }
@@ -202,7 +215,7 @@ final class AccessTokenRepository
         $when = ($revokedAt ?? new DateTimeImmutable())->format(DATE_ATOM);
         $this->mutate(function (array $data) use ($id, $when, &$changed): array {
             foreach ($data['tokens'] as &$record) {
-                if (($record['id'] ?? null) === $id && empty($record['revoked_at'])) {
+                if (($record['id'] ?? null) === $id && !isset($record['studio']) && empty($record['revoked_at'])) {
                     $record['revoked_at'] = $when;
                     $changed = true;
                     break;
@@ -227,6 +240,7 @@ final class AccessTokenRepository
 
     private function active(array $record): bool
     {
+        if (isset($record['studio']['pending_until']) && $record['studio']['pending_until'] <= time()) return false;
         if (!empty($record['revoked_at'])) {
             return false;
         }
@@ -278,19 +292,22 @@ final class AccessTokenRepository
             'last_health_read_at' => $record['last_health_read_at'] ?? null,
             'last_used_at' => $record['last_used_at'] ?? null,
             'active' => $this->active($record),
-        ];
+        ] + (isset($record['studio']) ? ['studio' => $record['studio']] : []);
     }
 
     private function read(): array
     {
         $path = $this->path();
+        if (is_link($path) || is_link(dirname($path))) throw new RuntimeException('Invalid access token storage.');
         if (!is_file($path)) {
             return ['schema_version' => 1, 'tokens' => []];
         }
 
         $data = $this->files->readJson($path);
         $tokens = is_array($data['tokens'] ?? null) ? $data['tokens'] : [];
-        return ['schema_version' => 1, 'tokens' => array_values(array_filter($tokens, 'is_array'))];
+        if (isset($data['studio']) && !is_array($data['studio']['requests'] ?? null)) throw new RuntimeException('Invalid Studio grant storage.');
+        return ['schema_version' => 1, 'tokens' => array_values(array_filter($tokens, 'is_array'))]
+            + array_intersect_key($data, ['studio' => true]);
     }
 
     private function mutate(callable $callback): void
@@ -301,6 +318,7 @@ final class AccessTokenRepository
             throw new RuntimeException('Unable to create access token storage directory.');
         }
 
+        if (is_link($directory) || is_link($path . '.lock')) throw new RuntimeException('Invalid access token storage.');
         $lock = fopen($path . '.lock', 'c+');
         if ($lock === false || !flock($lock, LOCK_EX)) {
             if (is_resource($lock)) {
@@ -320,7 +338,9 @@ final class AccessTokenRepository
             }
 
             $temporary = $path . '.tmp-' . bin2hex(random_bytes(6));
-            if (file_put_contents($temporary, $encoded . PHP_EOL, LOCK_EX) === false || !rename($temporary, $path)) {
+            $payload = $encoded . PHP_EOL;
+            if (file_put_contents($temporary, $payload, LOCK_EX) !== strlen($payload)
+                || !chmod($temporary, 0600) || !rename($temporary, $path)) {
                 @unlink($temporary);
                 throw new RuntimeException('Unable to publish access token storage.');
             }

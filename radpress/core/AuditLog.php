@@ -39,6 +39,7 @@ final class AuditLog
     {
         $path = $request->path;
         $query = $request->query;
+        if (in_array($path, [\Batoi\Press\Security\StudioPairing::REVIEW, \Batoi\Press\Security\StudioPairing::DECISION], true)) return; // Dedicated pairing audit omits query and agent.
         if ($path === '/admin/collections') unset($query['q'], $query['value']);
         $kind = match (true) {
             str_contains($path, '/download/') => 'admin.download',

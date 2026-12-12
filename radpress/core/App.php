@@ -8,10 +8,11 @@ use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
 use Batoi\Press\Content\ProductRepository;
 use Batoi\Press\Security\SecurityHeaders;
+use Batoi\Press\Security\{StudioPairing, StudioResolver};
 
 final class App
 {
-    public function __construct(private readonly string $root)
+    public function __construct(private readonly string $root, private readonly StudioResolver $studioResolver = new StudioResolver())
     {
     }
 
@@ -23,9 +24,10 @@ final class App
         class_exists(Response::class);
         $config = Config::load($this->root);
         $site = $config->site();
-        $redirect = PublicDelivery::canonicalHost($request, (string)($site['base_url'] ?? ''));
+        $pairing = in_array($request->path, [StudioPairing::EXCHANGE, StudioPairing::CONFIRM], true);
+        $redirect = $pairing ? null : PublicDelivery::canonicalHost($request, (string)($site['base_url'] ?? ''));
         if ($redirect !== null) return SecurityHeaders::apply($redirect, $request, $config)->withHeader('X-Request-ID', $request->requestId);
-        $healthReport = HealthReports::isRoute($request->path);
+        $healthReport = $pairing || HealthReports::isRoute($request->path);
         if (!$healthReport && !str_starts_with($request->path, '/admin')) {
             try { $GLOBALS['bp_plugin_context'] = (new PluginManager($config->paths()))->boot(); }
             catch (\RuntimeException) { return SecurityHeaders::apply(Response::html('An optional extension is unavailable. Please try again later.', 503), $request, $config); }
@@ -66,10 +68,10 @@ final class App
             }
         }
 
-        $response = (new Router($theme, $pages, $posts, $config, $products))->dispatch($request);
+        $response = (new Router($theme, $pages, $posts, $config, $products, $this->studioResolver))->dispatch($request);
         if ($adminPreview) $response = $response->withHeader('Cache-Control', 'private, no-store')->withHeader('X-Robots-Tag', 'noindex, nofollow');
         if (str_starts_with($request->path, '/admin')) $response = $response->withHeader('Cache-Control', 'private, no-store');
-        $response = PublicDelivery::compress($request, $response, $site);
+        if (!$pairing) $response = PublicDelivery::compress($request, $response, $site);
         return SecurityHeaders::apply($response, $request, $config)->withHeader('X-Request-ID', (string)($response->headers()['X-Request-ID'] ?? $request->requestId));
     }
 }

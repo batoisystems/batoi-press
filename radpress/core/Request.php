@@ -40,7 +40,9 @@ final class Request
             $_GET,
             $_POST,
             $_SERVER,
-            (string)file_get_contents('php://input')
+            in_array($path, [\Batoi\Press\Security\StudioPairing::EXCHANGE, \Batoi\Press\Security\StudioPairing::CONFIRM], true)
+                ? (string)file_get_contents('php://input', false, null, 0, 2049)
+                : (string)file_get_contents('php://input')
         );
     }
 

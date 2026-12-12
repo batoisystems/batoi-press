@@ -1,4 +1,425 @@
 {
+  "pairing_v1": {
+    "base_url": "https://example.org/press",
+    "review": {
+      "method": "GET",
+      "path": "/admin/connections/studio?request=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "unauthenticated": 302,
+      "status": 200
+    },
+    "resolver": {
+      "method": "POST",
+      "url": "https://www.batoi.com/api/press-studio/pairing/resolve/",
+      "json": {
+        "request_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "version": 1,
+            "request_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "operation": "connect",
+            "workspace_name": "Example Workspace",
+            "site_name": "Example Press",
+            "workspace_uid": "ws_example",
+            "site_uid": "site_example",
+            "environment": "sandbox",
+            "base_url": "https://example.org/press",
+            "installation_id": null,
+            "connection_id": null,
+            "scope": "health:read",
+            "code_challenge_method": "S256",
+            "code_challenge": "[S256 challenge redacted]",
+            "issued_at": "2026-12-13T10:00:00Z",
+            "expires_at": "2026-12-13T10:10:00Z"
+          }
+        }
+      },
+      "cancelled": 410,
+      "temporary_failure": 503
+    },
+    "decision": {
+      "method": "POST",
+      "path": "/admin/connections/studio/decision",
+      "form": {
+        "csrf_token": "[redacted]",
+        "review": "[redacted]",
+        "principal": "example_owner",
+        "days": "30",
+        "current_password": "[redacted]",
+        "mfa_code": "[redacted]",
+        "decision": "approve"
+      },
+      "alternatives": [
+        "decline",
+        "revoke"
+      ],
+      "status": 303,
+      "location": "/press/admin/connections"
+    },
+    "exchange": {
+      "method": "POST",
+      "path": "/api/v2/health/pairing/exchange",
+      "json": {
+        "request_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "code_verifier": "[redacted]"
+      },
+      "pending": {
+        "status": 202,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001",
+          "Retry-After": "3"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "status": "pending",
+            "retry_after": 3
+          }
+        }
+      },
+      "claimed": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "request_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "connection_id": "0123456789abcdef01234567",
+            "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
+            "workspace_uid": "ws_example",
+            "site_uid": "site_example",
+            "environment": "sandbox",
+            "base_url": "https://example.org/press",
+            "scope": "health:read",
+            "expires_at": "2027-01-12T10:01:00Z",
+            "confirm_by": "2026-12-13T10:06:00Z",
+            "access_token": "[redacted]"
+          }
+        }
+      }
+    },
+    "identity": {
+      "method": "GET",
+      "path": "/api/v2/health",
+      "headers": {
+        "Authorization": "Bearer [redacted]"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "state": "identity_only",
+            "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
+            "base_url": "https://example.org/press",
+            "scope": "health:read",
+            "connection_id": "0123456789abcdef01234567"
+          }
+        }
+      }
+    },
+    "confirm": {
+      "method": "POST",
+      "path": "/api/v2/health/pairing/confirm",
+      "json": {
+        "request_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "code_verifier": "[redacted]",
+        "connection_id": "0123456789abcdef01234567",
+        "decision": "confirm"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "status": "confirmed"
+          }
+        }
+      },
+      "retry": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "status": "confirmed"
+          }
+        }
+      }
+    },
+    "abort": {
+      "method": "POST",
+      "path": "/api/v2/health/pairing/confirm",
+      "json": {
+        "request_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "code_verifier": "[redacted]",
+        "connection_id": "0123456789abcdef01234567",
+        "decision": "abort"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "status": "aborted"
+          }
+        }
+      }
+    },
+    "after_confirmation": {
+      "method": "GET",
+      "path": "/api/v2/health",
+      "headers": {
+        "Authorization": "Bearer [redacted]"
+      },
+      "response_fixture": "complete_summary"
+    },
+    "subsequent_request_changes": {
+      "operation_options": [
+        "renew",
+        "replace",
+        "disconnect"
+      ],
+      "request_id": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "connection_id": "0123456789abcdef01234567",
+      "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
+      "code_challenge": "[fresh S256 challenge redacted]",
+      "issued_at": "2026-12-14T10:00:00Z",
+      "expires_at": "2026-12-14T10:10:00Z"
+    },
+    "terminal_exchange": {
+      "confirmed": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "status": "confirmed"
+          }
+        }
+      },
+      "disconnected": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "status": "disconnected"
+          }
+        }
+      },
+      "revoked": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "status": "revoked"
+          }
+        }
+      },
+      "superseded": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "status": "superseded"
+          }
+        }
+      },
+      "aborted": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "data": {
+            "status": "aborted"
+          }
+        }
+      }
+    },
+    "errors": {
+      "invalid_proof": {
+        "status": 401,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "invalid_proof",
+            "message": "Invalid pairing proof."
+          }
+        }
+      },
+      "access_denied": {
+        "status": 403,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "access_denied",
+            "message": "The Owner declined this request."
+          }
+        }
+      },
+      "policy_denied": {
+        "status": 403,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "policy_denied",
+            "message": "The current Owner, reporting principal or installation policy does not permit this grant."
+          }
+        }
+      },
+      "already_claimed": {
+        "status": 409,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "already_claimed",
+            "message": "Already claimed. Abort the staged grant or wait for expiry."
+          }
+        }
+      },
+      "binding_conflict": {
+        "status": 409,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "binding_conflict",
+            "message": "The request or installation binding changed. Review Connections and start again in Studio."
+          }
+        }
+      },
+      "identity_unverified": {
+        "status": 409,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "identity_unverified",
+            "message": "Verify installation identity first."
+          }
+        }
+      },
+      "request_expired": {
+        "status": 410,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "request_expired",
+            "message": "Start a new request in Studio."
+          }
+        }
+      },
+      "request_cancelled": {
+        "status": 410,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "request_cancelled",
+            "message": "This request is no longer available. Start again in Studio."
+          }
+        }
+      },
+      "rate_limited": {
+        "status": 429,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001",
+          "Retry-After": "60"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "rate_limited",
+            "message": "Retry later."
+          }
+        }
+      },
+      "resolver_unavailable": {
+        "status": 503,
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "X-Request-Id": "000000000000000000000001",
+          "Retry-After": "5"
+        },
+        "body": {
+          "request_id": "000000000000000000000001",
+          "error": {
+            "code": "resolver_unavailable",
+            "message": "Studio is temporarily unavailable. Retry shortly."
+          }
+        }
+      }
+    }
+  },
   "complete_summary": {
     "status": 200,
     "headers": {

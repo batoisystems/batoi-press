@@ -70,18 +70,13 @@ final class VersionChecker
         // Resolve DNS records directly for these workers, retaining the original
         // HTTPS hostname for SNI and certificate verification. Fail closed if
         // this transport is unavailable; do not fall back to the crashing path.
-        $nativeResolverUnsafe = self::requiresDirectDns(PHP_OS_FAMILY, PHP_SAPI);
-        if ($nativeResolverUnsafe) {
-            foreach (['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'] as $variable) {
-                if (getenv($variable)) return false; // Do not bypass a configured proxy or resolve it unsafely.
-            }
-        }
-        $resolve = $nativeResolverUnsafe ? self::directDnsEntry($this->manifestUrl) : null;
-        if ($nativeResolverUnsafe && $resolve === null) return false;
+        $dns = self::curlDnsOptions($this->manifestUrl);
+        if ($dns === false) return false;
+        $nativeResolverUnsafe = $dns !== [];
         if (function_exists('curl_init')) {
             $handle = curl_init($this->manifestUrl);
             if ($handle !== false) {
-                curl_setopt_array($handle, [
+                if (!curl_setopt_array($handle, $dns + [
                     CURLOPT_RETURNTRANSFER => true,
                     CURLOPT_CONNECTTIMEOUT => 5,
                     CURLOPT_TIMEOUT => 10,
@@ -89,10 +84,7 @@ final class VersionChecker
                     CURLOPT_MAXREDIRS => 3,
                     CURLOPT_HTTPHEADER => ['Accept: application/json'],
                     CURLOPT_USERAGENT => 'Batoi Press Update Checker',
-                ]);
-                if ($nativeResolverUnsafe) {
-                    curl_setopt($handle, CURLOPT_RESOLVE, [$resolve]);
-                }
+                ])) return false;
                 $raw = curl_exec($handle);
                 $status = (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
                 unset($handle); // PHP 8+ releases the handle automatically; curl_close is deprecated in 8.5.
@@ -119,18 +111,24 @@ final class VersionChecker
             && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['fragment']);
     }
 
+    /** Keep the original TLS hostname on macOS web workers. Never bypass a configured proxy. */
+    public static function curlDnsOptions(string $url): array|false
+    {
+        if (!self::requiresDirectDns(PHP_OS_FAMILY, PHP_SAPI)) return [];
+        if (!defined('CURLOPT_RESOLVE')) return false;
+        foreach (['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'] as $variable) {
+            if (getenv($variable)) return false;
+        }
+        $entry = self::directDnsEntry($url);
+        return $entry === null ? false : [CURLOPT_RESOLVE => [$entry]];
+    }
+
     /** Stream a direct HTTPS response into a private file, stopping at the byte limit. */
     public static function downloadHttps(string $url, $file, int $maxBytes, int $timeout): bool
     {
         if (!self::isHttpsUrl($url) || !function_exists('curl_init')) return false;
-        $resolve = null;
-        if (self::requiresDirectDns(PHP_OS_FAMILY, PHP_SAPI)) {
-            foreach (['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'] as $variable) {
-                if (getenv($variable)) return false;
-            }
-            $resolve = self::directDnsEntry($url);
-            if ($resolve === null) return false;
-        }
+        $dns = self::curlDnsOptions($url);
+        if ($dns === false) return false;
         $handle = curl_init($url);
         if ($handle === false) return false;
         $written = 0;
@@ -149,8 +147,7 @@ final class VersionChecker
                 return $length;
             },
         ];
-        if ($resolve !== null) $options[CURLOPT_RESOLVE] = [$resolve];
-        if (!curl_setopt_array($handle, $options) || curl_exec($handle) !== true) return false;
+        if (!curl_setopt_array($handle, $dns + $options) || curl_exec($handle) !== true) return false;
         return (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE) === 200 && $written > 0 && fflush($file);
     }
 

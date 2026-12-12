@@ -34,7 +34,8 @@ final class MachineAuthenticator
             throw $this->unauthorized('A bearer access token is required.', $requiredScopes);
         }
 
-        $access = $this->tokens->authenticate($matches[1]);
+        $access = $this->tokens->authenticate($matches[1], identityCheck: $request->method === 'GET'
+            && $request->path === \Batoi\Press\Application\HealthReports::SUMMARY);
         if ($access === null && $allowOAuth) {
             $verifier = new OAuthTokenVerifier($this->config->paths(), $this->oauthConfiguration());
             $access = $verifier->verify($matches[1]);
@@ -46,7 +47,11 @@ final class MachineAuthenticator
             }
         }
         if ($access !== null) {
-            $access = (new MachineAccessPolicy($this->config->paths()))->resolve($access);
+            $authorized = (new MachineAccessPolicy($this->config->paths()))->resolve($access);
+            if ($authorized === null && isset($access['studio']['pending_until'])) {
+                $this->tokens->failStudioVerification($access['id']);
+            }
+            $access = $authorized;
         }
         if ($access === null) {
             throw $this->unauthorized('The bearer access token is invalid, expired, revoked, or intended for another resource.', $requiredScopes);

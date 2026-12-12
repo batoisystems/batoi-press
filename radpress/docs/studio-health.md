@@ -8,7 +8,68 @@
 4. Publish the evaluated population and compare complete assessments. Count records that leave public scope separately from fixes.
 5. Verify scheduling, large inventories, theme isolation, visibility changes and the Studio contract on local fixtures.
 
-## Operator setup
+## Owner-approved connection v1
+
+**4.13.0** is the first Press release with pairing support. The 4.11 manual flow and 4.12 health schema and rules remain available. Pairing needs the Platform implementation below. Do not advertise assisted setup from the release number alone during rollout.
+
+1. In Studio select the site and environment, then **Connect reporting**. Leave the Studio tab open.
+2. Sign in as a local Press Owner. In **Connections**, verify the workspace, site, environment, HTTPS Base URL including any folder, operation and identity. Select an eligible local Owner or Admin and 7, 30 (default), 90 or 365 days. Enter the current password and configured second factor to approve or decline.
+3. Press shows **Connecting** during handoff. **Connected** means the grant was verified and confirmed. Check assessment freshness separately in **Hosting Health**. The Owner can revoke immediately from Connections while Studio is offline. Renew and replace always require fresh approval. Studio retains history after revocation.
+
+No SQL, application key, scheduled pairing job or manual UUID entry is required in Press. Use the existing writable private data directory, a valid HTTPS Base URL, PHP cURL with a trusted CA store and outbound HTTPS to the fixed resolver. Allow only the required machine scope in any restrictive policy. No installation, update, ordinary visit, health refresh or credential test performs pairing. The existing connection and external OAuth workflows remain independent.
+
+### Wire contract and Platform handoff
+
+See [sanitized v1 fixtures](examples/studio-health.json) under `pairing_v1`. All Press paths append to the exact canonical HTTPS Base URL without a trailing slash. Preserve any installation folder. No route aliases, browser callback, URL-supplied metadata or redirects are supported for machine calls. Validate the TLS peer, approved destination and mount on every backend call. Keep proofs, passwords, bearer material, response bodies and session identifiers out of logs, traces, analytics, notifications and browser state.
+
+| Caller | Request | Response and action |
+| --- | --- | --- |
+| Studio browser | `GET /admin/connections/studio?request=<request_id>` | Press returns the Owner review or redirects through local sign-in. Only the opaque request ID travels from Studio in the URL. |
+| Press backend | `POST https://www.batoi.com/api/press-studio/pairing/resolve/` | Send JSON containing only `request_id`. Return HTTP 200 JSON with the exact immutable descriptor in `data`. Maximum 8192 bytes, connect timeout 2 s, total 5 s, no redirects. Return 403, 404 or 410 for withdrawn, unknown or expired requests. Temporary failure should return 503. |
+| Press Owner | `POST /admin/connections/studio/decision` | Same-session form with CSRF, review nonce, decision approve or decline, principal, days, current password and configured MFA. Local revoke uses decision revoke and the displayed target instead of a review nonce. Success returns 303 to `/admin/connections`. Never submit this form from Studio. |
+| Studio backend | `POST /api/v2/health/pairing/exchange` | JSON with exactly `request_id` and `code_verifier`. Pending returns 202 with Retry-After 3 seconds. A successful claim returns 200 once. Terminal states return status alone in data. |
+| Studio backend | `GET /api/v2/health` | Pass the staged bearer only on this request before confirmation. Expect `state=identity_only`, installation_id, connection_id, base_url and scope. Verify all five. No report is visible yet. |
+| Studio backend | `POST /api/v2/health/pairing/confirm` | JSON with exactly `request_id`, `code_verifier`, `connection_id`, and `decision` equal to `confirm` or `abort`. Expect HTTP 200 with status. Retry the identical transaction after a lost response. |
+| Studio backend | `GET /api/v2/health`, then coverage and findings | With the confirmed bearer, check the UUID and URL again. Collect the first available report using the existing assessment and cursor contract. Partial or unavailable assessments do not invalidate the connection. |
+
+**Create and resolve.** Require current workspace Owner/Admin authority and entitlement. Store the initiating account, workspace, Press site UID, environment, selected verified HTTPS URL and request state in the live Platform database. Generate a fresh random 32-byte lowercase hex request ID (64 characters) and a separate random verifier (43–128 RFC 7636 unreserved ASCII characters with at least 256 bits of entropy). Keep the verifier in the approved vault. Compute S256 as unpadded base64url of the binary SHA-256 digest of the ASCII verifier. Do not disclose the verifier through the resolver.
+
+The resolver must return exactly the 16 descriptor properties in the fixture. Version is integer 1. UIDs are 1–128 ASCII alphanumeric, underscore or hyphen characters starting with an alphanumeric. Display names must be nonblank UTF-8 of at most 180 bytes without control characters, formatting controls or angle brackets. Use `live`, `beta` or `sandbox`, exact scope `health:read`, challenge method `S256` and UTC second timestamps ending in Z. Issue for at most 600 seconds. Keep the descriptor available and unchanged through confirmation. Press resolves at review, approval, claim and confirmation. Cancel promptly on authorization loss.
+
+**Bind and exchange.** On `connect`, both installation_id and connection_id must be null. Press supplies the local UUID. For `renew`, `replace` and `disconnect`, supply the bound UUID and current 24-character lowercase hex connection ID. The workspace, site, environment and base must still match. Only one managed binding can be active. After a clone reset or intended change of destination, explicitly revoke the inherited binding locally and start a new connection.
+
+Recheck entitlement and membership before exchange and confirmation. Use a single polling worker per transaction. Send JSON of at most 2048 bytes with no query, cookies, Origin, Sec-Fetch-Site or authorization header to the pairing endpoints. Press returns private, no-store JSON with an outer server-generated request_id for diagnostics and either data or error. The inner data.request_id identifies the transaction. The 120-second claim window starts at approval and cannot exceed request expiry. Unknown well-formed requests stay pending without an outbound lookup. Stop polling at the Studio deadline.
+
+**Stage and recover.** Compare the returned transaction, workspace, site, environment, base, UUID, scope and expiry. Save the new connection ID, deadlines and an encrypted staging reference durably before confirmation. Retain the previous vault entry. Verify identity, then confirm within 300 seconds of claim and before request expiry, using the earlier deadline in confirm_by. Press activates the new grant and retires the old one in one locked write. Promote the staged reference only on `confirmed`. Receipt retries return status only for up to 24 hours. Reconcile lost confirmation responses by retrying confirmation or exchange with the same proof. Never infer success from elapsed time. A late abort can return confirmed. Treat superseded and revoked as terminal and check the current environment before changing any vault references.
+
+On failed storage or identity verification abort with the new connection ID. If the claim response was lost and no ID is available, leave the old grant intact and wait for stage expiry before restarting. Expired stages are denied even before cleanup. Owner-approved disconnect immediately retires the managed grant and its pending changes. Exchange then returns `disconnected` without a credential. Manual tokens remain separate.
+
+| HTTP | Code or status | Client behavior |
+| --- | --- | --- |
+| 200 | claimed payload or confirmed, aborted, disconnected, superseded, revoked | Only the initial claim includes a credential. Stop polling on terminal status. |
+| 202 | pending | Wait 3 seconds, subject to the transaction deadline. |
+| 400, 405, 415, 421 | invalid_request, invalid_descriptor, https_required, method_not_allowed, unsupported_media_type, installation_host_mismatch | Correct the integration or canonical URL before starting again. |
+| 401, 403 | invalid_proof, access_denied, policy_denied, backend_required | Stop. Invalid proof does not spend the approval. |
+| 409 | binding_conflict, already_claimed, identity_unverified | Reconcile an existing claim or verify identity before confirming. Never overwrite a binding on conflict. |
+| 410 | request_expired, request_cancelled | Discard failed staging and start again with fresh Owner approval. |
+| 429 | rate_limited | Honor Retry-After. Backend limits are 90 requests per IP per minute and 10 failed proofs per IP per 300 seconds. Press limits reviews to 20 per Owner per 300 seconds and keeps up to 128 request records. |
+| 503 | resolver_unavailable, temporarily_unavailable, reporting_unavailable | Respect Retry-After (5 seconds for transient failures) within the deadline. Check HTTPS configuration if unavailable. |
+
+**Studio rollout.** Use trusted installation inventory or authenticated API discovery capability `health_pairing_v1` when already available. With no prior credentials, the first backend exchange for a fresh request can check for the exact 202 contract before opening review. Never request broader scopes for setup. Retain manual setup on older releases. Implement `https://www.batoi.com/bpstudio/?operation=renew|replace&workspace_uid=…&site_uid=…&environment=…&connection_id=…` as authenticated navigation hints only. Require explicit Studio action, independent authority checks and a fresh transaction. Schedule renewal reminders and report collection. Keep uptime and public checks independent.
+
+Run `php radpress/tests/studio_pairing.php` with pcntl for the concurrent claim test. The simulator in `radpress/tests/fixtures/StudioSimulator.php` uses synthetic accounts and in-process requests. No production setting can redirect the resolver. Keep fixtures, tokens, private runtime metadata, and test credentials outside release packages.
+
+### Pairing change inventory
+
+| Area | Files relative to the Press checkout |
+| --- | --- |
+| Owner experience | `radpress/admin/AuthController.php`, `ConnectionController.php`, `StudioConnection.php`, `HealthController.php`, `public_html/assets/css/style.css`, `public_html/assets/js/app.js` |
+| Request handling | `radpress/core/App.php`, `Router.php`, `Request.php`, `AuditLog.php`, `radpress/api/ApiController.php` |
+| Grant management | `radpress/security/StudioPairing.php`, `StudioResolver.php`, `StudioGrants.php`, `AccessTokenRepository.php`, `MachineAccessPolicy.php`, `MachineAuthenticator.php` |
+| Tests | `radpress/tests/studio_pairing.php`, `studio_pairing.js`, `fixtures/StudioSimulator.php` |
+| Integration | `radpress/docs/studio-health.md`, `machine-interfaces.md`, `examples/studio-health.json` |
+
+## Standalone assessment and manual setup
 
 1. Configure the canonical HTTPS **Base URL** in **Admin → Settings → URLs**. Include the installation subdirectory when present.
 2. As an Owner or Admin, open **Dashboard** or **Hosting Health**. The visible tab checks for due work and continues pending batches automatically. Select **Refresh assessment** to start immediately or **Continue assessment** to advance manually. Inspect the home-page state, coverage, blockers and actions. The editors show findings for the saved public version. Their preview link opens that version.
@@ -119,7 +180,7 @@ The latest snapshot expires within 24 hours and earlier at a known publication b
 
 - Use a server-side credential and verify the returned installation UUID and canonical Base URL against the configured workspace, Press site UID and environment on every fetch. A mismatch fails the integration. Bind paths to the verified origin and expose edit links only to authorized operators.
 - Preserve Studio's external checks, cPanel quota and uptime behavior if reporting fails. Keep the home-page probe and site-wide figures distinct. Compare stable keys across completed, comparable assessments of the same installation, environment and rule version. Treat unpublished records as out of scope.
-- The first release was **4.11.0**. Recommended next release is **4.12.0** with schema **1** and rules **2**. Package the runtime, Admin changes, CLI, contract and examples using the regular Ed25519-signed Press release workflow. Keep the UUID, runtime snapshots, baselines, observations and token state out of distribution artifacts. No SQL migration is required. PHP 8.3+ and private writable data storage follow the existing installation requirements. DOM is required for locally rendered evidence.
+- The first release was **4.11.0**. **4.12.0** introduced the enhanced assessments with schema **1** and rules **2**. Package the runtime, Admin changes, CLI, contract and examples using the regular Ed25519-signed Press release workflow. Keep the UUID, runtime snapshots, baselines, observations and token state out of distribution artifacts. No SQL migration is required. PHP 8.3+ and private writable data storage follow the existing installation requirements. DOM is required for locally rendered evidence.
 - Validate the signed ZIP and index and confirm an in-place upgrade on a local copy retains the domain, theme, content, UUID and existing credential scopes. When updating bundled layouts in a future version, review the affected rendering paths and update the reviewed checksums in `HealthTheme.php` as part of the same release.
 
 ## Changes since 4.11.0

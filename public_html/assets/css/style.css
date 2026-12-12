@@ -3616,3 +3616,12 @@ code {
 .bp-form [data-bp-widget-fields][hidden] {
     display: none;
 }
+
+.bp-studio-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: .65rem 1rem;
+    overflow-wrap: anywhere;
+}
+.bp-studio-facts dt { font-weight: 600; }
+.bp-studio-facts dd { margin: .15rem 0 0; }

@@ -15,6 +15,9 @@ final class HealthController
         if (!in_array(AdminAccess::role($this->user), ['owner', 'admin'], true)) return Response::html('Forbidden', 403)->withHeader('Cache-Control', 'private, no-store');
         $body = AdminLayout::pageHeader('Hosting Health', 'Review the installation and its public content.');
         if ($request !== null && $csrf !== null) $body .= $this->report($request, $csrf);
+        if (AdminAccess::role($this->user) === 'owner') {
+            $body .= '<p>Assessment freshness is independent of Studio access. <a href="/admin/connections">Check reporting in Connections</a>.</p>';
+        }
         $body .= '<h2>Hosting diagnostics</h2>';
         $rows = (new UpdateHealthCheck($this->config->paths()))->hosting();
         $rows[] = ['name' => 'Public asset Cache-Control', 'status' => 'Application policy', 'help' => AssetResponse::policy($this->config->site())];

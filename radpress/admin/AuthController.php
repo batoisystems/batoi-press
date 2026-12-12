@@ -25,7 +25,7 @@ final class AuthController
     public function login(Request $request): Response
     {
         if ($this->auth->check()) {
-            return Response::redirect('/admin');
+            return $this->afterLogin();
         }
         if ($request->method === 'GET' && $this->auth->pendingMfa() !== null) {
             return Response::redirect('/admin/login/mfa');
@@ -56,7 +56,7 @@ final class AuthController
                     if ($result === 'authenticated') {
                         $this->rateLimiter->clear($key);
                         $this->record($username, 'auth.login', 'admin', $request);
-                        return Response::redirect('/admin');
+                        return $this->afterLogin();
                     }
                     if ($result === 'mfa_required') {
                         $this->rateLimiter->clear($key);
@@ -89,7 +89,7 @@ final class AuthController
 
     public function mfa(Request $request): Response
     {
-        if ($this->auth->check()) return Response::redirect('/admin');
+        if ($this->auth->check()) return $this->afterLogin();
         $user = $this->auth->pendingMfa();
         if ($user === null) return Response::redirect('/admin/login');
 
@@ -108,7 +108,7 @@ final class AuthController
                 if ($method !== null) {
                     $this->rateLimiter->clear($key);
                     $this->record($username, 'auth.login', 'admin', $request, 'success', ['mfa' => $method]);
-                    return Response::redirect('/admin');
+                    return $this->afterLogin();
                 }
 
                 $error = 'Verification code is invalid or expired.';
@@ -123,6 +123,15 @@ final class AuthController
         $html .= '<label>Verification code <input type="text" name="mfa_code" required maxlength="12" inputmode="numeric" autocomplete="one-time-code" spellcheck="false"></label>';
         $html .= AdminLayout::submitButton('Verify and Continue', 'shield') . '</form>';
         return Response::html($this->layout('Two-factor verification', $html))->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    private function afterLogin(): Response
+    {
+        $pending = $this->csrf->session()->pull('studio_login', []);
+        if (($pending['until'] ?? 0) > time() && \Batoi\Press\Security\StudioPairing::validId($pending['id'] ?? null)) {
+            return Response::redirect(\Batoi\Press\Security\StudioPairing::REVIEW . '?request=' . $pending['id']);
+        }
+        return Response::redirect('/admin');
     }
 
     public function forgotPassword(): Response

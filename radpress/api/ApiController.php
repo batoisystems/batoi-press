@@ -20,6 +20,7 @@ use Batoi\Press\Core\Response;
 use Batoi\Press\Security\MachineAccessException;
 use Batoi\Press\Security\MachineAuthenticator;
 use Batoi\Press\Security\AccessTokenRepository;
+use Batoi\Press\Security\{RateLimiter, StudioPairing, StudioResolver};
 
 final class ApiController
 {
@@ -30,7 +31,8 @@ final class ApiController
     public function __construct(
         private readonly Config $config,
         PageRepository $pages,
-        PostRepository $posts
+        PostRepository $posts,
+        private readonly StudioResolver $resolver = new StudioResolver()
     ) {
         $this->reads = SiteReadService::create($config, $pages, $posts);
         $this->audit = new AuditLog($config->paths(), new FileStore());
@@ -39,6 +41,7 @@ final class ApiController
 
     public function handle(Request $request): Response
     {
+        if (in_array($request->path, [StudioPairing::EXCHANGE, StudioPairing::CONFIRM], true)) return $this->pairing($request);
         $health = HealthReports::isRoute($request->path);
         $requestId = $health ? $request->requestId : $this->requestId($request);
         if ($health && ($https = strtolower((string)($request->server['HTTPS'] ?? ''))) !== 'on' && $https !== '1') {
@@ -67,6 +70,8 @@ final class ApiController
             if ($health && $response->status() === 200) {
                 (new AccessTokenRepository($this->config->paths()))->markHealthRead($access);
             }
+        } catch (MachineAccessException $exception) {
+            $response = $this->error($exception->errorCode(), $exception->getMessage(), $exception->status(), $requestId);
         } catch (ContentMutationException $exception) {
             $response = $this->error($exception->errorCode(), $exception->getMessage(), $exception->httpStatus(), $requestId, [], $exception->details());
         } catch (\Throwable $exception) {
@@ -84,6 +89,59 @@ final class ApiController
             $response->status() < 400 ? 'success' : 'failed',
             ['request_id' => $requestId, 'method' => $request->method, 'status' => $response->status()]
         );
+        return $response;
+    }
+
+    private function pairing(Request $request): Response
+    {
+        $rid = $request->requestId;
+        $outcome = 'temporarily_unavailable';
+        try {
+            $ip = (string)($request->server['REMOTE_ADDR'] ?? 'unknown');
+            $paths = $this->config->paths();
+            if (!(new RateLimiter($paths, 90, 60))->consume('studio-pair:' . $ip)) {
+                throw new MachineAccessException('Retry later.', 429, 'rate_limited', ['Retry-After' => '60']);
+            }
+            StudioPairing::origin($this->config, $request);
+            if ($request->method !== 'POST') throw new MachineAccessException('Use POST.', 405, 'method_not_allowed', ['Allow' => 'POST']);
+            if ($request->header('Authorization') !== '' || $request->header('Cookie') !== '' || $request->header('Origin') !== ''
+                || $request->header('Sec-Fetch-Site') !== '') throw new MachineAccessException('Use a backend request.', 403, 'backend_required');
+            if (!preg_match('~^application/json(?:;|$)~i', $request->header('Content-Type'))) {
+                throw new MachineAccessException('Use JSON.', 415, 'unsupported_media_type');
+            }
+            $input = strlen($request->rawBody) <= 2048 ? $request->json() : null;
+            $confirm = $request->path === StudioPairing::CONFIRM;
+            $fields = $confirm ? ['request_id', 'code_verifier', 'connection_id', 'decision'] : ['request_id', 'code_verifier'];
+            if ($request->query || $request->post || !is_array($input) || count($input) !== count($fields)
+                || array_diff($fields, array_keys($input)) || count(array_filter($input, 'is_string')) !== count($fields)
+                || !StudioPairing::validId($input['request_id'])
+                || ($confirm && (!preg_match('/^[a-f0-9]{24}$/D', $input['connection_id']) || !in_array($input['decision'], ['confirm', 'abort'], true)))) {
+                throw new MachineAccessException('Invalid pairing body.', 400, 'invalid_request');
+            }
+            $limiter = new RateLimiter($paths, 10, 300);
+            $key = 'studio-proof:' . $ip;
+            $ticket = $limiter->reserve($key);
+            if (!$ticket) throw new MachineAccessException('Retry later.', 429, 'rate_limited', ['Retry-After' => '300']);
+            try {
+                $data = (new AccessTokenRepository($paths))->studioExchange($input['request_id'], $input['code_verifier'],
+                    $this->resolver, $input['connection_id'] ?? null, $input['decision'] ?? null);
+            } catch (MachineAccessException $error) {
+                if ($error->errorCode() !== 'invalid_proof') $limiter->refund($key, $ticket);
+                throw $error;
+            }
+            $limiter->refund($key, $ticket);
+            $outcome = $data['status'] ?? 'claimed';
+            $response = $outcome === 'pending'
+                ? $this->success($data + ['retry_after' => 3], $rid, false, 202)->withHeader('Retry-After', '3')
+                : $this->success($data, $rid);
+        } catch (MachineAccessException $error) {
+            $outcome = $error->errorCode();
+            $response = $this->error($outcome, $error->getMessage(), $error->status(), $rid, $error->headers());
+        } catch (\Throwable) {
+            $response = $this->error('temporarily_unavailable', 'Pairing is temporarily unavailable.', 503, $rid, ['Retry-After' => '5']);
+        }
+        $this->audit->record('studio', 'machine.api.pairing', $request->path, '', $response->status() < 400 ? 'success' : 'failed',
+            ['request_id' => $rid, 'status' => $response->status(), 'result' => $outcome]);
         return $response;
     }
 
@@ -110,6 +168,13 @@ final class ApiController
             if ($requestHost !== '' && ($authority !== $requestHost && !(($port === null || $port === 443) && $host . ':443' === $requestHost))) {
                 return $this->error('installation_host_mismatch', 'Use the configured installation hostname.', 421, $requestId);
             }
+            if (isset($access['studio'])) {
+                StudioPairing::origin($this->config, $request);
+                if (isset($access['studio']['pending_until'])) {
+                    return $this->success(['state' => 'identity_only', 'installation_id' => $access['reporting_installation_id'],
+                        'base_url' => $base, 'scope' => 'health:read', 'connection_id' => $access['id']], $requestId);
+                }
+            }
             $reports = new HealthReports($this->config);
             return $this->success(match ($request->path) {
                 HealthReports::SUMMARY => $reports->summary(),
@@ -120,6 +185,7 @@ final class ApiController
         if ($request->path === '/api/v2') {
             $discovery = $this->reads->discovery();
             $discovery['capabilities'][] = 'health_read';
+            $discovery['capabilities'][] = 'health_pairing_v1';
             return $this->success($discovery + [
                 'links' => [
                     'site' => '/api/v2/site',
