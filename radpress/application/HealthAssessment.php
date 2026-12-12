@@ -25,7 +25,7 @@ final class HealthAssessment
         $files = new FileStore();
         $html = new HtmlContent($paths, $config->site());
         $this->pages = new PageRepository($paths, $files, $html);
-        $this->posts = new PostRepository($paths, $files, $html);
+        $this->posts = new PostRepository($paths, $files, $html, snapshotReads: true);
         $this->router = new Router(new Theme($paths, $config->site()), $this->pages, $this->posts, $config);
         $this->mount = (string)parse_url(HealthIdentity::base($config->site()) ?? '', PHP_URL_PATH);
     }
@@ -36,11 +36,13 @@ final class HealthAssessment
             || (new MaintenanceMode($this->config->paths()))->active();
         $version = (string)($this->config->update()['current_version'] ?? '');
         return [
-            'schema_version' => 1, 'rule_version' => 1, 'installation_id' => $identity,
+            'schema_version' => 1, 'rule_version' => 2, 'installation_id' => $identity,
             'base_url' => HealthIdentity::base($this->config->site()),
             'press_version' => preg_match('/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-z0-9.-]{1,80})?$/iD', $version) ? $version : null,
             'theme_id' => (new ThemeManager($this->config->paths()))->activeSlug($this->config->site()),
-            'capabilities' => ['findings_path' => $this->mount . '/api/v2/health/findings', 'max_limit' => 100,
+            'capabilities' => ['findings_path' => $this->mount . HealthReports::FINDINGS,
+                'coverage_path' => $this->mount . HealthReports::COVERAGE, 'max_limit' => 100,
+                'batch_limit' => self::MAX_RECORDS, 'inventory_limit' => HealthInventory::MAX_ENTRIES,
                 'types' => ['site', 'page', 'post'], 'severities' => ['error', 'warning', 'info'], 'codes' => HealthRules::reportCodes()],
             'maintenance' => $maintenance,
         ];
@@ -48,12 +50,17 @@ final class HealthAssessment
 
     public function fingerprint(array $facts, array $inventory): string
     {
-        return ContentRevision::for([$facts, $inventory['fingerprint'], $this->config->site(), SecurityHeaders::configured($this->config)]);
+        return ContentRevision::for([$facts, $inventory['fingerprint'], $this->config->site(), SecurityHeaders::configured($this->config),
+            $inventory['theme_revision'] ?? null]);
     }
 
-    public function build(array $facts, array $inventory, int $now): array
+    public function build(array $facts, array $inventory, int $now, array $work = []): array
     {
-        $deadline = microtime(true) + self::TIME_BUDGET;
+        $started = $work['started'] ?? $now;
+        $expires = min($work['expires'] ?? PHP_INT_MAX, $inventory['next_change'] ?? ($now + 300));
+        $progress = ['started' => $started, 'expires' => $expires, 'renders' => $work['renders'] ?? []];
+        $population = [];
+        $observe = [];
         $findings = [];
         $runtime = $this->runtime();
         $security = SecurityHeaders::configured($this->config);
@@ -74,7 +81,7 @@ final class HealthAssessment
             'state' => $homeState, 'reason' => $homeState === 'public' ? null : $homeState,
             'target_exists' => $records === null ? null : $home !== null,
             'resolves_public' => $records === null ? null : $homeState === 'public',
-            'in_sitemap' => $records === null ? null : $this->sitemapContainsHome($facts['base_url']),
+            'in_sitemap' => $records === null ? null : ($work['sitemap'] ?? $this->sitemapContainsHome($facts['base_url'])),
             'public_path' => $homeState === 'public' ? $this->mount . '/' : null,
             'admin_path' => $this->mount . '/admin/settings',
             'render' => ['state' => 'unavailable', 'reason' => $homeState === 'public' ? 'render_not_evaluated' : $homeState],
@@ -85,9 +92,11 @@ final class HealthAssessment
 
         $coverage = ['state' => 'unavailable', 'reason' => 'inventory_unavailable', 'eligible' => null, 'evaluated' => 0,
             'affected' => null, 'by_code' => (object)[], 'by_type' => [], 'saved_evaluated' => 0, 'local_render_evaluated' => 0,
+            'public_response_evaluated' => 0, 'public_response_targets' => 0,
             'coverage' => null, 'affected_fraction' => null, 'structure' => null, 'observed_at' => self::utc($now)];
         if ($records !== null) {
-            $coverage = $this->evaluate($facts, $inventory, $now, $deadline, $homepage, $findings);
+            $progress['sitemap'] = $homepage['in_sitemap'];
+            $coverage = $this->evaluate($facts, $inventory, $now, $homepage, $findings, $progress, $population, $observe);
         }
         $sections = ['homepage' => $homepage, 'content' => $coverage, 'runtime' => $runtime, 'security' => $security] + $areas;
         $homeReason = match (true) {
@@ -106,20 +115,23 @@ final class HealthAssessment
         $summary = $facts + $sections + [
             'state' => $complete ? 'complete' : 'partial', 'reason' => $complete ? null : 'incomplete_sections',
             'assessment_id' => bin2hex(random_bytes(16)), 'observed_at' => self::utc($now),
-            'expires_at' => self::utc($inventory['next_change'] ?? ($now + 300)),
+            'expires_at' => self::utc($progress['expires']),
+            'started_at' => self::utc($started), 'in_progress' => $coverage['reason'] === 'assessment_budget',
         ];
         $order = ['error' => 0, 'warning' => 1, 'info' => 2];
         usort($findings, static fn (array $a, array $b): int => $order[$a['severity']] <=> $order[$b['severity']] ?: strcmp($a['key'], $b['key']));
         $counts = ['error' => 0, 'warning' => 0, 'info' => 0];
         foreach ($findings as $finding) ++$counts[$finding['severity']];
-        return ['summary' => $summary + ['finding_counts' => $counts], 'findings' => $findings];
+        return ['summary' => $summary + ['finding_counts' => $counts], 'findings' => $findings,
+            'work' => $summary['in_progress'] ? $progress : [], 'population' => $population, 'observe' => $observe];
     }
 
-    private function evaluate(array $facts, array $inventory, int $now, float $deadline, array &$homepage, array &$findings): array
+    private function evaluate(array $facts, array $inventory, int $now, array &$homepage, array &$findings,
+        array &$progress, array &$population, array &$observe): array
     {
         $types = PostRepository::typeKeys($inventory['records']['post']);
         $canRender = false;
-        if (!$facts['maintenance'] && $facts['base_url'] !== null && $inventory['renderable'] && class_exists(\DOMDocument::class)) {
+        if (isset($inventory['theme_revision']) && !$facts['maintenance'] && $facts['base_url'] !== null && $inventory['renderable'] && class_exists(\DOMDocument::class)) {
             try {
                 $canRender = HealthTheme::canRender($this->config->paths(), $facts['theme_id']);
             } catch (Throwable) {
@@ -133,6 +145,7 @@ final class HealthAssessment
         foreach ($inventory['records'] as $type => $records) {
             $repo = $type === 'page' ? $this->pages : $this->posts;
             foreach ($records as $slug => $record) {
+                $slug = (string)$slug;
                 if ($facts['maintenance'] || !PublicationState::isPublic($record, $now)) continue;
                 $isHome = $type === 'page' && $slug === $homeSlug;
                 $path = $isHome ? '/' : $repo->pathFromCatalog($record, $records);
@@ -152,54 +165,79 @@ final class HealthAssessment
         $issueCounts = [];
         $affected = [];
         $titleGroups = [];
-        $attempted = 0;
+        $attempted = $samplesUsed = 0;
+        $deadline = microtime(true) + self::TIME_BUDGET;
+        $samples = new HealthSamples($this->config);
+        $revision = $this->fingerprint($facts, $inventory);
         $byCode = [];
         $structure = ['title_present' => 0, 'description_present' => 0, 'canonical_matches' => 0,
             'h1_missing' => 0, 'h1_single' => 0, 'h1_multiple' => 0, 'h2_present' => 0, 'main_present' => 0,
             'images_missing_alt' => 0, 'json_ld_blocks' => 0, 'json_ld_invalid' => 0];
         $jsonTypes = [];
         $reason = null;
+        $canObserve = isset($inventory['theme_revision']) && str_starts_with($facts['base_url'] ?? '', 'https://')
+            && class_exists(\DOMDocument::class);
         $renderReason = $canRender ? null : (!class_exists(\DOMDocument::class) ? 'parser_unavailable' :
             (!$inventory['renderable'] ? 'render_input_budget' : ($facts['base_url'] === null ? 'invalid_base_url' : 'theme_or_extensions_not_verified')));
-        foreach ($ordered as [$type, $slug, $id, $path, $isHome, $saved]) {
-            if (++$attempted > self::MAX_RECORDS || microtime(true) >= $deadline) {
-                $reason = 'assessment_budget';
-                break;
-            }
+        foreach ($ordered as $slot => [$type, $slug, $id, $path, $isHome, $saved]) {
+            $key = $type . ':' . $id;
             if ($identities[$type][$id] > 1) {
                 $reason ??= 'duplicate_record_identity';
                 continue;
             }
+            $population[$key] = 'pending';
+            if (!$canRender && $canObserve) $observe[$slot] = $path;
+            $previous = $progress['renders'][$slot] ?? null;
+            if (!$previous && ($attempted >= self::MAX_RECORDS || ($attempted > 0 && microtime(true) >= $deadline))) {
+                $reason = 'assessment_budget';
+                continue;
+            }
             $entity = ['type' => $type, 'slug' => $slug, 'id' => $id, 'path' => $path];
-            $entityKey = $type . ':' . $id;
             $recordIssues = [];
             ++$byType[$type]['evaluated'];
             ++$byType[$type]['saved_evaluated'];
             if (HealthRules::missingSavedDescription($saved)) {
                 $recordIssues[] = $this->finding('missing_seo_description', 'saved_content', false, true, $entity);
             }
-            $render = ['state' => 'unavailable', 'reason' => $renderReason ?? 'render_input_budget'];
-            if ($canRender && $saved['_body_bytes'] <= self::MAX_BODY && $this->boundedDependencies($saved, $type)) {
-                $render = $this->render($facts, $path);
-                if ($render['state'] === 'complete') {
-                    ++$byType[$type]['local_render_evaluated'];
-                    $rendered = $render['facts'];
-                    foreach (['title_present', 'description_present', 'canonical_matches', 'h2_present', 'main_present',
-                        'images_missing_alt', 'json_ld_blocks', 'json_ld_invalid'] as $metric) {
-                        $structure[$metric] += (int)$rendered[$metric];
-                    }
-                    $headingMetric = match ($rendered['h1_count']) { 0 => 'h1_missing', 1 => 'h1_single', default => 'h1_multiple' };
-                    ++$structure[$headingMetric];
-                    foreach ($rendered['json_ld_types'] as $typeName) {
-                        if (count($jsonTypes) >= 50 && !isset($jsonTypes[$typeName])) continue;
-                        $jsonTypes[$typeName] = ($jsonTypes[$typeName] ?? 0) + 1;
-                    }
-                    foreach (HealthRules::renderIssues($rendered) as $code => [$observed, $expected]) {
-                        $recordIssues[] = $this->finding($code, 'local_render', $observed, $expected, $entity);
-                    }
-                    if ($rendered['_title_key'] !== null) $titleGroups[$rendered['_title_key']][] = $entity;
-                    unset($render['facts']['_title_key']);
+            $render = $previous ?? ['state' => 'unavailable', 'reason' => $renderReason ?? 'render_input_budget'];
+            if (!$previous) {
+                ++$attempted;
+                if ($canRender && $saved['_body_bytes'] <= self::MAX_BODY && $this->boundedDependencies($saved, $type)) {
+                    $render = $this->render($facts, $path);
+                    if ($render['state'] === 'complete') $render['method'] = 'verified_theme';
                 }
+            }
+            if (isset($observe[$slot])) {
+                $sample = $samples->sample($slot, $path, $revision, $now);
+                if ($sample) {
+                    $render = ['state' => 'complete', 'reason' => null, 'method' => 'public_response',
+                        'observed_at' => self::utc($sample['at']), 'facts' => $sample['facts']];
+                    $progress['expires'] = min($progress['expires'], $sample['expires']);
+                    ++$samplesUsed;
+                } else {
+                    $render['reason'] = 'awaiting_public_response';
+                }
+            }
+            $progress['renders'][$slot] = $render;
+            $population[$key] = $render['method'] ?? 'saved_only';
+            if ($render['state'] === 'complete') {
+                ++$byType[$type]['local_render_evaluated'];
+                $rendered = $render['facts'];
+                foreach (['title_present', 'description_present', 'canonical_matches', 'h2_present', 'main_present',
+                    'images_missing_alt', 'json_ld_blocks', 'json_ld_invalid'] as $metric) {
+                    $structure[$metric] += (int)$rendered[$metric];
+                }
+                $headingMetric = match ($rendered['h1_count']) { 0 => 'h1_missing', 1 => 'h1_single', default => 'h1_multiple' };
+                ++$structure[$headingMetric];
+                foreach ($rendered['json_ld_types'] as $typeName) {
+                    if (count($jsonTypes) >= 50 && !isset($jsonTypes[$typeName])) continue;
+                    $jsonTypes[$typeName] = ($jsonTypes[$typeName] ?? 0) + 1;
+                }
+                foreach (HealthRules::renderIssues($rendered) as $code => [$observed, $expected]) {
+                    $recordIssues[] = $this->finding($code, 'local_render', $observed, $expected, $entity);
+                }
+                if ($rendered['_title_key'] !== null) $titleGroups[$rendered['_title_key']][] = $entity;
+                unset($render['facts']['_title_key']);
             }
             if ($render['state'] !== 'complete') $reason ??= $render['reason'];
             if ($isHome) {
@@ -211,7 +249,7 @@ final class HealthAssessment
                     $recordIssues[] = $this->finding('homepage_render_failed', 'local_render', 'failed', 'rendered', $entity, '/admin/themes');
                 }
             }
-            $issueCounts[$entityKey] = $recordIssues;
+            $issueCounts[$key] = $recordIssues;
         }
         foreach ($titleGroups as $group) {
             if (count($group) < 2) continue;
@@ -237,6 +275,7 @@ final class HealthAssessment
             'eligible' => $total, 'evaluated' => $evaluated, 'affected' => $evaluated === 0 ? null : count($affected),
             'by_code' => (object)$byCode, 'by_type' => $byType,
             'saved_evaluated' => $evaluated, 'local_render_evaluated' => $rendered,
+            'public_response_evaluated' => $samplesUsed, 'public_response_targets' => count($observe),
             'structure' => $rendered === 0 ? null : $structure + ['json_ld_types' => (object)$jsonTypes],
             'coverage' => $total === 0 ? null : $evaluated / $total,
             'affected_fraction' => $evaluated === 0 ? null : count($affected) / $evaluated,
@@ -281,6 +320,11 @@ final class HealthAssessment
 
     private function boundedDependencies(array $record, string $type): bool
     {
+        if ($record['_has_blocks'] ?? false) {
+            $file = $this->config->paths()->contentPath($type . 's/' . $record['slug'] . '/meta.json');
+            if (is_link($file) || !is_file($file) || filesize($file) > 65536) return false;
+            $record = (new FileStore())->readJson($file);
+        }
         foreach ((array)($record['blocks'] ?? []) as $block) {
             if (!$this->boundedBlock($block)) return false;
         }

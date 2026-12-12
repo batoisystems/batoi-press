@@ -191,6 +191,7 @@ final class Router
             if ($expanded) {
                 return $response->withHeader('Cache-Control', 'private, no-store')->withHeader('X-Robots-Tag', 'noindex, follow');
             }
+            \Batoi\Press\Application\HealthSamples::observe($this->config, $request, $response);
             return $commentsEnabled ? $response->withHeader('Cache-Control', 'no-cache') : $response;
         }
 
@@ -226,10 +227,11 @@ final class Router
             return Response::body('Redirecting to homepage', 'text/plain; charset=UTF-8', 301)->withHeader('Location', $location);
         }
 
-        return $page !== null && PublicationState::isPublic($page)
-            ? $this->renderPage($page, ($page['template'] ?? '') === 'contact' && ($request->query['contact'] ?? '') === 'sent'
-                ? ['status' => 'sent'] : [])
-            : $this->notFound();
+        if ($page === null || !PublicationState::isPublic($page)) return $this->notFound();
+        $response = $this->renderPage($page, ($page['template'] ?? '') === 'contact' && ($request->query['contact'] ?? '') === 'sent'
+            ? ['status' => 'sent'] : []);
+        \Batoi\Press\Application\HealthSamples::observe($this->config, $request, $response);
+        return $response;
     }
 
     public static function homepageSlug(array $site): string
@@ -820,9 +822,11 @@ final class Router
         $baseUrl = SocialMetadata::siteBase((string)($site['base_url'] ?? ''));
         $urls = [];
         $homepage = Slug::normalize((string)($site['homepage'] ?? 'home'));
+        $parents = null;
         foreach ($this->pages->allPublished(false) as $page) {
             $slug = (string)($page['slug'] ?? '');
-            $urls[] = $baseUrl . ($slug === $homepage ? '/' : $this->pages->publicPath($page));
+            if ((string)($page['parent_slug'] ?? '') !== '') $parents ??= array_column($this->pages->metadata(), null, 'slug');
+            $urls[] = $baseUrl . ($slug === $homepage ? '/' : $this->pages->pathFromCatalog($page, $parents ?? []));
         }
         $urls[] = $baseUrl . '/blog';
         foreach ($this->posts->publicPaths($this->posts->allPublished(false)) as $path) {

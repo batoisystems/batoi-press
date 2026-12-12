@@ -36,10 +36,49 @@ final class HealthTheme
         'theme.json' => '83f683f89ac6a1c56175d3bb08908eb87c38ebeb431d2fc502c01d624b36fcb7',
     ];
 
+    /** Bind samples and assessments to the actual template revision, even for in-place edits. */
+    public static function revision(Paths $paths, string $slug): ?string
+    {
+        $root = $paths->themePath($slug);
+        if (is_link($paths->themePath()) || is_link($root) || !is_dir($root)) return null;
+        $files = ['plugins' => $paths->dataPath('plugins/registry.json'),
+            'regions' => $paths->contentPath('layout/page-regions.json'),
+            'widgets' => $paths->contentPath('widgets/sidebar.json')];
+        $count = $bytes = 0;
+        try {
+            $menus = $paths->contentPath('menus');
+            if (is_link($menus)) return null;
+            if (is_dir($menus)) {
+                foreach (new \FilesystemIterator($menus, \FilesystemIterator::SKIP_DOTS) as $menu) {
+                    if (++$count > 2000 || $menu->isLink()) return null;
+                    if ($menu->getExtension() === 'json') $files['menu:' . $menu->getFilename()] = $menu->getPathname();
+                }
+            }
+            $tree = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::SELF_FIRST);
+            foreach ($tree as $entry) {
+                if (++$count > 2000 || $entry->isLink()) return null;
+                if ($entry->isFile() && in_array(strtolower($entry->getExtension()), ['php', 'json', 'html'], true)) {
+                    $files['theme:' . substr($entry->getPathname(), strlen($root) + 1)] = $entry->getPathname();
+                }
+            }
+            $hashes = [];
+            foreach ($files as $key => $file) {
+                if (is_link($file)) return null;
+                if (!is_file($file)) continue;
+                $size = @filesize($file);
+                if ($size === false || ($bytes += $size) > 4194304 || !($hashes[$key] = @hash_file('sha256', $file))) return null;
+            }
+            return ContentRevision::for($hashes);
+        } catch (\RuntimeException) {
+            return null;
+        }
+    }
+
     public static function canRender(Paths $paths, string $slug): bool
     {
-        if ($slug !== 'default') return false;
-        $root = $paths->themePath('default');
+        // A copy can change branding and assets, but all executable files must still match.
+        $root = $paths->themePath($slug);
         if (is_link($paths->themePath()) || is_link($root) || !is_dir($root)) return false;
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
@@ -52,6 +91,7 @@ final class HealthTheme
             if (str_ends_with(strtolower($relative), '.php') && !isset(self::FILES[$relative])) return false;
         }
         foreach (self::FILES as $relative => $hash) {
+            if ($relative === 'theme.json' && $slug !== 'default') continue;
             $file = $root . '/' . $relative;
             if (!is_file($file) || filesize($file) > 131072 || hash_file('sha256', $file) !== $hash) return false;
         }

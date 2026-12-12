@@ -111,7 +111,11 @@ final class ApiController
                 return $this->error('installation_host_mismatch', 'Use the configured installation hostname.', 421, $requestId);
             }
             $reports = new HealthReports($this->config);
-            return $this->success($request->path === HealthReports::SUMMARY ? $reports->summary() : $reports->findings($request->query), $requestId);
+            return $this->success(match ($request->path) {
+                HealthReports::SUMMARY => $reports->summary(),
+                HealthReports::COVERAGE => $reports->coverage($request->query),
+                HealthReports::FINDINGS => $reports->findings($request->query),
+            }, $requestId);
         }
         if ($request->path === '/api/v2') {
             $discovery = $this->reads->discovery();
@@ -126,6 +130,7 @@ final class ApiController
                     'content_health' => '/api/v2/content-health',
                     'health' => HealthReports::SUMMARY,
                     'health_findings' => HealthReports::FINDINGS,
+                    'health_coverage' => HealthReports::COVERAGE,
                     'menus' => '/api/v2/menus',
                     'activity' => '/api/v2/activity',
                     'widgets' => '/api/v2/widgets',

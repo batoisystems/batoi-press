@@ -36,7 +36,14 @@ final class HealthController
         if (!in_array(AdminAccess::role($this->user), ['owner', 'admin'], true)) return Response::html('Forbidden', 403);
         if (!$csrf->validate($request->input('csrf_token'))) return Response::html(AdminLayout::message('Hosting Health', 'Security token expired. Reload Hosting Health and try again.', true), 400);
         try {
-            (new HealthReports($this->config))->refresh();
+            $automatic = ($request->post['mode'] ?? '') === 'due';
+            if ($automatic && session_status() === PHP_SESSION_ACTIVE) session_write_close();
+            $summary = (new HealthReports($this->config))->refresh($automatic);
+            if ($automatic) {
+                return Response::json(['assessment_id' => $summary['assessment_id'], 'in_progress' => $summary['in_progress'],
+                    'evaluated' => $summary['content']['evaluated'], 'eligible' => $summary['content']['eligible']])
+                    ->withHeader('Cache-Control', 'private, no-store');
+            }
             return Response::redirect('/admin/health', 303);
         } catch (\Throwable) {
             return Response::html(AdminLayout::message('Hosting Health', 'The assessment could not finish. Check storage permissions and retry after other updates finish.', true), 503);
@@ -51,11 +58,16 @@ final class HealthController
         } catch (\Throwable) {
             $summary = ['assessment_id' => null, 'reason' => 'snapshot_unavailable'];
         }
-        $html = '<section class="bp-admin-section"><header><div><h2>Public content assessment</h2><p>Local evidence for Studio and site editors.</p></div>'
-            . '<form method="post" action="/admin/health/refresh">' . $csrf->field()
-            . AdminLayout::submitButton('Refresh assessment', 'refresh') . '</form></header>';
+        $html = '<section class="bp-admin-section bp-health-overview"><header><div><h2>Public content assessment</h2><p>Local evidence for Studio and site editors.</p></div>'
+            . '<form method="post" action="/admin/health/refresh" data-bp-health-tick data-assessment="'
+            . View::text($summary['assessment_id'] ?? '') . '">' . $csrf->field()
+            . AdminLayout::submitButton(!empty($summary['in_progress']) ? 'Continue assessment' : 'Refresh assessment', 'refresh', 'class="bp-button"')
+            . '</form></header><p role="status" data-bp-health-progress></p>'
+            . '<details><summary>Automatic refresh</summary><p>Opening Dashboard or Hosting Health checks for new work. '
+            . 'Reports refresh after changes or six hours. For unattended checks, run this command every five minutes from the installation root.</p>'
+            . '<code>php radpress/application/cli/refresh-health-report.php --due</code></details>';
         if ($summary['assessment_id'] === null) {
-            return $html . '<p role="status">' . View::text(match ($summary['reason']) {
+            return $html . '<p role="status" data-bp-health-outdated>' . View::text(match ($summary['reason']) {
                 'assessment_missing' => 'No assessment has run yet.',
                 'assessment_changed' => 'Content or settings changed. Refresh to see current findings.',
                 'assessment_stale' => 'The last assessment expired. Refresh for current findings.',
@@ -66,13 +78,36 @@ final class HealthController
         $home = $summary['homepage'];
         $html .= '<p>Last assessment <time datetime="' . View::text($summary['observed_at']) . '">'
             . View::text(str_replace(['T', 'Z'], [' ', ' UTC'], $summary['observed_at'])) . '</time> · '
-            . View::text(ucfirst($summary['state'])) . '</p><dl class="bp-admin-stats bp-admin-stats-compact">'
+            . View::text(ucfirst($summary['state'])) . '</p><dl class="bp-admin-stats">'
             . AdminLayout::statCard('Home page', ucfirst(str_replace('_', ' ', $home['state'])),
-                'Local render ' . $home['render']['state'] . '.')
+                (($home['render']['method'] ?? '') === 'public_response' ? 'Public response ' : 'Local render ') . $home['render']['state'] . '.')
             . AdminLayout::statCard('Content coverage', $content['eligible'] === null ? 'Unavailable' : $content['evaluated'] . ' / ' . $content['eligible'],
-                $content['local_render_evaluated'] . ' rendered. ' . ($content['reason'] === null ? '' : str_replace('_', ' ', $content['reason']) . '.'))
+                $content['local_render_evaluated'] . ' rendered. ' . match ($content['reason']) {
+                    null => '',
+                    'assessment_budget' => 'More records pending.',
+                    'awaiting_public_response' => 'Waiting for public visits.',
+                    default => ucfirst(str_replace('_', ' ', $content['reason'])) . '.',
+                })
             . AdminLayout::statCard('Runtime blockers', (string)$summary['runtime']['blocker_count'], 'See hosting diagnostics.')
             . '</dl></section>';
+        if ($summary['in_progress']) {
+            $html .= '<p data-bp-health-outdated>Assessment in progress. Keep this page open to continue, or return later to resume.</p>';
+        }
+        if (!empty($content['public_response_targets'])) {
+            $html .= '<p>Public response checks cover ' . (int)$content['public_response_evaluated'] . ' of '
+                . (int)$content['public_response_targets'] . ' routes. '
+                . ($content['public_response_evaluated'] < $content['public_response_targets']
+                    ? 'Open missing pages in a signed-out, cookie-free browser, then refresh the assessment. ' : '')
+                . 'Press stores structural checks only.</p>';
+        }
+        $comparison = $summary['comparison'];
+        if ($comparison['state'] === 'complete') {
+            $html .= '<p><strong>Since the last complete assessment</strong> · ' . (int)$comparison['new'] . ' new · '
+                . (int)$comparison['persistent'] . ' persistent · ' . (int)$comparison['resolved'] . ' resolved · '
+                . (int)$comparison['out_of_scope'] . ' out of scope</p>';
+        } else {
+            $html .= '<p>Changes are compared after two complete assessments outside maintenance.</p>';
+        }
         $html .= '<section class="bp-admin-section"><header><div><h2>Findings</h2><p>'
             . (int)$summary['finding_counts']['error'] . ' errors · ' . (int)$summary['finding_counts']['warning'] . ' warnings · '
             . (int)$summary['finding_counts']['info'] . ' informational</p></div></header>';

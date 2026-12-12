@@ -687,6 +687,15 @@ p {
     margin-bottom: 14px;
 }
 
+.bp-health-overview > header {
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.bp-health-overview code {
+    overflow-wrap: anywhere;
+}
+
 .bp-admin-section h2 {
     font-size: 0.98rem;
     font-weight: 600;

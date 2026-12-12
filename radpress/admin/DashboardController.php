@@ -42,6 +42,9 @@ final class DashboardController
             $actions
         );
 
+        if (\Batoi\Press\Security\AdminAccess::canAccess($this->user, '/admin/health/refresh', 'POST')) {
+            $body .= '<form hidden data-bp-health-tick method="post" action="/admin/health/refresh">' . $this->csrf->field() . '</form>';
+        }
         $body .= '<dl class="bp-admin-stats">';
         $body .= AdminLayout::statCard('Site', (string)($site['name'] ?? 'Batoi Press'), (string)($site['base_url'] ?? 'No base URL configured'));
         $body .= AdminLayout::statCard('Pages', (string)count($pages), 'Published pages');

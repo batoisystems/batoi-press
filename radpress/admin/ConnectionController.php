@@ -270,18 +270,35 @@ final class ConnectionController
         }
         $base = \Batoi\Press\Application\HealthIdentity::base($this->config->site());
         $lastRead = '';
+        $active = 0;
         foreach ($tokens as $token) {
             if ($token['active'] && in_array('health:read', $token['effective_scopes'], true)) {
+                ++$active;
                 $lastRead = max($lastRead, (string)($token['last_health_read_at'] ?? ''));
             }
         }
         $endpoint = $base !== null && strtolower((string)parse_url($base, PHP_URL_SCHEME)) === 'https'
             ? $base . \Batoi\Press\Application\HealthReports::SUMMARY : 'Configure an HTTPS Base URL in Settings.';
+        try {
+            $summary = (new \Batoi\Press\Application\HealthReports($this->config))->summary();
+            $report = $summary['in_progress'] ? 'In progress' : ucfirst($summary['state']);
+        } catch (\Throwable) {
+            $report = 'Unavailable';
+        }
+        $next = match (true) {
+            !str_starts_with($endpoint, 'https://') => 'Set the HTTPS Base URL before connecting Studio.',
+            !$active => 'Issue a reporting token for an enabled Owner or Admin.',
+            $lastRead === '' => 'Verify the endpoint and token from Studio.',
+            $report === 'Unavailable' => 'Refresh the assessment in Hosting Health.',
+            default => 'Review coverage and findings in Hosting Health.',
+        };
         return '<section class="bp-admin-section"><header><div><h2>Press Studio reporting</h2>'
             . '<p>Choose the Press Studio reporting profile to issue a token with only <code>health:read</code>.</p></div></header>'
             . '<dl><dt>Installation ID</dt><dd>' . $this->e($id ?? 'Created on first assessment or reporting token issuance.') . '</dd>'
             . '<dt>Configured Base URL</dt><dd>' . $this->e($base ?? 'Unavailable') . '</dd>'
             . '<dt>Report endpoint</dt><dd><code>' . $this->e($endpoint) . '</code></dd>'
+            . '<dt>Active reporting credentials</dt><dd>' . $active . '</dd><dt>Assessment</dt><dd>'
+            . $this->e($report) . ' · ' . $this->e($next) . ' <a href="/admin/health">Hosting Health</a></dd>'
             . '<dt>Last successful authorized read</dt><dd>' . ($lastRead === '' ? 'No authorized read recorded for current reporting credentials.' : $this->e($this->date($lastRead))) . '</dd></dl></section>';
     }
 

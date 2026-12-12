@@ -13,11 +13,12 @@ try {
         $identity = new \Batoi\Press\Application\HealthIdentity($config->paths());
         $identity->initialize(true);
         echo "Installation identity changed. Refresh Health and issue a new reporting token.\n";
-    } elseif ($argc === 1) {
-        $summary = (new \Batoi\Press\Application\HealthReports($config))->refresh();
-        echo 'Health assessment ' . $summary['assessment_id'] . ' · ' . $summary['state'] . PHP_EOL;
+    } elseif ($argc === 1 || ($argc === 2 && $argv[1] === '--due')) {
+        $summary = (new \Batoi\Press\Application\HealthReports($config))->refresh($argc === 2);
+        echo 'Health assessment ' . $summary['assessment_id'] . ' · ' . $summary['state']
+            . ($summary['in_progress'] ? ' · more batches pending' : '') . PHP_EOL;
     } else {
-        fwrite(STDERR, "Usage: php radpress/application/cli/refresh-health-report.php [--clone-reset]\n");
+        fwrite(STDERR, "Usage: php radpress/application/cli/refresh-health-report.php [--due|--clone-reset]\n");
         exit(2);
     }
 } catch (\Throwable) {

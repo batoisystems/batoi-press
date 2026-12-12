@@ -1790,3 +1790,46 @@ document.querySelectorAll('[data-bp-widget-row]').forEach(row => {
     row.querySelector('[data-bp-collection]')?.addEventListener('change', () => refreshCollectionBlock(row, true));
     refresh();
 });
+
+// Only the authenticated Dashboard and Hosting Health include this CSRF-protected form.
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.querySelector('.bp-admin-workspace form[data-bp-health-tick]');
+    if (!form || !window.fetch) return;
+    const endpoint = new URL(form.action);
+    if (endpoint.origin !== location.origin || !endpoint.pathname.endsWith('/admin/health/refresh')) return;
+    const status = document.querySelector('[data-bp-health-progress]');
+    let stopped = false;
+    form.addEventListener('submit', () => { stopped = true; });
+    const advance = async () => {
+        if (stopped) return;
+        if (document.hidden) {
+            document.addEventListener('visibilitychange', advance, {once: true});
+            return;
+        }
+        const data = new FormData(form);
+        data.set('mode', 'due');
+        try {
+            const response = await fetch(form.action, {
+                method: 'POST', credentials: 'same-origin', redirect: 'error', body: data,
+            });
+            if (!response.ok) throw new Error();
+            const batch = await response.json();
+            if (stopped) return;
+            if (batch.in_progress) {
+                if (status) status.textContent = 'Assessing public content · ' + batch.evaluated + ' of ' + batch.eligible;
+                window.setTimeout(advance, 1200);
+            } else if (status && batch.assessment_id !== form.dataset.assessment) {
+                const link = document.createElement('a');
+                const target = new URL(location.href);
+                target.searchParams.delete('cursor');
+                link.href = target.href;
+                link.textContent = 'View updated assessment';
+                document.querySelectorAll('[data-bp-health-outdated]').forEach(node => { node.hidden = true; });
+                status.replaceChildren(link);
+            }
+        } catch {
+            if (status) status.textContent = 'Automatic refresh paused. Retry manually or check back later.';
+        }
+    };
+    window.setTimeout(advance, 1000);
+});

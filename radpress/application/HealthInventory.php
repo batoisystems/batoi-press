@@ -11,8 +11,8 @@ use RuntimeException;
 /** A bounded metadata inventory doubles as a privacy guard for the cached report. */
 final class HealthInventory
 {
-    public const MAX_ENTRIES = 750;
-    private const MAX_METADATA_BYTES = 8388608;
+    public const MAX_ENTRIES = 2500;
+    private const MAX_METADATA_BYTES = 16777216;
 
     public static function read(Paths $paths, int $now): array
     {
@@ -55,7 +55,14 @@ final class HealthInventory
                 $stamps[$type . '/' . $slug] = hash('sha256', $json) . ':' . implode(':', array_intersect_key(
                     @stat($body) ?: [], array_flip(['ino', 'size', 'mtime', 'ctime'])
                 ));
-                if ($type !== 'product') $records[$type][$slug] = array_replace($record, ['_body_bytes' => $bodySize]);
+                if ($type !== 'product') {
+                    // Keep only routing, publication and assessment inputs in the in-memory catalog.
+                    $records[$type][$slug] = array_intersect_key($record, array_flip([
+                        'id', 'slug', 'parent_slug', 'post_type', 'status', 'publish_at', 'published_at',
+                        'unpublish_at', 'comments_closed', 'seo_description',
+                    ])) + ['_body_bytes' => $bodySize, '_has_blocks' => !empty($record['blocks'])];
+                    $stamps[$type . '/' . $slug] .= ':' . (int)PublicationState::isPublic($record, $now);
+                }
                 if ($type !== 'page' && ($type === 'product' ? ($record['status'] ?? '') === 'published' : PublicationState::isPublic($record, $now))) $renderBytes += $bodySize;
                 foreach ([$record['publish_at'] ?? $record['published_at'] ?? '', $record['unpublish_at'] ?? ''] as $date) {
                     $at = strtotime((string)$date, $now);

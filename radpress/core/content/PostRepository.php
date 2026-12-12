@@ -13,11 +13,13 @@ use RuntimeException;
 final class PostRepository
 {
     private readonly HtmlContent $html;
+    private array $readCache = [];
 
     public function __construct(
         private readonly Paths $paths,
         private readonly FileStore $files,
-        HtmlContent $html
+        HtmlContent $html,
+        private readonly bool $snapshotReads = false
     ) {
         $this->html = $html->scopedTo($paths);
     }
@@ -49,9 +51,13 @@ final class PostRepository
 
     public function allPublished(bool $withBody = true): array
     {
-        return (new ContentTransaction($this->paths, $this->files))->read(
+        $key = $withBody ? 'published' : 'published_meta';
+        if ($this->snapshotReads && isset($this->readCache[$key])) return $this->readCache[$key];
+        $records = (new ContentTransaction($this->paths, $this->files))->read(
             'post', fn (): array => $this->loadAll($withBody, true)
         );
+        if ($this->snapshotReads) $this->readCache[$key] = $records;
+        return $records;
     }
 
     public function all(): array
@@ -61,7 +67,10 @@ final class PostRepository
 
     public function metadata(): array
     {
-        return (new ContentTransaction($this->paths, $this->files))->read('post', fn (): array => $this->loadAll(false));
+        if ($this->snapshotReads && isset($this->readCache['meta'])) return $this->readCache['meta'];
+        $records = (new ContentTransaction($this->paths, $this->files))->read('post', fn (): array => $this->loadAll(false));
+        if ($this->snapshotReads) $this->readCache['meta'] = $records;
+        return $records;
     }
 
     private function loadAll(bool $withBody = true, bool $publicOnly = false): array
@@ -203,6 +212,9 @@ final class PostRepository
 
     public function publicPaths(array $posts): array
     {
+        if ($this->snapshotReads && isset($this->readCache['paths']) && $posts === ($this->readCache['published_meta'] ?? null)) {
+            return $this->readCache['paths'];
+        }
         $parents = [];
         foreach ($posts as $post) {
             if ((string)($post['parent_slug'] ?? '') !== '') {
@@ -215,6 +227,7 @@ final class PostRepository
             $slug = (string)($post['slug'] ?? '');
             if ($slug !== '') $urls[$slug] = $this->pathFromCatalog($post, $parents);
         }
+        if ($this->snapshotReads && $posts === ($this->readCache['published_meta'] ?? null)) $this->readCache['paths'] = $urls;
         return $urls;
     }
 
@@ -253,6 +266,7 @@ final class PostRepository
 
     public function types(): array
     {
+        if ($this->snapshotReads) return $this->readCache['types'] ??= self::typeKeys($this->metadata());
         return self::typeKeys($this->metadata());
     }
 

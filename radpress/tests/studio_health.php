@@ -23,6 +23,11 @@ function healthJson(Response $response): array
 
 $examples = json_decode(file_get_contents(__DIR__ . '/../docs/examples/studio-health.json'), true, 64, JSON_THROW_ON_ERROR);
 healthCheck($examples['complete_summary']['body']['data']['schema_version'] === 1
+    && $examples['complete_summary']['body']['data']['rule_version'] === 2
+    && $examples['complete_summary']['body']['data']['comparison']['resolved'] === 1
+    && strlen($examples['complete_coverage']['body']['data']['assessment_id']) === 32
+    && $examples['complete_coverage']['body']['data']['assessment_id'] === $examples['complete_summary']['body']['data']['assessment_id']
+    && $examples['complete_coverage']['body']['data']['items'][1]['changes']['resolved'] === ['page:pg_home:local_render:missing_image_alt']
     && $examples['complete_findings']['body']['data']['end'] === true
     && $examples['partial_summary']['body']['data']['state'] === 'partial'
     && $examples['expired_assessment']['status'] === 410 && $examples['unauthorized']['status'] === 401,
@@ -134,6 +139,10 @@ try {
     healthCheck($api('GET', '/')->content() === $publicBefore, 'refresh preserves published markup');
     healthCheck(str_contains($api('GET', '/sitemap.xml')->content(), '<loc>https://example.org/press/</loc>'), 'sitemap contains home');
     $id = $report['assessment_id'];
+    $coverage = healthJson($api('GET', HealthReports::COVERAGE, $token, ['assessment_id' => $id]));
+    healthCheck(($coverage['data']['total'] ?? 0) === 110 && $coverage['data']['items'][0]['entity_type'] === 'site'
+        && $api('GET', HealthReports::COVERAGE, $oldGrant)->status() === 403
+        && $api('POST', HealthReports::COVERAGE, $token)->status() === 405, 'coverage is scoped and read-only');
     $all = [];
     $query = ['assessment_id' => $id, 'limit' => '29'];
     do {
@@ -171,6 +180,7 @@ try {
     healthCheck(in_array($homeKey, array_column($renamed['items'], 'key'), true), 'finding key survives rename');
     $write('page', 'renamed', ['id' => 'page_home', 'status' => 'draft']);
     healthCheck(healthJson($api('GET', HealthReports::SUMMARY, $token))['data']['content'] === null
+        && $api('GET', HealthReports::COVERAGE, $token, ['assessment_id' => $new['assessment_id']])->status() === 410
         && $api('GET', HealthReports::FINDINGS, $token, ['assessment_id' => $new['assessment_id']])->status() === 410, 'newly private record invalidates summary and pages');
     $draftHome = $reports()->refresh();
     healthCheck($draftHome['homepage']['state'] === 'unpublished' && $draftHome['homepage']['public_path'] === null
@@ -235,6 +245,8 @@ try {
         && (new HealthIdentity($config->paths()))->current() === $after, 'rollback does not resurrect a pre-clone identity');
     $logs = implode('', array_map('file_get_contents', glob($root . '/radpress/data/log/*.jsonl') ?: []));
     healthCheck(str_contains($logs, 'machine.api.health') && !str_contains($logs, $token), 'health requests audited without credentials');
+    $due = $controller->refresh(new Request('POST', '/admin/health/refresh', [], ['mode' => 'due', 'csrf_token' => $csrf->token()], []), $csrf);
+    healthCheck($due->status() === 200 && isset(healthJson($due)['in_progress']), 'authorized automatic refresh returns progress');
     echo "Studio health reporting checks passed\n";
 } finally {
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);

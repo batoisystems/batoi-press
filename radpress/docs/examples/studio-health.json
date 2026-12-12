@@ -9,10 +9,10 @@
       "request_id": "example-01",
       "data": {
         "schema_version": 1,
-        "rule_version": 1,
+        "rule_version": 2,
         "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
         "base_url": "https://example.org/press",
-        "press_version": "4.11.0",
+        "press_version": "4.12.0",
         "theme_id": "default",
         "capabilities": {
           "findings_path": "/press/api/v2/health/findings",
@@ -46,7 +46,10 @@
             "homepage_render_failed",
             "runtime_blocker",
             "csp_not_enforced"
-          ]
+          ],
+          "coverage_path": "/press/api/v2/health/coverage",
+          "batch_limit": 200,
+          "inventory_limit": 2500
         },
         "maintenance": false,
         "homepage": {
@@ -73,7 +76,8 @@
               "json_ld_blocks": 0,
               "json_ld_invalid": 0,
               "json_ld_types": []
-            }
+            },
+            "method": "verified_theme"
           },
           "assessment_state": "complete",
           "assessment_reason": null
@@ -123,7 +127,9 @@
             "json_ld_blocks": 0,
             "json_ld_invalid": 0,
             "json_ld_types": {}
-          }
+          },
+          "public_response_evaluated": 0,
+          "public_response_targets": 0
         },
         "runtime": {
           "state": "complete",
@@ -241,13 +247,25 @@
         },
         "state": "complete",
         "reason": null,
-        "assessment_id": "1d94104623a84308b878d4c4296028cb9",
+        "assessment_id": "1d94104623a84308b878d4c4296028cb",
         "observed_at": "2026-12-13T00:00:00Z",
         "expires_at": "2026-12-14T00:00:00Z",
         "finding_counts": {
           "error": 0,
           "warning": 2,
           "info": 2
+        },
+        "in_progress": false,
+        "started_at": "2026-12-13T00:00:00Z",
+        "refresh_after": "2026-12-13T06:00:00Z",
+        "comparison": {
+          "state": "complete",
+          "reason": null,
+          "baseline_assessment_id": "ab42de22569441439e8e7e64d694e126",
+          "new": 0,
+          "persistent": 4,
+          "resolved": 1,
+          "out_of_scope": 2
         }
       }
     }
@@ -261,7 +279,7 @@
     "body": {
       "request_id": "example-02",
       "data": {
-        "assessment_id": "1d94104623a84308b878d4c4296028cb9",
+        "assessment_id": "1d94104623a84308b878d4c4296028cb",
         "items": [
           {
             "key": "page:pg_home:local_render:h1_missing",
@@ -332,10 +350,10 @@
       "request_id": "example-03",
       "data": {
         "schema_version": 1,
-        "rule_version": 1,
+        "rule_version": 2,
         "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
         "base_url": "https://example.org/press",
-        "press_version": "4.11.0",
+        "press_version": "4.12.0",
         "theme_id": "custom-example",
         "capabilities": {
           "findings_path": "/press/api/v2/health/findings",
@@ -369,7 +387,10 @@
             "homepage_render_failed",
             "runtime_blocker",
             "csp_not_enforced"
-          ]
+          ],
+          "coverage_path": "/press/api/v2/health/coverage",
+          "batch_limit": 200,
+          "inventory_limit": 2500
         },
         "maintenance": false,
         "homepage": {
@@ -382,14 +403,14 @@
           "admin_path": "/press/admin/pages/edit/home",
           "render": {
             "state": "unavailable",
-            "reason": "theme_or_extensions_not_verified"
+            "reason": "awaiting_public_response"
           },
           "assessment_state": "partial",
-          "assessment_reason": "theme_or_extensions_not_verified"
+          "assessment_reason": "awaiting_public_response"
         },
         "content": {
           "state": "partial",
-          "reason": "theme_or_extensions_not_verified",
+          "reason": "awaiting_public_response",
           "eligible": 1,
           "evaluated": 1,
           "affected": 1,
@@ -417,7 +438,9 @@
           "coverage": 1,
           "affected_fraction": 1,
           "observed_at": "2026-12-13T00:00:00Z",
-          "structure": null
+          "structure": null,
+          "public_response_evaluated": 0,
+          "public_response_targets": 1
         },
         "runtime": {
           "state": "complete",
@@ -542,6 +565,13 @@
           "error": 0,
           "warning": 1,
           "info": 1
+        },
+        "in_progress": false,
+        "started_at": "2026-12-13T00:00:00Z",
+        "refresh_after": "2026-12-13T06:00:00Z",
+        "comparison": {
+          "state": "unavailable",
+          "reason": "incomplete_assessment"
         }
       }
     }
@@ -556,10 +586,10 @@
       "request_id": "example-04",
       "data": {
         "schema_version": 1,
-        "rule_version": 1,
+        "rule_version": 2,
         "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
         "base_url": "https://example.org/press",
-        "press_version": "4.11.0",
+        "press_version": "4.12.0",
         "theme_id": "default",
         "capabilities": {
           "findings_path": "/press/api/v2/health/findings",
@@ -593,7 +623,10 @@
             "homepage_render_failed",
             "runtime_blocker",
             "csp_not_enforced"
-          ]
+          ],
+          "coverage_path": "/press/api/v2/health/coverage",
+          "batch_limit": 200,
+          "inventory_limit": 2500
         },
         "maintenance": false,
         "homepage": null,
@@ -607,7 +640,11 @@
         "assessment_id": null,
         "observed_at": null,
         "expires_at": null,
-        "finding_counts": null
+        "finding_counts": null,
+        "in_progress": false,
+        "started_at": null,
+        "refresh_after": null,
+        "comparison": null
       }
     }
   },
@@ -652,6 +689,52 @@
       "error": {
         "code": "insufficient_scope",
         "message": "The access token does not grant the required scope."
+      }
+    }
+  },
+  "complete_coverage": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-08"
+    },
+    "body": {
+      "request_id": "example-08",
+      "data": {
+        "assessment_id": "1d94104623a84308b878d4c4296028cb",
+        "total": 2,
+        "items": [
+          {
+            "entity_type": "site",
+            "entity_id": null,
+            "evaluation": "site",
+            "changes": {
+              "new": [],
+              "persistent": [
+                "site:-:configuration:csp_not_enforced"
+              ],
+              "resolved": []
+            }
+          },
+          {
+            "entity_type": "page",
+            "entity_id": "pg_home",
+            "evaluation": "verified_theme",
+            "changes": {
+              "new": [],
+              "persistent": [
+                "page:pg_home:local_render:h1_missing",
+                "page:pg_home:saved_content:missing_seo_description",
+                "page:pg_home:local_render:json_ld_missing"
+              ],
+              "resolved": [
+                "page:pg_home:local_render:missing_image_alt"
+              ]
+            }
+          }
+        ],
+        "next_cursor": null,
+        "end": true
       }
     }
   }
