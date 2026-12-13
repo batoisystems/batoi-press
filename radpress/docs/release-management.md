@@ -69,6 +69,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- `4.14.0` adds reporting evidence v1, public coverage facts and Owner-controlled sharing of operational totals. See the [4.14.0 release notes](releases/v4.14.0.md).
+
 - `4.13.0` adds Owner-approved reporting connections, one-time credential exchange and staged renewal. See the [4.13.0 release notes](releases/v4.13.0.md).
 
 - `4.12.0` adds automatic refresh, resumable health assessments, custom theme evidence and tracking for resolved findings. See the [4.12.0 release notes](releases/v4.12.0.md).

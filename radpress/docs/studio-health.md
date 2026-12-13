@@ -8,6 +8,79 @@
 4. Publish the evaluated population and compare complete assessments. Count records that leave public scope separately from fixes.
 5. Verify scheduling, large inventories, theme isolation, visibility changes and the Studio contract on local fixtures.
 
+## Professional reporting evidence v1
+
+Press 4.14.0 advertises integer `data.capabilities.reporting_version=1` on the **normal** summary. Schema 1 stays compatible. Rules 3 invalidate earlier work, samples and comparisons. Keep pairing v1 unchanged, including the exact pending identity response. An existing confirmed grant keeps its scope, expiry and identity. Read an existing connection directly. Standalone installations need no connection.
+
+### Request and collection
+
+Use a server-side HTTPS client. Substitute the configured origin **and mount** once in the first request. Use the advertised site-relative list paths against that same verified origin. No redirects, cookies or query credentials. Example requests use placeholders only.
+
+```http
+GET /{mount}/api/v2/health HTTP/1.1
+Host: {verified-host}
+Authorization: Bearer {private-reporting-credential}
+Accept: application/json
+
+GET /{mount}/api/v2/health/coverage?assessment_id={assessment-id}&limit=100 HTTP/1.1
+Host: {verified-host}
+Authorization: Bearer {private-reporting-credential}
+
+GET /{mount}/api/v2/health/findings?assessment_id={assessment-id}&limit=100 HTTP/1.1
+Host: {verified-host}
+Authorization: Bearer {private-reporting-credential}
+```
+
+For root installations omit `/{mount}`. Confirm the identity and assessment again after pagination. Keep the documented cursor, filter, expiry, rate-limit and no-store rules below. Never assume that the same assessment ID implies unchanged consent. Re-read the summary even when skipping unchanged lists. Drop optional values on withdrawal and before presenting newly generated reports. Never backfill withheld days. Existing copies already delivered to Studio are outside Press control.
+
+[Sanitised wire examples](examples/studio-health.json) contain matching `complete_{summary,coverage,findings}` and `partial_{summary,coverage,findings}`. `stale_summary` is unavailable and has no lists. `opted_in_sections` gives replacement reporting sections for an authorised reader. These use fixed UTC timestamps. Use a fixture clock or rebase observation and expiry when exercising a real-time reader.
+
+### Reading data.reporting
+
+Each section has a string `state` (complete, partial, unavailable or inapplicable), nullable string `reason`, nullable string `source` and nullable UTC `observed_at` (YYYY-MM-DDTHH:mm:ssZ). Counts are nonnegative integers. Null or absent facts are unknown or inapplicable. Zero is a measured count within the stated coverage only. Unavailable sections may consist solely of the four common keys. The base assessment can be complete while operational history is partial or off. Missing or unknown versions must leave the existing summary usable.
+
+The first three sections use `eligible` (public records, nullable) and `evaluated` (verified renders plus anonymous samples). Use `content` for saved-field coverage, unique affected records, structure, type counts and source breakdown. Retain the base `security`, `runtime`, `press_version`, `maintenance`, `storage` and `cache` fields separately. A configured policy cannot demonstrate effective response headers, uptime, malware absence or compliance.
+
+| Section and source | Additional fields and interpretation |
+| --- | --- |
+| seo · render_and_local_sitemap | `sitemap_evaluated` counts checked records. `in_sitemap` counts exact local sitemap matches among those checked. `noindex` counts noindex and contradictory directives among evaluated renders. Use separate denominators. |
+| aeo · render | `supported_records` counts records with at least one supported typed node. `incomplete_records` counts those with any incomplete supported node, null if none apply. `qa_records` counts renders with at least one structured pair or question disclosure. `posts_evaluated` counts rendered posts. `with_author`, `with_published`, `with_modified` count posts with each signal, null for zero posts. |
+| analytics · configuration_and_render | `configured` is a boolean for a valid local GA4 setting. A blank setting is disabled. A nonempty invalid setting yields false with invalid_configuration. `tag_records` counts renders with the recognised loader, null with no renders. `delivery` is always null. A custom theme can output a tag independently. No ID comparison, browser execution, event, consent, user or traffic measurement. |
+| security · retained_audit | Daily counts of `failed_signins` (credential or MFA code failures), `lockouts` (rate-limited attempts, never distinct accounts), `updates_completed` and `updates_failed` (recorded Admin apply outcomes). Only retained events are measurable. Always partial or unavailable. |
+| forms · form_counters_and_queue | UTC `recording_since`, daily `accepted`, `sent`, `failed`. Nullable `queue` contains current unexpired `pending` (including processing) and `failed` jobs at observation. |
+| backups · update_archive | `scope=installation_update`, nullable `archives_seen`, nullable UTC `latest_success_at` from a checked creation manifest, `archive_check=unverified\|structure_and_manifest`. Both `provider_backup` and `restore_test` are null. Always partial or unavailable. |
+
+Security and forms use UTC `window_start` inclusive and `window_end` exclusive (today at midnight), requesting 31 completed days. `covered_from` is the first included midnight. `daily` is an ascending list of objects with a YYYY-MM-DD `date` and the section counts. Both are null when no full day is available. Sum only covered buckets intersecting complete requested UTC dates. Do not interpolate or sum overlapping snapshots. Exclude today's activity. A retained zero means no matching events in retained evidence. Log rotation, missing writes and earlier history cannot be reconstructed.
+
+### Coverage and assessment rules
+
+Join rows by installation, environment, assessment, `entity_type` and `entity_id`. Use `public_path` only to match an eligible public record to external data. The path is site-relative with the mount, no query or fragment. Site rows retain the original shape. Pending rows have a path and null `seo`, `aeo` and `observed_at`. Saved-only rows carry `seo.saved_description` (boolean) and `seo.in_sitemap` (nullable boolean). Their AEO and rendered time are null. A render adds UTC `observed_at`, boolean `tag_output` and the facts below. Use `evaluation` to identify verified_theme or public_response. Homepage render facts expose the corresponding structure, without internal comparison digests.
+
+- **SEO** adds integer `title_count`, `canonical_count`, `images_missing_alt` and booleans `title_present`, `description_present`, `canonical_matches`, `nofollow`. A single canonical must match the absolute expected URL. `robots` is unspecified, index, noindex or conflict. Inspect global robots meta and available application X-Robots-Tag directives. All implies index, none implies noindex and nofollow. Agent-specific or upstream policies and external indexing are outside this check. For noindex or conflict suppress missing saved/effective description, missing canonical, absent JSON-LD and duplicate groups. Preserve structural and conflict checks. Compare a single nonblank effective description after case and whitespace normalization across assessed eligible renders. Only the count is exported.
+- **AEO** adds integers `h1_count`, `json_ld_blocks`, `json_ld_invalid`, `qa_pairs`, `qa_details` and booleans `h2_present`, `main_present`, `author`, `published`, `modified`. A pair is a named Question with a typed accepted Answer containing text. A disclosure is a details element with a summary ending in ? and nonempty remaining text. These signals may overlap. Author and date signals come from article fields, author/article metadata or corresponding time markup. Dates require a calendar-valid ISO date with optional time. No names, answers or date values leave Press.
+- **Structured data** reads JSON-LD objects and arrays to depth 32, including nested graphs and Schema.org type URLs. `schema_state` precedence is missing (no blocks), malformed (any invalid block), unsupported (no supported type), incomplete (any failed field group), complete. `checks` is a list of {type:string, evaluated:int, incomplete:int, fields:string[]} counting nodes per supported type and listing the union of missing or invalid field names. Valid blocks remain useful alongside malformed blocks. Per-type counts can overlap. Empty checks mean no applicable supported nodes.
+- Article, NewsArticle and BlogPosting require headline, named author and datePublished. Validate dateModified if provided. Organization requires name and an HTTP(S) URL. FAQPage needs mainEntity and named Question/accepted Answer pairs (field codes question and answer). BreadcrumbList needs at least two itemListElement entries, typed ListItems in sequential integer position order, names and item references before the final entry. This is a field check, without linked-data resolution or full schema validation. FAQ is optional. There is no inferred citation, rank, eligibility or AI score.
+
+The following codes are warnings. Continue using the supplied action and permission-checked Admin paths. `local_render` findings on content may include `evaluation` for provenance. This does not alter the stable key.
+
+| Code | Source | Observed → expected |
+| --- | --- | --- |
+| description_duplicate | local_render | records in normalized group → 1 |
+| robots_conflict | local_render | conflict → consistent |
+| schema_fields | local_render | incomplete type evaluations → 0 |
+| sitemap_missing | routing | false → true for indexable self-canonical URL |
+| sitemap_noindex | routing | true → false for excluded URL in sitemap |
+| sitemap_canonical | routing | mismatch → canonical_url when a listed URL declares conflicting canonical markup |
+
+### Access, provenance and limits
+
+Operational sharing starts **off** for every existing, new, renewed or replacement managed grant. In **Connections → Operational reporting** the local Owner reviews scope and history, then reauthenticates with password and any required second factor. CSRF, active binding and policy checks apply. Withdrawal masks cached data immediately on subsequent reads. Manual credentials always see sharing_disabled for these three sections. Local Owners can inspect available totals in **Hosting Health → Sources and limitations** without sharing. No new scope, route, SQL, scheduler or external request is needed.
+
+- Limits for inventory, renders, samples, snapshots and paging remain below. The local sitemap response is capped at 4 MiB. The tag check recognises only the standard HTTPS Google tag loader with a valid GA4 query format. Do not infer missing tracking from an unobserved loader.
+- Security scans at most the last 1 MiB of the audit file during refresh. Skip incomplete records and discard earlier coverage at malformed boundaries. Never export raw events. Update evidence uses update.applied and update.apply_failed. The latest matching local archive by modification time is considered within 512 directory entries and 64 MiB per archive. Check ZIP consistency, a second entry and the update manifest up to 16 KiB. No extraction, payload integrity guarantee, provider lookup or restore occurs.
+- Private form counters in `radpress/data/integrations/studio-health/form-counts.json` start on first refresh or recorded event and retain today and the preceding 31 UTC dates. Count a committed stored or queued acceptance once, then only terminal queue transitions. Legacy synchronous contact success counts accepted and sent, a transport failure counts failed. Retries are not additional submissions. A sent outcome indicates transport success only. Expired pending jobs have no inferred outcome. Counters are best effort and cannot reconstruct unrecorded events. Read at most 2 MiB and 1,000 jobs for current queue totals. No payload or recipient is exported. Counts are separate events, never leads, conversions, unique visitors or inbox delivery.
+- Limited reasons include assessment_missing, assessment_changed, assessment_stale, snapshot_unavailable, inventory_unavailable, no_eligible_records, duplicate_record_identity, assessment_budget, parser_unavailable, render_input_budget, render_output_budget, render_failed, invalid_base_url, theme_or_extensions_not_verified, awaiting_public_response, sitemap_unavailable, invalid_configuration, sharing_disabled, evidence_unavailable, no_audit_history, audit_truncated, retained_events_only, queue_unavailable, short_history, archive_budget, archive_unverified, no_local_archive and restore_unverified. Preserve unknown future reasons as unavailable evidence.
+
 ## Owner-approved connection v1
 
 **4.13.0** is the first Press release with pairing support. The 4.11 manual flow and 4.12 health schema and rules remain available. Pairing needs the Platform implementation below. Do not advertise assisted setup from the release number alone during rollout.
@@ -107,7 +180,7 @@ Responses use `Cache-Control: private, no-store` and a server-generated `X-Reque
 
 ### Summary fields
 
-- The schema stays at `schema_version=1`. This enhancement uses `rule_version=2`. `installation_id` is a persistent UUIDv4. `base_url` retains the HTTPS mount. `press_version` and `theme_id` identify the local configuration. `capabilities` lists filters, the site-relative `findings_path` and `coverage_path`, `batch_limit`, `inventory_limit` and the pagination `max_limit`. `maintenance` represents Press maintenance state.
+- The schema stays at `schema_version=1`. This enhancement uses `rule_version=3`. `installation_id` is a persistent UUIDv4. `base_url` retains the HTTPS mount. `press_version` and `theme_id` identify the local configuration. `capabilities` lists filters, the site-relative `findings_path` and `coverage_path`, `batch_limit`, `inventory_limit` and the pagination `max_limit`. `maintenance` represents Press maintenance state.
 - `assessment_id` is a 32-character lowercase hexadecimal identifier. `observed_at` and `expires_at` are UTC. `state` is `complete`, `partial` or `unavailable`. `started_at` marks the first batch and `refresh_after` is the next due time. Each committed batch gets a fresh ID. While `in_progress=true`, the summary is partial and the next batch is immediately due. A partial assessment waiting for evidence can have `in_progress=false`. The `reason` field is a stable machine value or null. Without a current assessment, the section values and assessment ID are null and the summary explains why.
 - `homepage` provides `target_exists`, `resolves_public`, `in_sitemap`, the home state, a permitted Admin path and local render facts. Home states include `public`, `missing`, `unpublished`, `scheduled`, `expired`, `maintenance`, `render_failure` and `unknown`. The sitemap fact comes from local sitemap generation. Render evidence is in `homepage.render`; an unavailable render includes a reason.
 - `content` provides combined and per-type eligible, evaluated, affected, saved-field and local-render counts. Eligibility follows page/post publication windows and routed public destinations. During maintenance no page/post is eligible for anonymous delivery. Collection, product, archive, and search routes are outside coverage. Counts include due scheduled records.
@@ -172,7 +245,7 @@ A verified bundled theme or rebranded copy with matching reviewed PHP runs throu
 
 When local rendering cannot safely run custom PHP, Press schedules the eligible routes for observation. Only normal cookie-free, anonymous HTTPS GETs with the exact canonical host and path, no query, and successful public HTML can supply evidence. For a low-traffic site, visit the public pages in a signed-out, cookie-free browser after the first assessment and refresh again. A CDN cache hit that never reaches Press supplies no evidence. Missing evidence leaves the report partial with `awaiting_public_response`.
 
-Private storage holds only structural checks, normalized title digests, path digests and timing and revision data. It captures no HTML, viewer identifiers, request headers or form data. At most one sample per route per hour is needed. Samples expire after 12 hours and observation plans expire after 24 hours. `content.public_response_evaluated` counts these renders within `local_render_evaluated`. `public_response_targets` is the number of requested observations. `homepage.render.method` and coverage rows distinguish observed responses from verified local renders. Both use the existing `local_render` finding source for stable keys.
+Private storage holds only structural checks, normalized title and description digests, path digests and timing and revision data. It captures no HTML, viewer identifiers, request headers or form data. At most one sample per route per hour is needed. Samples expire after 12 hours and observation plans expire after 24 hours. `content.public_response_evaluated` counts these renders within `local_render_evaluated`. `public_response_targets` is the number of requested observations. `homepage.render.method` and coverage rows distinguish observed responses from verified local renders. Both use the existing `local_render` finding source for stable keys.
 
 The latest snapshot expires within 24 hours and earlier at a known publication boundary or sample expiry. Reads validate the inventory and configuration without rendering or starting work. A changed fingerprint invalidates the summary, list cursors and work together. Failed refreshes preserve the last valid snapshot. The rule set makes no search, indexing or citation predictions.
 

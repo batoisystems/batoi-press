@@ -73,6 +73,10 @@ try {
     $atomic = $files->readJson($paths->dataPath('forms/deliveries.json'));
     checkMajor(isset($atomic['jobs']['atomic-submission']) && count($atomic['submissions'])===1 && $atomic['submissions'][0]['values']['message']==='[redacted]','Atomic acceptance did not persist one redacted submission with its job.');
     checkMajor(count($repo->submissions('enquiry'))===3,'Queued records must merge with retained legacy records.');
+    $counters = $files->readJson($paths->dataPath('integrations/studio-health/form-counts.json'));
+    $totals = [];
+    foreach (['accepted','sent','failed'] as $metric) $totals[$metric] = array_sum(array_column($counters['days'], $metric));
+    checkMajor($totals === ['accepted'=>5,'sent'=>1,'failed'=>1], 'Count committed submissions and terminal outcomes exactly once.');
     $changedValues=$result['values'];$changedValues['email']='other@example.com';$conflict=false;
     try{$queue->enqueue('atomic-submission',$deliveryForm,$changedValues,true);}catch(RuntimeException){$conflict=true;}
     checkMajor($conflict,'Delivery identity accepted changed visitor data.');

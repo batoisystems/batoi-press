@@ -430,10 +430,10 @@
       "request_id": "example-01",
       "data": {
         "schema_version": 1,
-        "rule_version": 2,
+        "rule_version": 3,
         "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
         "base_url": "https://example.org/press",
-        "press_version": "4.12.0",
+        "press_version": "4.14.0",
         "theme_id": "default",
         "capabilities": {
           "findings_path": "/press/api/v2/health/findings",
@@ -451,6 +451,12 @@
           "codes": [
             "missing_seo_description",
             "missing_image_alt",
+            "description_duplicate",
+            "sitemap_missing",
+            "sitemap_noindex",
+            "sitemap_canonical",
+            "robots_conflict",
+            "schema_fields",
             "title_missing",
             "title_duplicate",
             "title_multiple",
@@ -470,7 +476,8 @@
           ],
           "coverage_path": "/press/api/v2/health/coverage",
           "batch_limit": 200,
-          "inventory_limit": 2500
+          "inventory_limit": 2500,
+          "reporting_version": 1
         },
         "maintenance": false,
         "homepage": {
@@ -496,9 +503,20 @@
               "images_missing_alt": 0,
               "json_ld_blocks": 0,
               "json_ld_invalid": 0,
-              "json_ld_types": []
+              "json_ld_types": [],
+              "robots": "unspecified",
+              "nofollow": false,
+              "tag_output": false,
+              "schema_state": "missing",
+              "checks": [],
+              "qa_pairs": 0,
+              "qa_details": 0,
+              "author": false,
+              "published": false,
+              "modified": false
             },
-            "method": "verified_theme"
+            "method": "verified_theme",
+            "observed_at": "2026-12-13T00:00:00Z"
           },
           "assessment_state": "complete",
           "assessment_reason": null
@@ -687,6 +705,63 @@
           "persistent": 4,
           "resolved": 1,
           "out_of_scope": 2
+        },
+        "reporting": {
+          "security": {
+            "state": "unavailable",
+            "reason": "sharing_disabled",
+            "source": null,
+            "observed_at": null
+          },
+          "backups": {
+            "state": "unavailable",
+            "reason": "sharing_disabled",
+            "source": null,
+            "observed_at": null
+          },
+          "forms": {
+            "state": "unavailable",
+            "reason": "sharing_disabled",
+            "source": null,
+            "observed_at": null
+          },
+          "seo": {
+            "state": "complete",
+            "reason": null,
+            "observed_at": "2026-12-13T00:00:00Z",
+            "eligible": 1,
+            "evaluated": 1,
+            "source": "render_and_local_sitemap",
+            "sitemap_evaluated": 1,
+            "in_sitemap": 1,
+            "noindex": 0
+          },
+          "aeo": {
+            "state": "complete",
+            "reason": null,
+            "observed_at": "2026-12-13T00:00:00Z",
+            "eligible": 1,
+            "evaluated": 1,
+            "source": "render",
+            "supported_records": 0,
+            "incomplete_records": null,
+            "qa_records": 0,
+            "posts_evaluated": 0,
+            "with_author": null,
+            "with_published": null,
+            "with_modified": null
+          },
+          "analytics": {
+            "state": "complete",
+            "reason": null,
+            "observed_at": "2026-12-13T00:00:00Z",
+            "eligible": 1,
+            "evaluated": 1,
+            "source": "configuration_and_render",
+            "configured": false,
+            "tag_records": 0,
+            "delivery": null
+          }
         }
       }
     }
@@ -707,6 +782,7 @@
             "code": "h1_missing",
             "severity": "warning",
             "source": "local_render",
+            "evaluation": "verified_theme",
             "entity_type": "page",
             "entity_id": "pg_home",
             "public_path": "/press/",
@@ -733,6 +809,7 @@
             "code": "json_ld_missing",
             "severity": "info",
             "source": "local_render",
+            "evaluation": "verified_theme",
             "entity_type": "page",
             "entity_id": "pg_home",
             "public_path": "/press/",
@@ -771,10 +848,10 @@
       "request_id": "example-03",
       "data": {
         "schema_version": 1,
-        "rule_version": 2,
+        "rule_version": 3,
         "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
         "base_url": "https://example.org/press",
-        "press_version": "4.12.0",
+        "press_version": "4.14.0",
         "theme_id": "custom-example",
         "capabilities": {
           "findings_path": "/press/api/v2/health/findings",
@@ -792,6 +869,12 @@
           "codes": [
             "missing_seo_description",
             "missing_image_alt",
+            "description_duplicate",
+            "sitemap_missing",
+            "sitemap_noindex",
+            "sitemap_canonical",
+            "robots_conflict",
+            "schema_fields",
             "title_missing",
             "title_duplicate",
             "title_multiple",
@@ -811,7 +894,8 @@
           ],
           "coverage_path": "/press/api/v2/health/coverage",
           "batch_limit": 200,
-          "inventory_limit": 2500
+          "inventory_limit": 2500,
+          "reporting_version": 1
         },
         "maintenance": false,
         "homepage": {
@@ -993,6 +1077,63 @@
         "comparison": {
           "state": "unavailable",
           "reason": "incomplete_assessment"
+        },
+        "reporting": {
+          "security": {
+            "state": "unavailable",
+            "reason": "sharing_disabled",
+            "source": null,
+            "observed_at": null
+          },
+          "backups": {
+            "state": "unavailable",
+            "reason": "sharing_disabled",
+            "source": null,
+            "observed_at": null
+          },
+          "forms": {
+            "state": "unavailable",
+            "reason": "sharing_disabled",
+            "source": null,
+            "observed_at": null
+          },
+          "seo": {
+            "state": "partial",
+            "reason": "awaiting_public_response",
+            "observed_at": "2026-12-13T00:00:00Z",
+            "eligible": 1,
+            "evaluated": 0,
+            "source": "render_and_local_sitemap",
+            "sitemap_evaluated": 1,
+            "in_sitemap": 1,
+            "noindex": null
+          },
+          "aeo": {
+            "state": "partial",
+            "reason": "awaiting_public_response",
+            "observed_at": "2026-12-13T00:00:00Z",
+            "eligible": 1,
+            "evaluated": 0,
+            "source": "render",
+            "supported_records": null,
+            "incomplete_records": null,
+            "qa_records": null,
+            "posts_evaluated": 0,
+            "with_author": null,
+            "with_published": null,
+            "with_modified": null
+          },
+          "analytics": {
+            "state": "partial",
+            "reason": "awaiting_public_response",
+            "observed_at": "2026-12-13T00:00:00Z",
+            "eligible": 1,
+            "evaluated": 0,
+            "source": "configuration_and_render",
+            "configured": false,
+            "tag_records": null,
+            "delivery": null
+          }
         }
       }
     }
@@ -1007,10 +1148,10 @@
       "request_id": "example-04",
       "data": {
         "schema_version": 1,
-        "rule_version": 2,
+        "rule_version": 3,
         "installation_id": "cc913149-598d-432f-98fe-7284d46383e4",
         "base_url": "https://example.org/press",
-        "press_version": "4.12.0",
+        "press_version": "4.14.0",
         "theme_id": "default",
         "capabilities": {
           "findings_path": "/press/api/v2/health/findings",
@@ -1028,6 +1169,12 @@
           "codes": [
             "missing_seo_description",
             "missing_image_alt",
+            "description_duplicate",
+            "sitemap_missing",
+            "sitemap_noindex",
+            "sitemap_canonical",
+            "robots_conflict",
+            "schema_fields",
             "title_missing",
             "title_duplicate",
             "title_multiple",
@@ -1047,7 +1194,8 @@
           ],
           "coverage_path": "/press/api/v2/health/coverage",
           "batch_limit": 200,
-          "inventory_limit": 2500
+          "inventory_limit": 2500,
+          "reporting_version": 1
         },
         "maintenance": false,
         "homepage": null,
@@ -1065,7 +1213,45 @@
         "in_progress": false,
         "started_at": null,
         "refresh_after": null,
-        "comparison": null
+        "comparison": null,
+        "reporting": {
+          "security": {
+            "state": "unavailable",
+            "reason": "sharing_disabled",
+            "source": null,
+            "observed_at": null
+          },
+          "backups": {
+            "state": "unavailable",
+            "reason": "sharing_disabled",
+            "source": null,
+            "observed_at": null
+          },
+          "forms": {
+            "state": "unavailable",
+            "reason": "sharing_disabled",
+            "source": null,
+            "observed_at": null
+          },
+          "seo": {
+            "state": "unavailable",
+            "reason": "assessment_stale",
+            "source": null,
+            "observed_at": null
+          },
+          "aeo": {
+            "state": "unavailable",
+            "reason": "assessment_stale",
+            "source": null,
+            "observed_at": null
+          },
+          "analytics": {
+            "state": "unavailable",
+            "reason": "assessment_stale",
+            "source": null,
+            "observed_at": null
+          }
+        }
       }
     }
   },
@@ -1151,12 +1337,176 @@
               "resolved": [
                 "page:pg_home:local_render:missing_image_alt"
               ]
+            },
+            "public_path": "/press/",
+            "observed_at": "2026-12-13T00:00:00Z",
+            "tag_output": false,
+            "seo": {
+              "saved_description": false,
+              "in_sitemap": true,
+              "title_count": 1,
+              "title_present": true,
+              "description_present": true,
+              "canonical_count": 1,
+              "canonical_matches": true,
+              "images_missing_alt": 0,
+              "robots": "unspecified",
+              "nofollow": false
+            },
+            "aeo": {
+              "h1_count": 0,
+              "h2_present": true,
+              "main_present": true,
+              "json_ld_blocks": 0,
+              "json_ld_invalid": 0,
+              "schema_state": "missing",
+              "checks": [],
+              "qa_pairs": 0,
+              "qa_details": 0,
+              "author": false,
+              "published": false,
+              "modified": false
             }
           }
         ],
         "next_cursor": null,
         "end": true
       }
+    }
+  },
+  "partial_coverage": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-08"
+    },
+    "body": {
+      "request_id": "example-08",
+      "data": {
+        "assessment_id": "3422652d579841c6b6d972799440de47",
+        "total": 2,
+        "items": [
+          {
+            "entity_type": "site",
+            "entity_id": null,
+            "evaluation": "site",
+            "changes": null
+          },
+          {
+            "entity_type": "page",
+            "entity_id": "pg_home",
+            "evaluation": "saved_only",
+            "changes": null,
+            "public_path": "/press/",
+            "observed_at": null,
+            "seo": {
+              "saved_description": false,
+              "in_sitemap": true
+            },
+            "aeo": null
+          }
+        ],
+        "next_cursor": null,
+        "end": true
+      }
+    }
+  },
+  "partial_findings": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": "private, no-store",
+      "X-Request-Id": "example-02"
+    },
+    "body": {
+      "request_id": "example-02",
+      "data": {
+        "assessment_id": "3422652d579841c6b6d972799440de47",
+        "items": [
+          {
+            "key": "page:pg_home:saved_content:missing_seo_description",
+            "code": "missing_seo_description",
+            "severity": "warning",
+            "source": "saved_content",
+            "entity_type": "page",
+            "entity_id": "pg_home",
+            "public_path": "/press/",
+            "observed": false,
+            "expected": true,
+            "action": "Add a concise search description.",
+            "admin_path": "/press/admin/pages/edit/home"
+          },
+          {
+            "key": "site:-:configuration:csp_not_enforced",
+            "code": "csp_not_enforced",
+            "severity": "info",
+            "source": "configuration",
+            "entity_type": "site",
+            "entity_id": null,
+            "public_path": null,
+            "observed": "report-only",
+            "expected": "review",
+            "action": "Review application CSP configuration and compare with external response headers.",
+            "admin_path": "/press/admin/security"
+          }
+        ],
+        "total": 2,
+        "next_cursor": null,
+        "end": true
+      }
+    }
+  },
+  "opted_in_sections": {
+    "security": {
+      "observed_at": "2026-12-13T00:00:00Z",
+      "state": "partial",
+      "window_start": "2026-11-12T00:00:00Z",
+      "window_end": "2026-12-13T00:00:00Z",
+      "covered_from": "2026-12-12T00:00:00Z",
+      "source": "retained_audit",
+      "reason": "retained_events_only",
+      "daily": [
+        {
+          "date": "2026-12-12",
+          "failed_signins": 3,
+          "lockouts": 1,
+          "updates_completed": 1,
+          "updates_failed": 0
+        }
+      ]
+    },
+    "forms": {
+      "observed_at": "2026-12-13T00:00:00Z",
+      "state": "partial",
+      "window_start": "2026-11-12T00:00:00Z",
+      "window_end": "2026-12-13T00:00:00Z",
+      "covered_from": "2026-12-12T00:00:00Z",
+      "source": "form_counters_and_queue",
+      "reason": "short_history",
+      "recording_since": "2026-12-11T14:00:00Z",
+      "daily": [
+        {
+          "date": "2026-12-12",
+          "accepted": 2,
+          "sent": 1,
+          "failed": 0
+        }
+      ],
+      "queue": {
+        "pending": 1,
+        "failed": 0
+      }
+    },
+    "backups": {
+      "state": "partial",
+      "source": "update_archive",
+      "observed_at": "2026-12-13T00:00:00Z",
+      "reason": "restore_unverified",
+      "scope": "installation_update",
+      "latest_success_at": "2026-12-11T16:00:00Z",
+      "archives_seen": 2,
+      "archive_check": "structure_and_manifest",
+      "provider_backup": null,
+      "restore_test": null
     }
   }
 }

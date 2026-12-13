@@ -59,8 +59,8 @@ final class HealthInventory
                     // Keep only routing, publication and assessment inputs in the in-memory catalog.
                     $records[$type][$slug] = array_intersect_key($record, array_flip([
                         'id', 'slug', 'parent_slug', 'post_type', 'status', 'publish_at', 'published_at',
-                        'unpublish_at', 'comments_closed', 'seo_description',
-                    ])) + ['_body_bytes' => $bodySize, '_has_blocks' => !empty($record['blocks'])];
+                        'unpublish_at', 'comments_closed', 'seo_description', 'visibility', 'restricted',
+                    ])) + ['password' => !empty($record['password']), '_body_bytes' => $bodySize, '_has_blocks' => !empty($record['blocks'])];
                     $stamps[$type . '/' . $slug] .= ':' . (int)PublicationState::isPublic($record, $now);
                 }
                 if ($type !== 'page' && ($type === 'product' ? ($record['status'] ?? '') === 'published' : PublicationState::isPublic($record, $now))) $renderBytes += $bodySize;

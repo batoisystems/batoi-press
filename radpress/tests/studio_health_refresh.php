@@ -38,7 +38,7 @@ try {
     $write = static function (string $slug, string $body, array $meta = [], string $type = 'page') use ($root, $files): void {
         $dir = $root . '/radpress/content/' . $type . 's/' . $slug;
         $files->writeJson($dir . '/meta.json', $meta + ['slug' => $slug, 'id' => 'id_' . $slug, 'title' => $slug,
-            'status' => 'published', 'post_type' => 'blog', 'seo_description' => 'Description']);
+            'status' => 'published', 'post_type' => 'blog', 'seo_description' => 'Description ' . $slug]);
         $files->write($dir . '/body.html', $body);
     };
     $reports = static fn () => new HealthReports(Config::load($root));
@@ -90,6 +90,8 @@ try {
     checkRefresh($complete['state'] === 'complete' && $complete['content']['public_response_evaluated'] === 1
         && $complete['homepage']['render']['method'] === 'public_response'
         && $complete['comparison']['baseline_assessment_id'] === $second['assessment_id'], 'New evidence advances a partial assessment');
+    $sampleRow = $reports()->coverage(['assessment_id'=>$complete['assessment_id']])['items'][1];
+    checkRefresh($sampleRow['evaluation'] === 'public_response' && $sampleRow['observed_at'] && $sampleRow['seo']['in_sitemap'], 'Anonymous observation attribution');
     $expired = json_decode($sample, true);
     $expired['at'] = time() - 43201;
     $files->writeJson($directory . 'sample-0.json', $expired);
@@ -100,7 +102,7 @@ try {
     $files->write($layout, $original);
 
     for ($i = 1; $i <= 800; ++$i) {
-        $write('item-' . $i, '<h1>Item</h1>', in_array($i, [1, 800], true) ? ['title' => 'Repeated'] : [], $i > 400 ? 'post' : 'page');
+        $write('item-' . $i, '<h1>Item</h1>', in_array($i, [1, 800], true) ? ['title' => 'Repeated', 'seo_description' => 'Duplicate effective summary'] : [], $i > 400 ? 'post' : 'page');
     }
     $batch = $reports()->refresh(true);
     checkRefresh($batch['in_progress'] && $batch['content']['eligible'] === 801 && $batch['content']['evaluated'] <= 200
@@ -116,7 +118,7 @@ try {
             'Each tick advances the assessment');
     }
     checkRefresh($next['state'] === 'complete' && $next['content']['local_render_evaluated'] === 801
-        && $next['content']['by_code']->title_duplicate === 2 && $next['comparison']['new'] >= 3,
+        && $next['content']['by_code']->description_duplicate === 2 && $next['content']['by_code']->title_duplicate === 2 && $next['comparison']['new'] >= 3,
         'Cross-batch titles and new findings are included');
     $query = ['assessment_id' => $next['assessment_id'], 'limit' => '100'];
     $rows = [];

@@ -57,7 +57,7 @@ final class HealthController
     {
         $reports = new HealthReports($this->config);
         try {
-            $summary = $reports->summary();
+            $summary = $reports->summary(AdminAccess::role($this->user) === 'owner');
         } catch (\Throwable) {
             $summary = ['assessment_id' => null, 'reason' => 'snapshot_unavailable'];
         }
@@ -103,6 +103,7 @@ final class HealthController
                     ? 'Open missing pages in a signed-out, cookie-free browser, then refresh the assessment. ' : '')
                 . 'Press stores structural checks only.</p>';
         }
+        $html .= $this->evidence($summary['reporting']);
         $comparison = $summary['comparison'];
         if ($comparison['state'] === 'complete') {
             $html .= '<p><strong>Since the last complete assessment</strong> · ' . (int)$comparison['new'] . ' new · '
@@ -141,7 +142,7 @@ final class HealthController
             };
             $html .= '<tr><td>' . View::text(ucfirst($finding['severity'])) . '</td><td>'
                 . View::text(str_replace('_', ' ', $finding['code'])) . '<small>'
-                . View::text(str_replace('_', ' ', $finding['source'])) . '</small></td><td>'
+                . View::text(str_replace('_', ' ', $finding['evaluation'] ?? $finding['source'])) . '</small></td><td>'
                 . View::text($finding['public_path'] ?? 'Installation') . '</td><td>'
                 . AdminLayout::buttonLink($label, $destination, 'edit', true) . '<small>'
                 . View::text($finding['action']) . '</small></td></tr>';
@@ -150,6 +151,40 @@ final class HealthController
         if (isset($query['cursor'])) $html .= AdminLayout::buttonLink('First page', '/admin/health?' . http_build_query($filters), 'back', true);
         if (!$page['end']) $html .= AdminLayout::buttonLink('Next page', '/admin/health?' . http_build_query($filters + ['cursor' => $page['next_cursor']]), 'next', true);
         return $html . '</div></section>';
+    }
+
+    private function evidence(array $report): string
+    {
+        $seo = $report['seo'];
+        $aeo = $report['aeo'];
+        $analytics = $report['analytics'];
+        $ratio = static fn ($n, $total): string => $n === null || !$total ? 'Unavailable' : "$n / $total";
+        $html = '<section class="bp-admin-section"><h2>Reporting evidence</h2><dl class="bp-admin-stats">'
+            . AdminLayout::statCard('Local sitemap', $ratio($seo['in_sitemap'], $seo['sitemap_evaluated']),
+                'URLs included · ' . ($seo['noindex'] ?? 'Unknown') . ' marked noindex')
+            . AdminLayout::statCard('Structured data', $ratio($aeo['supported_records'], $aeo['evaluated']),
+                'Records with supported types · ' . ($aeo['incomplete_records'] ?? 'N/A') . ' incomplete')
+            . AdminLayout::statCard('Analytics setup', $analytics['configured'] ? 'Configured' : ($analytics['reason'] === 'invalid_configuration' ? 'Invalid' : 'Disabled'),
+                'Tag observed · ' . $ratio($analytics['tag_records'], $analytics['evaluated']))
+            . '</dl><p>Local checks and anonymous HTML samples cannot establish search position, AI citations or visits.</p>'
+            . '<details><summary>Sources and limitations</summary><dl class="bp-studio-facts">';
+        foreach (['seo'=>'SEO', 'aeo'=>'Answer visibility', 'analytics'=>'Analytics', 'security'=>'Security history',
+            'backups'=>'Update backups', 'forms'=>'Forms'] as $key => $title) {
+            if (AdminAccess::role($this->user) !== 'owner' && in_array($key, ['security','forms','backups'], true)) continue;
+            $section = $report[$key];
+            $details = [$section['state'], $section['source'], $section['reason']];
+            if (isset($section['daily'])) {
+                $details[] = count($section['daily']) . ' UTC days from ' . substr($section['covered_from'], 0, 10);
+                foreach (array_keys($section['daily'][0]) as $metric) {
+                    if ($metric !== 'date') $details[] = ($metric === 'lockouts' ? 'rate-limit blocks' : $metric) . ' ' . array_sum(array_column($section['daily'], $metric));
+                }
+            }
+            if (isset($section['queue'])) $details[] = 'Queue · ' . $section['queue']['pending'] . ' pending, ' . $section['queue']['failed'] . ' failed';
+            if (isset($section['archive_check'])) $details[] = $section['archive_check'] . ' ' . ($section['latest_success_at'] ?? '');
+            $html .= '<div><dt>' . $title . '</dt><dd>' . View::text(str_replace('_', ' ', implode(' · ', array_filter($details)))) . '</dd></div>';
+        }
+        return $html . '</dl><p>Structured checks apply to supported markup only. Audit counts cover retained events. '
+            . 'A backup archive does not verify recovery. Delivery counts describe transport outcomes.</p></details></section>';
     }
 
     private static function select(string $label, string $name, string $selected, array $values): string

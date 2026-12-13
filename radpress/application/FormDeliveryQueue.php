@@ -51,7 +51,8 @@ final class FormDeliveryQueue
         if (preg_match('/^[a-zA-Z0-9_-]{1,128}$/D', $id) !== 1) throw new RuntimeException('Invalid delivery identity.');
         $encrypted = (new SecretStore($this->config->paths()))->encrypt(json_encode(['form' => $form, 'values' => $values], JSON_THROW_ON_ERROR));
         $fingerprint = hash('sha256', json_encode([$form, $values], JSON_THROW_ON_ERROR));
-        (new FileStore())->mutateJson($this->path(), static function (array $state) use ($id, $encrypted, $fingerprint, $form, $values, $retain): array {
+        $inserted = false;
+        (new FileStore())->mutateJson($this->path(), static function (array $state) use (&$inserted, $id, $encrypted, $fingerprint, $form, $values, $retain): array {
             if (isset($state['jobs'][$id]['fingerprint']) && !hash_equals($state['jobs'][$id]['fingerprint'], $fingerprint)) throw new RuntimeException('Delivery identity is already bound to another submission.');
             if (isset($state['jobs'][$id])) return $state;
             $jobs = array_filter($state['jobs'] ?? [], static fn(array $job): bool => ($job['expires_at'] ?? 0) > time());
@@ -64,9 +65,11 @@ final class FormDeliveryQueue
                 $state['submissions'] = $records;
             }
             $jobs[$id] = ['id' => $id, 'fingerprint'=>$fingerprint, 'status' => 'pending', 'attempts' => 0, 'next_at' => time(), 'expires_at' => time() + 604800, 'payload' => $encrypted];
+            $inserted = true;
             $state['jobs'] = $jobs;
             return $state;
         });
+        if ($inserted) HealthOperations::countForm($this->config->paths(), 'accepted');
     }
 
     public function status(): array
@@ -81,12 +84,14 @@ final class FormDeliveryQueue
     {
         if (!(new PluginManager($this->config->paths()))->enabled('forms')) return false;
         $files = new FileStore(); $selected = null; $lease = bin2hex(random_bytes(12));
-        $files->mutateJson($this->path(), static function (array $state) use (&$selected, $lease): array {
+        $outcomes = [];
+        $files->mutateJson($this->path(), static function (array $state) use (&$selected, $lease, &$outcomes): array {
             foreach ($state['jobs'] ?? [] as $id => $job) {
                 if (($job['expires_at'] ?? 0) <= time()) { unset($state['jobs'][$id]); continue; }
                 if (!in_array($job['status'], ['pending','processing'], true) || $job['next_at'] > time() || ($job['lease_until'] ?? 0) > time()) continue;
                 if ($job['attempts'] >= 5) {
                     $job['status'] = 'failed';
+                    $outcomes[] = 'failed';
                     unset($job['payload'], $job['lease'], $job['lease_until']);
                     $state['jobs'][$id] = $job;
                     continue;
@@ -96,6 +101,7 @@ final class FormDeliveryQueue
             }
             return $state;
         });
+        if ($outcomes) HealthOperations::countForm($this->config->paths(), ...$outcomes);
         if ($selected === null) return false;
         $success = false;
         try {
@@ -104,16 +110,21 @@ final class FormDeliveryQueue
             else $this->deliver($selected['id'], $payload);
             $success = true;
         } catch (\Throwable) { /* Neutral queue status; never retain transport errors or visitor text. */ }
-        $files->mutateJson($this->path(), static function (array $state) use ($selected, $success, $lease): array {
+        $terminal = null;
+        $files->mutateJson($this->path(), static function (array $state) use ($selected, $success, $lease, &$terminal): array {
             $job = $state['jobs'][$selected['id']] ?? null;
             if ($job === null || ($job['lease'] ?? '') !== $lease) return $state;
             $job['status'] = $success ? 'sent' : ($job['attempts'] >= 5 ? 'failed' : 'pending');
             $job['next_at'] = time() + min(3600, 60 * (2 ** $job['attempts']));
             unset($job['lease'], $job['lease_until']);
-            if ($job['status'] !== 'pending') unset($job['payload']);
+            if ($job['status'] !== 'pending') {
+                $terminal = $job['status'];
+                unset($job['payload']);
+            }
             $state['jobs'][$selected['id']] = $job;
             return $state;
         });
+        if ($terminal) HealthOperations::countForm($this->config->paths(), $terminal);
         ($GLOBALS['bp_plugin_context'] ?? null)?->emit('delivery.completed', ['id' => $selected['id'], 'success' => $success]);
         return true;
     }

@@ -31,13 +31,14 @@ trait StudioConnection
                 $response = $this->studioReview($descriptor, $nonce);
             } else {
                 $choice = $request->input('decision');
-                $allowed = ['decision', 'csrf_token', 'current_password', 'mfa_code', ...($choice === 'revoke'
+                $manage = in_array($choice, ['revoke', 'share_operations', 'hide_operations'], true);
+                $allowed = ['decision', 'csrf_token', 'current_password', 'mfa_code', ...($manage
                     ? ['connection_id'] : ['review', 'principal', 'days'])];
                 if ($request->method !== 'POST' || $request->query || array_diff(array_keys($request->post), $allowed)
-                    || !in_array($choice, ['approve', 'decline', 'revoke'], true)
+                    || (!$manage && !in_array($choice, ['approve', 'decline'], true))
                     || !$this->csrf->validate($request->input('csrf_token'))) throw StudioPairing::conflict();
                 $review = $session->get('studio_review');
-                if ($choice !== 'revoke' && (!$review || $review['owner'] !== $this->username() || $review['until'] <= time()
+                if (!$manage && (!$review || $review['owner'] !== $this->username() || $review['until'] <= time()
                     || !hash_equals($review['session'], hash('sha256', session_id()))
                     || !hash_equals($review['nonce'], $request->input('review')))) throw StudioPairing::conflict();
                 $auth = $this->reauthenticate($request);
@@ -46,7 +47,10 @@ trait StudioConnection
                     throw new MachineAccessException($limited ? 'Retry in five minutes.' : 'Check your password and any required two-factor code. Return to the form to retry.',
                         $limited ? 429 : 403, $limited ? 'rate_limited' : 'reauth_required');
                 }
-                if ($choice === 'revoke') {
+                if ($manage && $choice !== 'revoke') {
+                    $this->tokens->shareOperations($request->input('connection_id'), $choice === 'share_operations');
+                    $outcome = $choice;
+                } elseif ($choice === 'revoke') {
                     $this->tokens->revokeStudio($request->input('connection_id'));
                     $outcome = 'revoked';
                 } else {
@@ -54,7 +58,7 @@ trait StudioConnection
                     $outcome = $this->tokens->decideStudio($review['id'], $review['digest'], $choice === 'approve',
                         $this->username(), $request->input('principal'), (int)$days, $resolver);
                 }
-                $session->remove('studio_review');
+                if (!$manage || $choice === 'revoke') $session->remove('studio_review');
                 $response = Response::redirect('/admin/connections', 303);
             }
         } catch (MachineAccessException $e) {
@@ -109,7 +113,7 @@ trait StudioConnection
             AdminLayout::buttonLink('Connections', '/admin/connections', 'back', true))
             . '<section class="bp-admin-section"><h2>' . ucfirst($descriptor['operation']) . ' reporting</h2>'
             . $this->studioFacts($descriptor + ($binding ?? []))
-            . '<p><code>health:read</code> shares public content findings, runtime health, configured security policies and storage usage. Studio retains reporting history.</p>'
+            . '<p><code>health:read</code> shares public content findings, runtime health, configured security policies and storage usage. Studio retains reporting history. Public evidence includes URL paths, SEO, structured data and analytics setup. Optional operational totals start off for each new grant.</p>'
             . '<form method="post" action="' . StudioPairing::DECISION . '" class="bp-form">' . $this->csrf->field()
             . '<input type="hidden" name="review" value="' . $nonce . '">';
         $eligible = true;
@@ -150,6 +154,8 @@ trait StudioConnection
         $html = '<section class="bp-admin-section" data-bp-studio-status="' . $status . '"><header><div><h2>Press Studio reporting</h2>'
             . '<p role="status"><strong>' . $status . '</strong> · ' . $message . '</p></div>'
             . AdminLayout::buttonLink('Hosting Health', '/admin/health', 'chart', true) . '</header>';
+        $html .= '<p>Reports include public paths, search and structured data checks, analytics setup, runtime, policy and storage. '
+            . 'Manual credentials cannot read optional operational data.</p>';
         if (in_array($state['attempt'], ['declined', 'aborted', 'expired'], true)) {
             $html .= '<p role="alert">Latest request ' . $state['attempt'] . '. No new grant was activated. Start again from Studio.</p>';
         }
@@ -165,6 +171,21 @@ trait StudioConnection
             }
             $html .= '</div>';
         }
+        $sharing = !empty($binding['operations']);
+        $html .= '<details><summary>Operational reporting · ' . ($sharing ? 'Shared' : 'Off') . '</summary>'
+            . '<p>Shares aggregate sign-in failures, rate-limit blocks, updates, backup checks, form acceptance and delivery counts. '
+            . 'Includes available history for the last 31 completed UTC days and current queue counts. '
+            . 'Studio retains prior reports. Renewing or replacing a grant turns sharing off.</p>';
+        if ($binding && ($binding['status'] === 'Connected' || $sharing)) {
+            $decision = $sharing ? 'hide_operations' : 'share_operations';
+            $html .= '<form class="bp-form" method="post" action="' . StudioPairing::DECISION . '">'
+                . $this->csrf->field() . '<input type="hidden" name="connection_id" value="' . $this->e($binding['id']) . '">'
+                . $this->studioPassword() . AdminLayout::submitButton($sharing ? 'Stop sharing totals' : 'Share operational totals',
+                    'check', 'class="bp-button" name="decision" value="' . $decision . '"') . '</form>';
+        } else {
+            $html .= '<p>Connect reporting first. Only a local Owner can enable sharing for the active grant.</p>';
+        }
+        $html .= '</details>';
         $target = $binding['id'] ?? $state['pending'];
         if ($target) {
             $html .= '<details><summary>Revoke Studio access</summary><form class="bp-form" method="post" action="' . StudioPairing::DECISION . '">'

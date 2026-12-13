@@ -177,7 +177,7 @@ final class ApiController
             }
             $reports = new HealthReports($this->config);
             return $this->success(match ($request->path) {
-                HealthReports::SUMMARY => $reports->summary(),
+                HealthReports::SUMMARY => $reports->summary(($access['studio']['operations'] ?? false) === true),
                 HealthReports::COVERAGE => $reports->coverage($request->query),
                 HealthReports::FINDINGS => $reports->findings($request->query),
             }, $requestId);

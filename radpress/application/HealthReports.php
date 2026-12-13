@@ -89,15 +89,20 @@ final class HealthReports
         }
     }
 
-    public function summary(): array
+    public function summary(bool $operations = false): array
     {
         [$facts, $snapshot, $reason] = $this->current();
-        return $snapshot['summary'] ?? $facts + [
+        $summary = $snapshot['summary'] ?? $facts + [
             'state' => 'unavailable', 'reason' => $reason, 'assessment_id' => null,
             'observed_at' => null, 'expires_at' => null, 'homepage' => null, 'content' => null,
             'comparison' => null, 'in_progress' => false, 'started_at' => null, 'refresh_after' => null,
             'runtime' => null, 'security' => null, 'storage' => null, 'cache' => null, 'finding_counts' => null,
         ];
+        $summary['reporting'] ??= array_fill_keys(['seo','aeo','analytics','security','backups','forms'], HealthEvidence::unavailable($reason ?? 'snapshot_unavailable'));
+        if (!$operations) {
+            foreach (['security','backups','forms'] as $key) $summary['reporting'][$key] = HealthEvidence::unavailable('sharing_disabled');
+        }
+        return $summary;
     }
 
     public function findings(array $query): array
@@ -137,7 +142,7 @@ final class HealthReports
             foreach ($snapshot['population'] as $entity => $method) {
                 [$type, $entityId] = explode(':', $entity, 2);
                 if ($filters['type'] !== '' && $filters['type'] !== $type) continue;
-                $matching[] = ['entity_type' => $type, 'entity_id' => $type === 'site' ? null : $entityId,
+                $matching[] = ($snapshot['rows'][$entity] ?? []) + ['entity_type' => $type, 'entity_id' => $type === 'site' ? null : $entityId,
                     'evaluation' => $method, 'changes' => $snapshot['summary']['comparison']['state'] === 'complete'
                         ? ($snapshot['changes'][$entity] ?? []) + ['new' => [], 'persistent' => [], 'resolved' => []] : null];
             }

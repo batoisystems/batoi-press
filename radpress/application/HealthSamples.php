@@ -78,7 +78,7 @@ final class HealthSamples
                 . ($request->server['REQUEST_URI'] ?? '')) return;
             $existing = $store->sample($slot, $request->path, $plan['revision'], $now);
             if ($existing && $existing['at'] + 3600 > $now) return;
-            $facts = HealthRules::inspect($response->content(), $base . $request->path);
+            $facts = HealthRules::inspect($response->content(), $base . $request->path, false, $headers['x-robots-tag'] ?? '');
             if (!$facts) return;
             $store->write('sample-' . $slot . '.json', ['revision' => $plan['revision'], 'path' => $digest,
                 'at' => $now, 'expires' => $now + self::TTL, 'facts' => $facts]);

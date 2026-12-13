@@ -123,13 +123,16 @@ final class FormRepository
     {
         if (!$form['store']) return;
         foreach ($form['fields'] as $field) if ($field['sensitive']) $values[$field['id']] = '[redacted]';
-        $this->files->mutateJson($this->paths->dataPath('forms/' . $form['id'] . '/submissions.json'), static function (array $data) use ($form, $id, $values): array {
+        $inserted = false;
+        $this->files->mutateJson($this->paths->dataPath('forms/' . $form['id'] . '/submissions.json'), static function (array $data) use ($form, $id, $values, &$inserted): array {
             $records = array_values(array_filter($data['submissions'] ?? [], static fn(array $s): bool => ($s['expires_at'] ?? 0) > time()));
             foreach ($records as $record) if ($record['id'] === $id) return ['submissions' => $records];
             if (count($records) >= 1000) throw new RuntimeException('Form submission storage is full.');
+            $inserted = true;
             $records[] = ['id' => $id, 'created_at' => time(), 'expires_at' => time() + $form['retention_days'] * 86400, 'values' => $values];
             return ['submissions' => $records];
         });
+        if ($inserted) \Batoi\Press\Application\HealthOperations::countForm($this->paths, 'accepted');
     }
 
     private function path(): string { return $this->paths->contentPath('forms/forms.json'); }

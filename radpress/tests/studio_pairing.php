@@ -143,7 +143,7 @@ try {
     readPair($token, 401, HealthReports::COVERAGE);
     $identity = readPair($token);
     checkPair($identity['state'] === 'identity_only' && $identity['installation_id'] === $grant['installation_id']
-        && $identity['connection_id'] === $id && !isset($identity['content']), 'No report until confirmed');
+        && $identity['connection_id'] === $id && count($identity) === 5 && !isset($identity['content']), 'No report until confirmed');
     checkPair($tokens->studioStatus()['status'] === 'Connecting', 'Verification alone is insufficient');
     $poll = pairCall('/admin/connections', headers: ['HTTP_X_PRESS_STUDIO_STATUS' => '1']);
     checkPair(json_decode($poll->content(), true) === ['status' => 'Connecting'], 'Browser poll receives status only');
@@ -156,6 +156,19 @@ try {
         checkPair(!str_contains($browser . file_get_contents($storage) . file_get_contents($paths->dataPath('log/audit.jsonl')), $sensitive), 'No secret in browser, repository or audit');
     }
     $manual = $tokens->issue('Independent manual grant', ['health:read'], 'owner', new DateTimeImmutable('+7 days'))['token'];
+    (new HealthReports(Config::load($root)))->refresh();
+    $baseReport = readPair($token);
+    checkPair($baseReport['capabilities']['reporting_version'] === 1 && $baseReport['reporting']['forms']['reason'] === 'sharing_disabled', 'Existing paired scope remains public only');
+    $controls = ['connection_id' => $id, 'csrf_token' => fieldPair(pairCall('/admin/connections'), 'csrf_token'), 'current_password' => $pass];
+    checkPair(pairCall(Pair::DECISION, ['decision'=>'share_operations', 'csrf_token'=>'invalid'] + $controls)->status() === 409, 'Sharing requires CSRF');
+    checkPair(pairCall(Pair::DECISION, ['decision'=>'share_operations', 'current_password'=>''] + $controls)->status() === 403, 'Sharing requires password');
+    checkPair(pairCall(Pair::DECISION, ['decision'=>'share_operations'] + $controls)->status() === 303, 'Owner opts in');
+    $shared = readPair($token);
+    checkPair(isset($shared['reporting']['forms']['queue']) && $shared['assessment_id'] === $baseReport['assessment_id']
+        && readPair($manual)['reporting']['forms']['reason'] === 'sharing_disabled', 'Only managed grant can read aggregates');
+    checkPair(pairCall(Pair::DECISION, ['decision'=>'hide_operations'] + $controls)->status() === 303
+        && readPair($token)['reporting'] === $baseReport['reporting'], 'Withdrawal applies to cached reports');
+    $tokens->shareOperations($id, true);
     $binding = $tokens->studioStatus()['binding'];
     checkPair($tokens->rotate($id) === null && count($tokens->all()) === 1, 'Manual rotation cannot change paired grant');
     readPair($token, 403, '/api/v2');
@@ -285,7 +298,7 @@ try {
         readPair($token, 401);
         $token = $next['access_token'];
         $id = $next['connection_id'];
-        readPair($token);
+        checkPair(readPair($token)['reporting']['forms']['reason'] === 'sharing_disabled', 'Replacement resets optional sharing');
     }
     (new HealthReports(Config::load($root)))->refresh();
     $snapshot = $paths->dataPath('integrations/studio-health/latest.json');

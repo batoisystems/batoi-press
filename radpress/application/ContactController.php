@@ -71,6 +71,7 @@ final class ContactController
                 $values['name'], $values['email'], $values['subject'] !== '' ? $values['subject'] : 'Website contact from ' . $values['name'], $values['message']
             );
         } catch (RuntimeException) {
+            HealthOperations::countForm($this->config->paths(), 'failed');
             // Provider errors can contain private transport details. Record only
             // safe correlation metadata, never the exception, token or enquiry.
             try {
@@ -83,6 +84,7 @@ final class ContactController
             }
             return $failure(['_form' => 'We could not send your message. Please try again later. Reference: ' . $request->requestId], 503, $values);
         }
+        HealthOperations::countForm($this->config->paths(), 'accepted', 'sent');
         return $sent();
     }
 

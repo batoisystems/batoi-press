@@ -4,7 +4,7 @@ declare(strict_types=1);
 use Batoi\Press\Admin\{ConnectionController, HealthController, HealthEditor};
 use Batoi\Press\Application\{ContentMutationException, HealthIdentity, HealthReports, HealthRules};
 use Batoi\Press\Core\{App, AuditLog, Config, FileStore, Request, Response};
-use Batoi\Press\Security\{AccessTokenRepository, Csrf, Password, RateLimiter, Session};
+use Batoi\Press\Security\{AccessTokenRepository, Csrf, Password, Session};
 
 require __DIR__ . '/../autoload.php';
 require __DIR__ . '/../helpers/esc.php';
@@ -23,7 +23,7 @@ function healthJson(Response $response): array
 
 $examples = json_decode(file_get_contents(__DIR__ . '/../docs/examples/studio-health.json'), true, 64, JSON_THROW_ON_ERROR);
 healthCheck($examples['complete_summary']['body']['data']['schema_version'] === 1
-    && $examples['complete_summary']['body']['data']['rule_version'] === 2
+    && $examples['complete_summary']['body']['data']['rule_version'] === 3
     && $examples['complete_summary']['body']['data']['comparison']['resolved'] === 1
     && strlen($examples['complete_coverage']['body']['data']['assessment_id']) === 32
     && $examples['complete_coverage']['body']['data']['assessment_id'] === $examples['complete_summary']['body']['data']['assessment_id']
@@ -76,6 +76,7 @@ try {
     $write('page', 'archive-shadow', ['parent_slug' => 'blog']);
     $write('page', 'blog', []);
     $write('page', 'draft-secret', ['status' => 'draft'], '<p>private-body-sentinel.</p>');
+    $write('page', 'restricted-secret', ['visibility' => 'private']);
     $write('page', 'expired', ['unpublish_at' => gmdate(DATE_ATOM, time() - 86400)]);
     $write('page', 'future', ['status' => 'scheduled', 'publish_at' => gmdate(DATE_ATOM, time() + 604800)]);
     $write('post', 'published', ['status' => 'scheduled', 'publish_at' => gmdate(DATE_ATOM, time() - 86400), 'post_type' => 'blog']);
@@ -143,6 +144,11 @@ try {
     healthCheck(($coverage['data']['total'] ?? 0) === 110 && $coverage['data']['items'][0]['entity_type'] === 'site'
         && $api('GET', HealthReports::COVERAGE, $oldGrant)->status() === 403
         && $api('POST', HealthReports::COVERAGE, $token)->status() === 405, 'coverage is scoped and read-only');
+    healthCheck($report['capabilities']['reporting_version'] === 1 && $report['reporting']['seo']['in_sitemap'] === 109
+        && $report['reporting']['analytics']['configured'] === false && $report['reporting']['analytics']['tag_records'] === 0
+        && healthJson($api('GET', HealthReports::SUMMARY, $token))['data']['reporting']['forms']['reason'] === 'sharing_disabled'
+        && $coverage['data']['items'][1]['public_path'] === '/press/' && $coverage['data']['items'][1]['seo']['in_sitemap']
+        && $coverage['data']['items'][1]['aeo']['main_present'], 'Mounted coverage and privacy defaults');
     $all = [];
     $query = ['assessment_id' => $id, 'limit' => '29'];
     do {
@@ -161,8 +167,9 @@ try {
         'multiple H1s flagged and theme-supplied H1 recognized');
     $homeKey = 'page:page_home:local_render:h1_missing';
     healthCheck($byKey[$homeKey]['public_path'] === '/press/' && $byKey[$homeKey]['admin_path'] === '/press/admin/pages/edit/home', 'findings preserve mount');
-    $redacted = json_encode([$report, $all], JSON_THROW_ON_ERROR);
-    foreach ([$token, $root, 'draft-secret', 'trash-secret', 'private-config-sentinel', 'private-body-sentinel', $admin['username']] as $private) {
+    healthCheck(isset($report['content']['by_code']->description_duplicate), 'Effective description collisions');
+    $redacted = json_encode([$report, $coverage, $all], JSON_THROW_ON_ERROR);
+    foreach ([$token, $root, 'draft-secret', 'restricted-secret', '_description_key', '_title_key', 'trash-secret', 'private-config-sentinel', 'private-body-sentinel', $admin['username']] as $private) {
         healthCheck(!str_contains($redacted, $private), 'private report value omitted');
     }
     $healthUi = $controller->index(new Request('GET', '/admin/health', ['code' => 'h1_missing'], [], []), $csrf);
@@ -227,12 +234,20 @@ try {
     $rev = $tokenRepo->issue('Revokes', ['health:read'], $owner['username']);
     $tokenRepo->revoke($rev['access']['id']);
     healthCheck($api('GET', HealthReports::SUMMARY, $rev['token'])->status() === 401, 'revoked credential denied');
-    $limiter = new RateLimiter($config->paths(), 240, 60);
-    for ($index = 0; $index < 240; ++$index) $limiter->consume('machine-token:' . $grant['id']);
+    // Seed the rolling window once so fixture I/O cannot age out earlier attempts.
+    $bucket = $config->paths()->dataPath('tmp/rate/' . hash('sha256', 'machine-token:' . $grant['id']) . '.json');
+    $attempts = [];
+    $now = time();
+    for ($i = 0; $i < 239; ++$i) $attempts[] = ['time' => $now, 'id' => bin2hex(random_bytes(12))];
+    $files->writeJson($bucket, $attempts);
+    healthCheck($api('GET', HealthReports::SUMMARY, $token)->status() === 200, 'last allowed machine request succeeds');
     healthCheck($api('GET', HealthReports::SUMMARY, $token)->status() === 429, 'machine request budget enforced');
     $before = (new HealthIdentity($config->paths()))->current();
     $backup = (new \Batoi\Press\Update\BackupManager($config->paths()))->create();
     healthCheck($backup['ok'], 'create a normal update backup with the installation UUID');
+    $evidence = \Batoi\Press\Application\HealthOperations::collect($config->paths(), time())['backups'];
+    healthCheck($evidence['archive_check'] === 'structure_and_manifest' && $evidence['latest_success_at']
+        && $evidence['restore_test'] === null && $evidence['provider_backup'] === null, 'Archive metadata is distinct from a restore test');
     $archive = new ZipArchive();
     $archive->open($backup['path']);
     healthCheck($archive->locateName('radpress/data/' . HealthIdentity::STORAGE) !== false

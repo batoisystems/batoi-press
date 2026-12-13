@@ -11,6 +11,12 @@ final class HealthRules
     public const RULES = [
         'missing_seo_description' => ['warning', 'Add a concise search description.'],
         'missing_image_alt' => ['error', 'Add an alt attribute. Use empty alt text for decorative images.'],
+        'description_duplicate' => ['warning', 'Write a distinct effective description for this record.'],
+        'sitemap_missing' => ['warning', 'Check the public route and local sitemap.'],
+        'sitemap_noindex' => ['warning', 'Remove the excluded URL from the sitemap or review the exclusion.'],
+        'sitemap_canonical' => ['warning', 'Align the sitemap URL with the intended canonical target.'],
+        'robots_conflict' => ['warning', 'Resolve contradictory index and noindex directives.'],
+        'schema_fields' => ['warning', 'Review incomplete fields on supported structured data types.'],
         'title_missing' => ['warning', 'Review the SEO title and active layout.'],
         'title_duplicate' => ['warning', 'Give this public record a distinct effective title.'],
         'title_multiple' => ['warning', 'Review the active layout for duplicate title elements.'],
@@ -46,7 +52,7 @@ final class HealthRules
             : $facts['images_missing_alt'] > 0;
     }
 
-    public static function inspect(string $html, string $canonical, bool $fragment = false): ?array
+    public static function inspect(string $html, string $canonical, bool $fragment = false, string $robotsHeader = ''): ?array
     {
         if (!class_exists(DOMDocument::class) || strlen($html) > 524288) return null;
         $dom = new DOMDocument();
@@ -60,52 +66,56 @@ final class HealthRules
         $title = preg_replace('/\s+/u', ' ', $title) ?? $title;
         $descriptions = $xpath->query('//meta[translate(@name,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")="description"]');
         $description = false;
+        $effective = trim($descriptions->item(0)?->getAttribute('content') ?? '');
+        $effective = preg_replace('/\s+/u', ' ', $effective) ?? $effective;
+        // Agent-specific directives cannot establish global indexing intent.
+        $robots = preg_match('/^\s*[a-z0-9_-]+\s*:/i', $robotsHeader) ? '' : $robotsHeader;
+        foreach ($xpath->query('//head/meta[@name]') as $tag) {
+            if (strtolower(trim($tag->getAttribute('name'))) === 'robots') $robots .= ',' . $tag->getAttribute('content');
+        }
+        $tokens = preg_split('/[,\s]+/', strtolower($robots));
+        $index = (bool)array_intersect(['index','all'], $tokens);
+        $exclude = (bool)array_intersect(['noindex','none'], $tokens);
+        $tagOutput = false;
+        foreach ($xpath->query('//script[@src]') as $script) {
+            if (preg_match('~^https://www\.googletagmanager\.com/gtag/js\?id=G-[A-Z0-9]{4,20}$~D', $script->getAttribute('src'))) $tagOutput = true;
+        }
         foreach ($descriptions as $node) $description = $description || trim($node->getAttribute('content')) !== '';
         $canonicals = $xpath->query('//link[contains(concat(" ",normalize-space(translate(@rel,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz"))," ")," canonical ")]');
         $canonicalMatches = $canonicals->length === 1 && trim($canonicals->item(0)->getAttribute('href')) === $canonical;
         $json = $xpath->query('//script[translate(normalize-space(@type),"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")="application/ld+json"]');
         $invalid = 0;
-        $types = [];
+        $markup = new HealthMarkup();
         foreach ($json as $node) {
             $value = json_decode($node->textContent, false, 32);
             if (json_last_error() !== JSON_ERROR_NONE || (!is_object($value) && !is_array($value))) {
                 ++$invalid;
                 continue;
             }
-            self::schemaTypes($value, $types);
+            $markup->visit($value);
         }
-        ksort($types);
-        return [
+        return $markup->facts($xpath, $json->length, $invalid) + [
+            '_description_key' => $descriptions->length !== 1 || $effective === '' ? null
+                : hash('sha256', function_exists('mb_strtolower') ? mb_strtolower($effective) : strtolower($effective)),
+            'robots' => $exclude ? ($index ? 'conflict' : 'noindex') : ($index ? 'index' : 'unspecified'),
+            'nofollow' => (bool)array_intersect(['nofollow','none'], $tokens),
+            'tag_output' => $tagOutput,
             '_title_key' => $title === '' ? null : hash('sha256', function_exists('mb_strtolower') ? mb_strtolower($title) : strtolower($title)),
             'title_count' => $titles->length, 'title_present' => $title !== '',
             'description_present' => $description, 'canonical_count' => $canonicals->length,
             'canonical_matches' => $canonicalMatches, 'h1_count' => (int)$xpath->evaluate('count(//h1)'),
             'h2_present' => (bool)$xpath->evaluate('boolean(//h2)'), 'main_present' => (bool)$xpath->evaluate('boolean(//main | //*[@role="main"])'),
             'images_missing_alt' => $images, 'json_ld_blocks' => $json->length,
-            'json_ld_invalid' => $invalid, 'json_ld_types' => array_keys($types),
+            'json_ld_invalid' => $invalid,
         ];
-    }
-
-    private static function schemaTypes(mixed $node, array &$types): void
-    {
-        if ((!is_array($node) && !is_object($node)) || count($types) >= 50) return;
-        foreach ($node as $key => $value) {
-            if ($key === '@type') {
-                foreach ((array)$value as $type) {
-                    if (!is_string($type)) continue;
-                    $type = preg_replace('#^https?://schema\.org/#D', '', $type);
-                    if (preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}$/D', $type)) $types[$type] = true;
-                    if (count($types) >= 50) return;
-                }
-            } else {
-                self::schemaTypes($value, $types);
-            }
-        }
     }
 
     public static function renderIssues(array $facts): array
     {
+        $incomplete = array_sum(array_column($facts['checks'], 'incomplete'));
         return array_filter([
+            'schema_fields' => $incomplete ? [$incomplete, 0] : null,
+            'robots_conflict' => $facts['robots'] === 'conflict' ? ['conflict', 'consistent'] : null,
             'title_missing' => $facts['title_present'] ? null : [false, true],
             'title_multiple' => $facts['title_count'] > 1 ? [$facts['title_count'], 1] : null,
             'description_missing' => $facts['description_present'] ? null : [false, true],

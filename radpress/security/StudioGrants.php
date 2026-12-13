@@ -285,6 +285,22 @@ trait StudioGrants
         });
     }
 
+    public function shareOperations(string $id, bool $share): void
+    {
+        $this->studioWrite(function (array &$studio, array &$tokens) use ($id, $share): void {
+            if (($studio['active']['id'] ?? null) !== $id) throw StudioPairing::conflict();
+            foreach ($tokens as &$token) {
+                if ($token['id'] !== $id || !isset($token['studio']) || isset($token['studio']['pending_until'])) continue;
+                if ($share && (!$this->active($token) || !(new MachineAccessPolicy($this->paths))->resolve($this->publicRecord($token)))) {
+                    throw self::policyError();
+                }
+                $token['studio']['operations'] = $share;
+                return;
+            }
+            throw StudioPairing::conflict();
+        });
+    }
+
     public function studioStatus(): array
     {
         $data = $this->read();
@@ -311,7 +327,7 @@ trait StudioGrants
             foreach ($data['tokens'] as $token) if ($token['id'] === $binding['id']) $record = $this->publicRecord($token);
             $current = !$record || !$record['active'] ? 'Expired'
                 : ((new MachineAccessPolicy($this->paths))->resolve($record) ? 'Connected' : 'Needs attention');
-            $binding += ['status' => $current, 'principal' => $record['principal_username'] ?? '',
+            $binding += ['operations' => ($record['studio']['operations'] ?? false) === true, 'status' => $current, 'principal' => $record['principal_username'] ?? '',
                 'expires_at' => $record['expires_at'] ?? '', 'last_read' => $record['last_health_read_at'] ?? null];
             if (!self::pending($a + ['state' => ''])) $status = $current;
         }
