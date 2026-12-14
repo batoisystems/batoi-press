@@ -95,6 +95,7 @@ final class SafeHtml
             foreach ($child->attributes as $attribute) {
                 $name = strtolower($attribute->name);
                 $value = $attribute->value;
+                if ($tag === 'iframe' && $name === 'loading') continue;
                 if (in_array($tag, ['video','audio'], true) && in_array($name, ['controls','preload'], true)) continue;
                 if (in_array($name, ['href','src','action','formaction','poster','cite'], true)) {
                     if (!self::url($value, $name === 'href') || ($tag === 'iframe' && !str_starts_with(strtolower($value), 'https://'))) continue;
@@ -126,7 +127,11 @@ final class SafeHtml
             if ($tag === 'a') $attributes .= ' rel="noopener noreferrer"';
             if ($tag === 'iframe') {
                 if (!$child->hasAttribute('src') || !self::url($child->getAttribute('src')) || !str_starts_with(strtolower($child->getAttribute('src')), 'https://')) continue;
-                $attributes .= ' sandbox="allow-scripts allow-presentation" referrerpolicy="strict-origin-when-cross-origin" loading="lazy"';
+                // YouTube needs its own origin for player storage. Never grant this
+                // to arbitrary frames, especially content hosted by this installation.
+                $youtube = self::youtubeEmbed($child->getAttribute('src'));
+                $attributes .= ' sandbox="allow-scripts allow-presentation' . ($youtube ? ' allow-same-origin' : '') . '" referrerpolicy="strict-origin-when-cross-origin" loading="lazy"';
+                if ($youtube) $attributes .= ' allow="encrypted-media; fullscreen; picture-in-picture"';
             }
             if (in_array($tag, ['audio','video'], true)) {
                 $preload = $child->getAttribute('preload');
@@ -138,6 +143,17 @@ final class SafeHtml
             if (!in_array($tag, self::VOID, true)) $html .= '</' . $tag . '>';
         }
         return $html;
+    }
+
+    private static function youtubeEmbed(string $src): bool
+    {
+        $url = parse_url($src);
+        return is_array($url)
+            && strtolower((string)($url['scheme'] ?? '')) === 'https'
+            && !isset($url['user']) && !isset($url['pass'])
+            && ($url['port'] ?? 443) === 443
+            && in_array(strtolower((string)($url['host'] ?? '')), ['youtube.com', 'www.youtube.com', 'youtube-nocookie.com', 'www.youtube-nocookie.com'], true)
+            && preg_match('~^/embed/[a-zA-Z0-9_-]+/?$~D', (string)($url['path'] ?? '')) === 1;
     }
 
     private static function themeToken(string $value): bool

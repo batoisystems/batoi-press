@@ -77,7 +77,7 @@ final class PageBlockRenderer
 
             if ($type === 'html') {
                 $body = (string)($block['body'] ?? '');
-                if (stripos($body, 'data-theme-') !== false) $body = $sanitizer->sanitize($body);
+                if (stripos($body, 'data-theme-') !== false || stripos($body, '<iframe') !== false) $body = $sanitizer->sanitize($body);
                 $html .= '<section class="bp-content-block bp-prose">' . $heading . $body . '</section>';
                 continue;
             }
@@ -91,7 +91,7 @@ final class PageBlockRenderer
                     $block['body'] = '<div class="bp-widget-gallery" data-uif="lightbox">' . $body . '</div>';
                 }
                 $body = (string)($block['body'] ?? '');
-                if (stripos($body, 'data-theme-') !== false) $body = $sanitizer->sanitize($body);
+                if (stripos($body, 'data-theme-') !== false || stripos($body, '<iframe') !== false) $body = $sanitizer->sanitize($body);
                 $html .= ThemePartial::render($this->paths, $site, 'block-gallery', [
                     'title' => $title, 'block' => array_replace($block, ['body' => $body]), 'body' => $body,
                 ]);

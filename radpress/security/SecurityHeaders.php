@@ -62,7 +62,7 @@ final class SecurityHeaders
         $integrations = $config->integrations();
         $scriptSources = ["'self'", 'https://cdn.jsdelivr.net'];
         $connectSources = ["'self'"];
-        $frameSources = ['https://www.youtube.com', 'https://player.vimeo.com'];
+        $frameSources = ['https://www.youtube.com', 'https://youtube.com', 'https://www.youtube-nocookie.com', 'https://youtube-nocookie.com', 'https://player.vimeo.com'];
         if (str_starts_with($request->path, '/admin/')) $frameSources[] = "'self'"; // Sandboxed source-editor previews.
         $styleSources = ["'self'", "'unsafe-inline'"];
         $fontSources = ["'self'", 'data:'];

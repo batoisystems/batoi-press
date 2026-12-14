@@ -23,6 +23,18 @@ try {
     $embeddedHtml = (new HtmlContent())->sanitize('<div style="background:url(/hero.jpg);color:#fff"><iframe src="https://www.youtube.com/embed/demo" allowfullscreen></iframe></div>');
     assertEditor(str_contains($embeddedHtml, 'style="background:url(/hero.jpg);color:#fff"'), 'inline presentation styles should survive sanitization');
     assertEditor(str_contains($embeddedHtml, '<iframe src="https://www.youtube.com/embed/demo"'), 'HTTPS iframe embeds should survive sanitization');
+    foreach (['www.youtube.com', 'youtube.com', 'www.youtube-nocookie.com', 'youtube-nocookie.com'] as $host) {
+        $videoHtml = (new HtmlContent())->sanitize('<iframe src="https://' . $host . '/embed/tJeXgt54cv4?start=1" sandbox="allow-top-navigation" allow="camera; microphone" srcdoc="untrusted"></iframe>');
+        assertEditor(str_contains($videoHtml, 'sandbox="allow-scripts allow-presentation allow-same-origin"'), 'YouTube player endpoints need their own storage origin');
+        assertEditor(str_contains($videoHtml, 'allow="encrypted-media; fullscreen; picture-in-picture"'), 'video players should receive only reviewed media permissions');
+        assertEditor(!str_contains($videoHtml, 'allow-top-navigation') && !str_contains($videoHtml, 'camera') && !str_contains($videoHtml, 'srcdoc'), 'source markup must not broaden generated iframe permissions');
+        assertEditor(str_contains($videoHtml, 'referrerpolicy="strict-origin-when-cross-origin"'), 'YouTube must receive the embedding origin without private paths');
+        assertEditor((new HtmlContent())->sanitize($videoHtml) === $videoHtml, 'repeated sanitization should retain the generated video policy');
+    }
+    foreach (['https://example.com/embed/demo', 'https://nandannair.com/embed/demo', 'https://www.youtube.com.evil.test/embed/demo', 'https://evil.youtube.com/embed/demo', 'https://www.youtube.com/redirect', 'https://www.youtube.com:444/embed/demo', 'https://user@www.youtube.com/embed/demo', 'https://www.youtube.com/embed/%2e%2e/redirect'] as $src) {
+        $frame = (new HtmlContent())->sanitize('<iframe src="' . $src . '" sandbox="allow-scripts allow-same-origin" allow="fullscreen"></iframe>');
+        assertEditor(str_contains($frame, 'sandbox="allow-scripts allow-presentation"') && !str_contains($frame, 'allow-same-origin'), 'unrecognized origins and non-player endpoints must retain opaque sandboxing');
+    }
     $unsafeHtml = (new HtmlContent())->sanitize('<iframe src="javascript:alert(1)"></iframe><div onclick="alert(1)">Safe</div>');
     assertEditor(!str_contains($unsafeHtml, 'javascript:') && !str_contains($unsafeHtml, 'onclick='), 'unsafe iframe URLs and event handlers should be removed');
     $protectedHtml = '<section class="about-layout"><div><h2>About us</h2><p>Mission <strong>first</strong></p><table><tr><td>Protected table</td></tr></table><pre><code class="language-python">print(123)</code></pre></div></section>';
@@ -145,6 +157,10 @@ HTML;
     assertEditor($resave->status() === 302 && $pages->findBySlug('expandable-table')['blocks'][0]['body'] === $stored, 'The same attribute policy must apply to revision checks and repeated saves');
 
     $renderer = new PageBlockRenderer($paths, $posts, new ProductRepository($paths, $files, $htmlContent), $config->site());
+    $legacyVideo = ['type'=>'html', 'body'=>'<iframe src="https://www.youtube.com/embed/tJeXgt54cv4" sandbox="allow-scripts allow-presentation"></iframe>'];
+    assertEditor(str_contains($renderer->render([$legacyVideo]), 'allow-presentation allow-same-origin'), 'Previously saved blocks must use the current player policy without being resaved');
+    assertEditor(str_contains($renderer->render([['type'=>'grid', 'cells'=>[$legacyVideo]]]), 'allow-presentation allow-same-origin'), 'Nested saved blocks must use the current player policy');
+    assertEditor(!str_contains($legacyVideo['body'], 'allow-same-origin'), 'Rendering must leave saved block source unchanged');
     assertEditor(str_contains($renderer->render($savedPage['blocks']), 'data-theme-demo-layout="wide"'), 'Theme-defined attributes must render in HTML blocks');
     $defaultRenderer = new PageBlockRenderer($paths, $posts, new ProductRepository($paths, $files, $htmlContent), ['theme'=>'default']);
     assertEditor(!str_contains($defaultRenderer->render($savedPage['blocks']), 'data-theme-demo-layout'), 'Switching to a theme without a declaration must filter the attribute on output');
