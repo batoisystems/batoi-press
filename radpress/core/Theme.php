@@ -125,6 +125,18 @@ final class Theme
         $head = ($status === 200 && empty($options['preview_banner'])
             ? SocialMetadata::missingSearchTags($html, $searchRecord ?? [], $canonicalUrl) : '')
             . $themeHead . $libraries->tags('head', $localizedAssets);
+        if ($searchRecord !== null && !empty($data['isHomepage'])) {
+            // A theme-only install can wrap the stock hero with its own identical page title.
+            if (($searchRecord['id'] ?? '') === 'pg_home' && $slug !== 'default') {
+                $heading = '<h1>' . htmlspecialchars((string)$searchRecord['title'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</h1>';
+                $hero = $heading . '<p class="bp-hero-lead">';
+                if (substr_count($html, $heading) === 2 && substr_count($html, $hero) === 1
+                    && str_contains((string)($searchRecord['body'] ?? ''), $hero)) {
+                    $html = str_replace($hero, '<p class="bp-hero-lead">', $html);
+                }
+            }
+            $head .= SocialMetadata::homepageSchema($html, $this->site, $searchRecord);
+        }
         if (str_contains($content, 'bp-block-container')) $head .= '<style>' . PageBlockRenderer::containerCss() . '</style>';
         if (str_contains($content, 'bp-block-grid')) $head .= '<style data-bp-grid-layout>' . PageBlockRenderer::gridCss() . '</style>';
         if (str_contains($html, 'bp-collection')) {

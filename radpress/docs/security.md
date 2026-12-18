@@ -29,8 +29,8 @@ Batoi Press establishes secure defaults and structure:
 - Blocked route and post ownership attempts are recorded in the audit log.
 - A versioned machine-access token repository foundation stores only password hashes, restricts tokens to explicit scopes, supports expiry and revocation, and keeps token metadata out of public routes.
 - Every routed response receives MIME-sniffing, frame, referrer, and permissions
-  safeguards. HTTPS responses receive HSTS. CSP is emitted in report-only mode
-  by default so custom themes can be audited before switching to `enforce`.
+  safeguards. HTTPS responses receive HSTS. New installations enforce CSP by default.
+  Updates preserve the existing installation’s security settings.
 - Stable updates require Ed25519 signatures over canonical release metadata and
   every installable file checksum. Public verifier keys ship by key ID;
   private release keys remain offline in excluded runtime security storage.
@@ -47,9 +47,8 @@ php radpress/tests/release_signature.php
 ## Browser header configuration
 
 Configure `security.headers.csp_mode` as `report-only`, `enforce`, or `off`.
-Keep report-only during a theme compatibility review, then use `enforce` after
-required image, frame, script, and style sources are represented by a narrow
-policy. Batoi Press never adds arbitrary request values to the policy.
+Review third-party sources in staging. If you need `report-only` for diagnostics,
+restore `enforce` after testing the required images, frames, scripts and styles. Batoi Press never adds arbitrary request values to the policy.
 
 Built-in contact and custom forms support **reCAPTCHA V3** and **V2 checkbox**
 keys. V3 is the default in Settings. An explicit V2 selection or a configured

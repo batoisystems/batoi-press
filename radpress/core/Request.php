@@ -42,7 +42,7 @@ final class Request
             $_SERVER,
             in_array($path, [\Batoi\Press\Security\StudioPairing::EXCHANGE, \Batoi\Press\Security\StudioPairing::CONFIRM], true)
                 ? (string)file_get_contents('php://input', false, null, 0, 2049)
-                : (string)file_get_contents('php://input')
+                : (str_starts_with($path, '/api/platform/') ? (string)file_get_contents('php://input', false, null, 0, 32769) : (string)file_get_contents('php://input'))
         );
     }
 

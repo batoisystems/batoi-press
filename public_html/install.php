@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/radpress/autoload.php';
 require dirname(__DIR__) . '/radpress/helpers/url.php';
 
+use Batoi\Press\Core\SocialMetadata;
 use Batoi\Press\Security\Password;
 use Batoi\Press\Update\DeploymentPermissions;
 
@@ -128,7 +129,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errors === []) {
     if ($siteName === '') {
         $errors[] = 'Site name is required.';
     }
-    if ($baseUrl === '' || !filter_var($baseUrl, FILTER_VALIDATE_URL)) {
+    if (SocialMetadata::siteBase($baseUrl) === '') {
         $errors[] = 'A valid base URL is required.';
     }
     if (!preg_match('/^[a-zA-Z0-9._-]{3,64}$/', $username)) {
@@ -185,6 +186,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errors === []) {
         $securityFile = $configDir . '/security.json';
         $security = is_file($securityFile) ? json_decode((string)file_get_contents($securityFile), true) : [];
         $security = is_array($security) ? $security : [];
+        $security['headers']['csp_mode'] ??= 'enforce';
         $security['security_key'] = bin2hex(random_bytes(32));
         $security['installer_lock'] = 'radpress/config/installed.lock';
         bp_install_write($securityFile, $security);

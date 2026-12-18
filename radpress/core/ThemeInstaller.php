@@ -39,6 +39,10 @@ final class ThemeInstaller
         if ($zip->open($uploadPath) !== true) {
             throw new RuntimeException('Unable to open theme ZIP.');
         }
+        if ($zip->locateName('manifest.sig') !== false || $zip->locateName('manifest.json') !== false) {
+            $zip->close();
+            throw new RuntimeException('Use a verified Theme Delivery connection for signed packages.');
+        }
         $zipOpen = true;
 
         $tmp = $this->paths->dataPath('tmp/theme-upload-' . bin2hex(random_bytes(4)));
@@ -103,11 +107,21 @@ final class ThemeInstaller
             $this->validateThemeRoot($source);
             $slug = $this->themeSlugFromUpload($source, $originalName);
             $target = $this->paths->themePath($slug);
+            if ($slug==='real-estate-1-2-0' && file_exists($target)) {
+                throw new RuntimeException('Use Theme delivery to change a managed Exchange version.');
+            }
             if (str_starts_with($slug, self::DEPLOYMENT_PREFIX) !== ($deployment !== null)) {
                 throw new RuntimeException('Signed deployments require a versioned theme slug beginning with ' . self::DEPLOYMENT_PREFIX . '.');
             }
+            $manifest = $this->files->readJson($source . '/theme.json');
+            if (isset($manifest['starter'])) {
+                ThemeStarterPackage::read($source, $slug, $this->files);
+                if ($deployment === null && (file_exists($target) || is_link($target))) {
+                    if (self::inventory($target) === self::inventory($source)) return $slug;
+                    throw new RuntimeException('A different copy of this theme is installed. The starter cannot replace it. Use a theme-only package to update the design.');
+                }
+            }
             if ($deployment !== null) {
-                $manifest = $this->files->readJson($source . '/theme.json');
                 if (($manifest['slug'] ?? null) !== $slug || !preg_match('/^press-deploy-[a-z0-9][a-z0-9-]{0,78}$/D', $slug)) {
                     throw new RuntimeException('Set a unique lowercase versioned slug in theme.json before signing.');
                 }

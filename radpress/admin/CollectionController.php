@@ -368,6 +368,7 @@ final class CollectionController
             $name = 'values[' . $fieldKey . ']';
             $value = $this->scalar(($submitted ?? $record['values'] ?? [])[$fieldKey] ?? '');
             $attr = ' name="' . $name . '"' . ($field['required'] ? ' required' : '');
+            if ($field['type'] === 'media') $body .= '<div data-bp-media-field="' . self::e(\bp_base_path()) . '">';
             $body .= '<label>' . self::e($field['label']);
             $body .= match ($field['type']) {
                 'choice' => '<select' . $attr . '>' . $this->options(['' => 'Select a value'] + array_combine($field['choices'], $field['choices']), $value) . '</select>',
@@ -375,8 +376,15 @@ final class CollectionController
                 default => '<input' . $attr . ' type="' . ($field['type'] === 'date' ? 'date' : 'text') . '" maxlength="2000" value="' . self::e($value) . '"' . ($field['type'] === 'number' ? ' inputmode="decimal"' : '') . '>',
             };
             if (!$field['public']) $body .= '<span class="bp-field-help">Private field</span>';
-            if ($field['type'] === 'media') $body .= '<span class="bp-field-help">Paste a site asset URL from <a href="' . self::e(\bp_url('/admin/media')) . '" target="_blank" rel="noopener">Media</a>.</span>';
             $body .= '</label>';
+            if ($field['type'] === 'media') {
+                $media = self::e(\bp_url('/admin/media'));
+                $body .= '<div class="bp-table-actions"><img hidden alt="' . self::e($field['label']) . ' preview">'
+                    . '<a class="bp-button bp-button-secondary" data-bp-editor-media data-bp-picker-url="' . $media . '/picker" data-bp-upload-url="' . $media . '/upload"'
+                    . ' href="' . $media . '?type=images" target="_blank" rel="noopener" aria-haspopup="dialog" aria-label="Choose or upload image for ' . self::e($field['label']) . '">'
+                    . AdminLayout::icon('image') . '<span>Choose or upload image</span></a>'
+                    . '<span class="bp-field-help">Or paste a Public URL from <a href="' . $media . '" target="_blank" rel="noopener">Media</a>.</span></div></div>';
+            }
         }
         $body .= '</div><div class="bp-form-actions">' . AdminLayout::submitButton('Save draft record', 'save') . '</div></form>';
         if ($record !== null) {

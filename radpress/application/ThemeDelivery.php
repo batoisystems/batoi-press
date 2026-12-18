@@ -1,0 +1,314 @@
+<?php
+declare(strict_types=1);
+namespace Batoi\Press\Application;
+
+use Batoi\Press\Core\{AuditLog,Config,DeliveryPackage as Package,FileStore,Paths,ThemeManager,UifThemeKit};
+use Throwable;
+
+/** Owner and Studio deliveries share a site lock, immutable checkpoints and a recovery journal. */
+final class ThemeDelivery
+{
+    public readonly string $root;
+    private Paths $paths;
+    private FileStore $files;
+    public const STAGES=['preflight'=>'read','install'=>'write','preview'=>'read','activation'=>'admin','rollback'=>'admin'];
+
+    public function __construct(private Config $config, private array $trust, private ?\Closure $checkpoint=null)
+    {
+        $this->paths=$config->paths();
+        $this->files=new FileStore();
+        $this->root=$this->paths->dataPath('integrations/theme-delivery');
+        Package::check(!is_link($this->root) && !is_link(dirname($this->root)) && !is_link($this->paths->dataPath()));
+        if (!is_dir($this->root) && !@mkdir($this->root,0700,true) && !is_dir($this->root)) throw new \RuntimeException('backup_failed');
+        Package::check(!str_starts_with(realpath($this->root).'/',rtrim((string)realpath($this->paths->publicPath()),'/').'/') && !is_link($this->root.'/site.lock'));
+    }
+
+    public static function preview(Config $config,\Batoi\Press\Core\Request $request): \Batoi\Press\Core\Response
+    {
+        Package::check($request->method==='GET' && !$request->query && preg_match('~^/theme-preview/([^/]+)(/.*)?$~D',$request->path,$parts));
+        $id=self::id($parts[1]);
+        $path=$parts[2]??'/';
+        $security=$config->security();
+        $name=$security['session_name']??'batoi_press_session';
+        Package::check(isset($_COOKIE[$name]));
+        $session=new \Batoi\Press\Security\Session($name,$config->paths()->dataPath('sessions'),
+            max(60,$security['session']['idle_seconds']??1800),max(300,$security['session']['absolute_seconds']??43200));
+        $user=(new \Batoi\Press\Security\Auth($config->paths(),$session,new FileStore()))->user();
+        Package::check(($user['role']??'')==='owner');
+        $delivery=new self($config,[]);
+        $state=$delivery->record($id);
+        Package::check(($state['stage']??'')==='preview');
+        $binding=(new FileStore())->readJson($config->paths()->dataPath('security/theme-connector.json'));
+        Package::check(($binding['active']??false)===true && ($binding['installation_id']??'')===(new HealthIdentity($config->paths()))->current()
+            && $binding['base_url']===HealthIdentity::base($config->site()));
+        foreach (['workspace_uid','application_uid','profile_uid','site_uid','environment'] as $key) Package::check($binding[$key]===$state['scope'][$key]);
+        if (str_starts_with($state['actor'],'owner:')) Package::check($state['actor']==='owner:'.$user['username']);
+        Package::verify($delivery->root.'/'.$id.'/package.zip',$state['scope'],$binding['trust'],$binding['base_url'],$config->update()['current_version']);
+        $site=Config::load($delivery->root.'/'.$id.'/site');
+        Package::check($delivery->seal(DeliverySite::inventory($site->paths()))===$state['seal']);
+        if (!in_array($path,$state['routes'],true)) {
+            Package::check((str_starts_with($path,'/theme-assets/'.$state['slug'].'/') || str_starts_with($path,'/assets/images/'))
+                && preg_match('~^/[a-zA-Z0-9_./-]+$~D',$path) && !str_contains($path,'..'));
+            return DeliverySite::render($site,$path);
+        }
+        $response=DeliverySite::render($site,$path);
+        $base=rtrim($config->site()['base_url'],'/');
+        $mount=(string)parse_url($base,PHP_URL_PATH);
+        $html=preg_replace_callback('~\b(href|src)="([^"]*)"~',static function($m) use ($mount,$base,$id,$state) {
+            $url=$m[2];
+            if ($url===$mount || $url===$base) $url='/';
+            elseif (str_starts_with($url,$base.'/')) $url=substr($url,strlen($base));
+            elseif (str_starts_with($url,$mount.'/')) $url=substr($url,strlen($mount));
+            else return $m[0];
+            [$url,$fragment]=array_pad(explode('#',$url,2),2,'');
+            $path=explode('?',$url,2)[0];
+            if (!in_array($path,$state['routes'],true) && !preg_match('~^/(theme-assets|assets/images)/~',$path)) return $m[0];
+            return $m[1].'="'.$mount.'/theme-preview/'.$id.$path.($fragment!==''?'#'.$fragment:'').'"';
+        },$response->content());
+        return new \Batoi\Press\Core\Response($html,$response->status(),$response->headers(),$response->inlineScriptHashes());
+    }
+
+    public function locked(callable $work): mixed
+    {
+        $lock=fopen($this->root.'/site.lock','c+');
+        Package::check($lock && flock($lock,LOCK_EX),'conflict');
+        try {
+            $this->recover();
+            $this->config=Config::load($this->paths->root());
+            return $work();
+        } finally { fclose($lock); }
+    }
+
+    public function revision(): string
+    {
+        return hash('sha256',Package::json(DeliverySite::inventory($this->paths)));
+    }
+
+    public function capabilities(): array
+    {
+        $version=$this->config->update()['current_version'] ?? '';
+        $caps=['press.version'=>$version];
+        $manifest=$this->paths->root().'/radpress/uif/manifest.json';
+        if (!is_file($manifest)) return $caps;
+        $ui=$this->files->readJson($manifest);
+        if (($ui['version']??'')!=='4.2.0' || ($ui['runtime']??'')!=='bundled') return $caps;
+        foreach (['uif.css','uif.iife.js','uif.js'] as $file) {
+            $path=$this->paths->publicPath('assets/uif/'.$file);
+            if (!is_file($path) || !filesize($path) || !in_array($file,$ui['files'],true)
+                || hash_file('sha256',$path)!==(Package::pins()['uif'][$file]??null)) return $caps;
+        }
+        $caps['uif.runtime']='4.2.0';
+        if (!str_contains($this->files->read(__DIR__.'/../admin/CollectionController.php'),'data-bp-editor-media')
+            || !is_file($this->paths->publicPath('assets/js/app.js')) || !function_exists('bp_theme_asset')) return $caps;
+        $caps['collections.image_picker']=true;
+        if (!class_exists(\DOMDocument::class) || !function_exists('getimagesizefromstring')
+            || !is_file(__DIR__.'/theme-delivery.php') || !class_exists(\ZipArchive::class) || !function_exists('sodium_crypto_sign_verify_detached') || !function_exists('curl_init')
+            || !function_exists('openssl_verify') || !is_writable($this->root) || !is_writable($this->paths->themePath())
+            || !is_writable($this->paths->contentPath()) || version_compare($version,'4.14.1','<') || version_compare($version,'5.0.0','>=')) return $caps;
+        foreach (['exchange','generated'] as $source) {
+            $ok=false;
+            foreach (array_keys($this->trust[$source]??[]) as $kid) {
+                try { Package::key($this->trust,$source,$kid); $ok=true; } catch (Throwable) {}
+            }
+            if (!$ok) return $caps;
+        }
+        return $caps+['theme.package'=>'2.0.0','theme.kits'=>UifThemeKit::SUPPORTED];
+    }
+
+    public static function choice(string $raw): array
+    {
+        $choice=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+        Package::check(is_array($choice) && count($choice)===5 && in_array($choice['mode']??'',['theme','sample'],true)
+            && is_array($choice['examples']??null) && array_is_list($choice['examples']) && count($choice['examples'])<=200
+            && !array_filter($choice['examples'],static fn($id)=>!is_string($id) || !preg_match('~^[a-z0-9][a-z0-9:._/-]{0,95}$~D',$id))
+            && count(array_unique($choice['examples']))===count($choice['examples']));
+        foreach (['homepage','menus','branding'] as $flag) Package::check(is_bool($choice[$flag]??null));
+        return $choice;
+    }
+
+    public static function id(string $id): string
+    {
+        Package::check((bool)preg_match('/^[a-zA-Z0-9_-]{1,96}$/D',$id));
+        return $id;
+    }
+
+    public function record(string $id): array
+    {
+        $path=$this->root.'/'.self::id($id).'/record.json';
+        return is_file($path)?$this->files->readJson($path):[];
+    }
+
+    private function seal(array $inventory): string
+    {
+        $key=$this->root.'/backup.key';
+        Package::check(!is_link($key),'backup_failed');
+        if (!file_exists($key)) {
+            $this->files->write($key,random_bytes(32));
+            chmod($key,0600);
+        }
+        return hash_hmac('sha256',Package::json($inventory),$this->files->read($key));
+    }
+
+    private function backup(string $dir,array $before): string
+    {
+        foreach ($before as $key=>$digest) {
+            $this->files->write("$dir/backup/$key",$this->files->read(DeliverySite::path($this->paths,$key)));
+            Package::check(hash_file('sha256',"$dir/backup/$key")===$digest,'backup_failed');
+        }
+        return $this->seal($before);
+    }
+
+    private function restore(string $dir,array $state,bool $forward): void
+    {
+        Package::check(hash_equals($state['backup'],$this->seal($state['before'])) && hash_equals($state['seal'],$this->seal($state['after'])),'backup_failed');
+        $staged=Config::load($dir.'/site')->paths();
+        $writes=[];
+        foreach ($state['after'] as $key=>$new) {
+            $old=$state['before'][$key]??null;
+            if ($new===$old) continue;
+            $path=DeliverySite::path($this->paths,$key);
+            $current=is_file($path)?hash_file('sha256',$path):null;
+            $wanted=$forward?$new:$old;
+            if ($current===$wanted) continue;
+            Package::check($current===($forward?$old:$new),'conflict');
+            $src=$forward?DeliverySite::path($staged,$key):"$dir/backup/$key";
+            if ($wanted!==null) Package::check(is_file($src) && hash_file('sha256',$src)===$wanted,'backup_failed');
+            $writes[$key]=[$path,$wanted===null?null:$src];
+        }
+        // The site settings select the theme only after all dependencies are in place.
+        if ($forward && isset($writes['config/site.json'])) {
+            $last=$writes['config/site.json'];
+            unset($writes['config/site.json']);
+            $writes['config/site.json']=$last;
+        }
+        foreach ($writes as $key=>[$path,$src]) {
+            if ($src===null) {
+                Package::check(unlink($path),'backup_failed');
+                $parent=dirname($path);
+                while (scandir($parent)===['.','..'] && !in_array($parent,[$this->paths->themePath(),$this->paths->contentPath()],true)) {
+                    if (!@rmdir($parent)) break;
+                    $parent=dirname($parent);
+                }
+            } else $this->files->write($path,$this->files->read($src));
+            if ($forward && $this->checkpoint) ($this->checkpoint)($key);
+        }
+    }
+
+    public function recover(): void
+    {
+        $journal=$this->root.'/pending.json';
+        if (!is_file($journal)) return;
+        $op=$this->files->readJson($journal);
+        $state=$this->record($op['id']);
+        if ($state['stage']!==$op['stage']) $this->restore($this->root.'/'.$op['id'],$state,$op['stage']==='rollback');
+        Package::check(unlink($journal),'backup_failed');
+    }
+
+    public function execute(array $r,string $actor,?string $archive=null): array
+    {
+        return $this->locked(function() use ($r,$actor,$archive) {
+            $audit=new AuditLog($this->paths,$this->files);
+            $id=self::id($r['delivery_uid']);
+            try {
+                $result=$this->apply($r,$actor,$archive);
+                $audit->record($actor,$r['operation'],$id);
+                return $result;
+            } catch (Throwable $error) {
+                $this->recover();
+                $audit->record($actor,$r['operation'],$id,'','failed');
+                throw $error;
+            }
+        });
+    }
+
+    private function apply(array $r,string $actor,?string $archive): array
+    {
+        $stage=substr($r['operation'],strlen('theme.package.'));
+        $id=self::id($r['delivery_uid']);
+        $dir=$this->root.'/'.$id;
+        Package::check(!is_link($dir) && !in_array($id,['jobs','site.lock','backup.key','pending.json','worker.lock'],true));
+        $state=$this->record($id);
+        $fingerprint=hash('sha256',Package::json([$r,$actor]));
+        if (($state['fingerprint']??'')===$fingerprint) return $state['result'];
+        $next=[''=>'preflight','preflight'=>'install','install'=>'preview','preview'=>'activation','activation'=>'rollback'];
+        Package::check(($next[$state['stage']??'']??null)===$stage,'conflict');
+        $scope=[];
+        foreach (['workspace_uid','application_uid','profile_uid','site_uid','environment','source','source_uid','artifact_digest'] as $field) $scope[$field]=$r[$field];
+        Package::check(!$state || ($state['scope']===$scope && $state['actor']===$actor),'conflict');
+        $revision=$this->revision();
+        Package::check(hash_equals($revision,$r['expected_revision']) && (!$state || $state['revision']===$revision),'revision_changed');
+        foreach (['theme_revision'=>'installed','restore_theme_revision'=>'previous','backup_digest'=>'backup'] as $key=>$field) {
+            Package::check($r[$key]===($state[$field]??''),'conflict');
+        }
+        $base=rtrim($this->config->site()['base_url'],'/');
+        $service=new DeliverySite($this->config);
+        $site=$this->config->site();
+        $result=[];
+        if ($stage!=='rollback') Package::check(isset($this->capabilities()['theme.package']));
+        if ($stage==='preflight' || $stage==='install') {
+            $package=Package::verify($archive,$r,$this->trust,$base,$this->config->update()['current_version']);
+            $before=DeliverySite::inventory($this->paths);
+            $review=$service->review($package,$before);
+            Package::check($review['report']['backup_available'],'backup_failed');
+            if ($stage==='preflight') {
+                Package::check(json_decode($r['content_choice'],true)===['mode'=>'inspect']);
+                $service->inspect($package);
+                $state=compact('scope','actor','review')+['manifest'=>$package['manifest'],'slug'=>$package['theme']['slug']];
+                $this->files->write("$dir/package.zip",$this->files->read($archive));
+                $result=['preflight'=>$review['report']];
+            } else {
+                Package::check($state['review']===$review,'conflict');
+                $choice=self::choice($r['content_choice']);
+                $backup=$this->backup($dir,$before);
+                $work=$dir.'/build-'.bin2hex(random_bytes(8));
+                $routes=$service->stage($work,$package,$review,$before,$choice,$actor);
+                $preview=Config::load($work);
+                $after=DeliverySite::inventory($preview->paths());
+                // Theme-only delivery on a standard installation keeps the bundled homepage.
+                $fresh=$review['report']['site_state']!=='populated' && ($choice['homepage'] || in_array('/',$routes,true));
+                $proof=DeliverySite::evidence($preview,$routes,$fresh?$this->config:null);
+                Package::check($revision===$this->revision(),'revision_changed');
+                if (is_dir("$dir/site")) rename("$dir/site",$dir.'/interrupted-'.bin2hex(random_bytes(6)));
+                Package::check(rename($work,"$dir/site"),'backup_failed');
+                $state+=compact('before','after','backup','routes','proof')+['seal'=>$this->seal($after),'choice'=>$r['content_choice'],
+                    'installed'=>$state['slug'].'-'.substr($r['artifact_digest'],0,16),'previous'=>$site['theme']??'default'];
+                $result=['inactive'=>true,'installed_theme_revision'=>$state['installed'],'previous_theme_revision'=>$state['previous'],'backup_digest'=>$backup];
+            }
+        } else {
+            Package::check($state['choice']===$r['content_choice'],'conflict');
+            $preview=Config::load("$dir/site");
+            $fresh=$state['review']['report']['site_state']!=='populated'
+                && (self::choice($state['choice'])['homepage'] || in_array('/',$state['routes'],true));
+            Package::check($this->seal(DeliverySite::inventory($preview->paths()))===$state['seal'],'conflict');
+            if ($stage!=='rollback') {
+                Package::verify("$dir/package.zip",$r,$this->trust,$base,$this->config->update()['current_version']);
+                Package::check(DeliverySite::evidence($preview,$state['routes'],$fresh?$this->config:null)===$state['proof'],'conflict');
+            }
+            if ($stage==='preview') {
+                $entry=in_array('/',$state['routes'],true)?'/':$state['routes'][0];
+                $result=['private'=>true,'installed_theme_revision'=>$state['installed'],'preview_url'=>"$base/theme-preview/$id$entry"];
+            } else {
+                $forward=$stage==='activation';
+                $this->files->writeJson($this->root.'/pending.json',compact('id','stage'));
+                $this->restore($dir,$state,$forward);
+                $live=Config::load($this->paths->root());
+                $expected=$forward?$state['after']:$state['before'];
+                Package::check(DeliverySite::inventory($this->paths)===$expected,'conflict');
+                Package::check((new ThemeManager($this->paths))->validate($live->site()['theme']??'default')['ok']);
+                if ($forward) {
+                    Package::check(DeliverySite::evidence($live,$state['routes'],$fresh?$live:null)===$state['proof'],'conflict');
+                    $result=['active_theme_revision'=>$state['installed'],'preview_matched'=>true];
+                } else {
+                    $result=['active_theme_revision'=>$state['previous'],'restored_backup_digest'=>$state['backup']];
+                }
+                $result['public_verified']=true;
+            }
+        }
+        if (in_array($stage,['install','preview','activation'],true)) $result+=['uif_verified'=>true,'content_verified'=>true,'uif_runtime'=>'4.2.0'];
+        $revision=$this->revision();
+        $result+=['remote_revision'=>$revision,'evidence_digest'=>hash('sha256',Package::json([$revision,$result,$state['proof']??[]]))];
+        $this->files->writeJson("$dir/record.json",array_replace($state,compact('stage','revision','fingerprint','result')));
+        if (is_file($this->root.'/pending.json')) unlink($this->root.'/pending.json');
+        return $result;
+    }
+}

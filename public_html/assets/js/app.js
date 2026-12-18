@@ -346,12 +346,13 @@ function enhanceEditorRecovery() {
 }
 
 function openEditorMedia(host, link, event) {
-    if (!window.HTMLDialogElement || !window.fetch) return;
+    if (!host || !window.HTMLDialogElement || !window.fetch) return;
     event.preventDefault();
+    const field = host.hasAttribute('data-bp-media-field') ? host.querySelector('input') : null;
     const editor = host.querySelector('.uif-editor');
     const sourceFrame = host.querySelector('[data-bp-source-preview]');
     const visualBody = sourceFrame && !sourceFrame.hidden && sourceFrame.contentDocument?.body.contentEditable === 'true' ? sourceFrame.contentDocument.body : null;
-    const surface = editor ? activeEditorSurface(editor) : visualBody || host.querySelector('textarea');
+    const surface = field || (editor ? activeEditorSurface(editor) : visualBody || host.querySelector('textarea'));
     if (!surface) return;
     const cursor = surface instanceof HTMLTextAreaElement ? [surface.selectionStart, surface.selectionEnd] : null;
     const selection = surface.ownerDocument.getSelection();
@@ -359,9 +360,10 @@ function openEditorMedia(host, link, event) {
     const returnFocus = link;
     const dialog = document.createElement('dialog');
     dialog.className = 'bp-media-picker';
-    dialog.setAttribute('aria-label', 'Insert an image');
+    const title = field ? 'Choose or upload an image' : 'Insert an image';
+    dialog.setAttribute('aria-label', title);
     // This fixed markup contains no library metadata or user-provided HTML.
-    dialog.innerHTML = '<header><h2>Insert an image</h2><button type="button" class="bp-button bp-button-secondary" data-picker-close>Cancel</button></header>' +
+    dialog.innerHTML = '<header><h2>' + title + '</h2><button type="button" class="bp-button bp-button-secondary" data-picker-close>Cancel</button></header>' +
         '<form class="bp-filter-form" data-picker-search><label>Search images<input type="search" name="q" maxlength="160"></label><button class="bp-button bp-button-secondary">Search</button></form>' +
         '<p role="status" aria-live="polite" data-picker-status></p><div class="bp-media-picker-grid" data-picker-items></div>' +
         '<nav aria-label="Image results"><button type="button" class="bp-button bp-button-secondary" data-picker-prev>Previous</button><span data-picker-page></span><button type="button" class="bp-button bp-button-secondary" data-picker-next>Next</button></nav>' +
@@ -374,6 +376,7 @@ function openEditorMedia(host, link, event) {
     const search = dialog.querySelector('[data-picker-search]');
     const insert = dialog.querySelector('[data-picker-insert]');
     const upload = dialog.querySelector('[data-picker-upload]');
+    if (field) dialog.querySelector('header').after(upload.closest('details'));
     let page = 1, pages = 1, chosen, generation = 0, closed = false, inserted = false, pending;
     const readJson = async (response) => {
         if (!response.headers.get('Content-Type')?.includes('application/json')) throw new Error('Sign-in may have expired. Keep your editor open and sign in again.');
@@ -402,6 +405,20 @@ function openEditorMedia(host, link, event) {
                 const dimensions = document.createElement('small'); dimensions.textContent = item.width + ' × ' + item.height;
                 button.append(image, name, dimensions);
                 button.addEventListener('click', async () => {
+                    if (field) {
+                        // The picker returns a mounted URL. Collection values are portable site paths.
+                        const base = host.dataset.bpMediaField;
+                        const path = url.pathname.slice(base.length);
+                        if (!url.pathname.startsWith(base) || !/^\/(assets|media)\//.test(path)) {
+                            status.textContent = 'Choose an image from this site’s Media library.';
+                            return;
+                        }
+                        field.value = path;
+                        field.dispatchEvent(new Event('input', {bubbles: true}));
+                        field.dispatchEvent(new Event('change', {bubbles: true}));
+                        inserted = true; dialog.close();
+                        return;
+                    }
                     chosen = {...item, url: url.pathname};
                     items.querySelectorAll('button').forEach((row) => row.setAttribute('aria-pressed', String(row === button)));
                     insert.hidden = false;
@@ -422,7 +439,8 @@ function openEditorMedia(host, link, event) {
             dialog.querySelector('[data-picker-prev]').disabled = page <= 1;
             dialog.querySelector('[data-picker-next]').disabled = page >= pages;
             dialog.querySelector('[data-picker-limit]').textContent = 'Up to 20 files; ' + Math.floor(data.max_upload_bytes / 1048576) + ' MB each. Host upload rules also apply.';
-            status.textContent = items.childElementCount ? 'Choose an image, then review its alt text and caption.' : 'No matching images. Upload an image or change the search.';
+            status.textContent = !items.childElementCount ? 'No matching images. Upload an image or change the search.'
+                : field ? 'Select an image to use it in this field.' : 'Choose an image, then review its alt text and caption.';
         } catch (error) { if (!closed && current === generation) status.textContent = error.name === 'AbortError' ? 'Image search timed out. Try again.' : error.message; }
         finally { clearTimeout(timeout); }
     };
@@ -479,9 +497,26 @@ function openEditorMedia(host, link, event) {
 }
 
 function enhanceEditorMedia() {
+    document.querySelectorAll('form.bp-form [data-bp-media-field]').forEach((host) => {
+        const field = host.querySelector('input');
+        const image = host.querySelector('img');
+        const preview = () => {
+            image.hidden = true;
+            const path = field.value.trim();
+            if (!/^\/(assets|media)\/[\w/%~.-]+\.(jpe?g|png|gif|webp|avif)$/i.test(path)
+                || /\/(?:\.|%2e){1,2}\/|%2f|%5c/i.test(path)) {
+                image.removeAttribute('src');
+                return;
+            }
+            image.src = host.dataset.bpMediaField + path;
+        };
+        image.addEventListener('load', () => { image.hidden = false; });
+        field.addEventListener('input', preview);
+        preview();
+    });
     document.addEventListener('click', (event) => {
         const link = event.target.closest('[data-bp-editor-media]');
-        if (link) openEditorMedia(link.closest('[data-bp-content-editor]'), link, event);
+        if (link) openEditorMedia(link.closest('[data-bp-content-editor], [data-bp-media-field]'), link, event);
         const helper = event.target.closest('[data-bp-editor-insert]');
         const host = helper?.closest('[data-bp-content-editor]');
         if (host && !host.querySelector('.uif-editor')) insertEditorSnippet(host, helper.dataset.bpEditorInsert);

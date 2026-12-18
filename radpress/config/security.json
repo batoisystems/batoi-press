@@ -7,7 +7,7 @@
     "absolute_seconds": 43200
   },
   "headers": {
-    "csp_mode": "report-only",
+    "csp_mode": "enforce",
     "hsts": true,
     "hsts_max_age": 31536000,
     "referrer_policy": "strict-origin-when-cross-origin",

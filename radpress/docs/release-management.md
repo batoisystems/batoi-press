@@ -69,6 +69,8 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- `4.15.0` adds secure homepage defaults, starter content installation and checks for signed theme delivery. See the [4.15.0 release notes](releases/v4.15.0.md).
+
 - `4.14.1` fixes YouTube player storage errors and includes the previously uncommitted video compatibility fix in signed upgrade packages. See the [4.14.1 release notes](releases/v4.14.1.md).
 
 - `4.14.0` adds reporting evidence v1, public coverage facts and Owner-controlled sharing of operational totals. See the [4.14.0 release notes](releases/v4.14.0.md).

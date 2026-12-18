@@ -3538,6 +3538,8 @@ code {
 .bp-editor-recovery [hidden], .bp-media-picker [hidden] { display: none; }
 .bp-recovery-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .bp-recovery-comparison pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 65vh; overflow: auto; background: #f8fafc; padding: .8rem; border: 1px solid #e5e7eb; }
+[data-bp-media-field] .bp-table-actions { margin-top: .4rem; }
+[data-bp-media-field] img { width: 5rem; height: 3.5rem; object-fit: contain; background: #f3f4f6; }
 .bp-media-picker { color: #111827; background: #fff; border: 1px solid #d1d5db; border-radius: 3px; width: min(54rem, calc(100% - 2rem)); max-height: 90dvh; padding: 1rem; overflow-y: auto; }
 .bp-media-picker::backdrop { background: rgb(17 24 39 / .45); }
 .bp-media-picker > header, .bp-media-picker > nav { display: flex; gap: .75rem; justify-content: space-between; align-items: center; margin-bottom: .75rem; }

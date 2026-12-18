@@ -78,6 +78,17 @@ radpress/data/tmp/
 radpress/data/versions/
 ```
 
+## Public homepage checks
+
+Use the final HTTPS address during setup. If a proxy terminates TLS, configure
+the trusted web server to pass the secure request status to PHP. Confirm that
+the proxy preserves the security headers. Plain HTTP cannot pass the HSTS check.
+
+After installation, run the 13 public homepage checks in Press Studio. Repeat
+after activating a theme. Studio needs a public HTTPS origin that serves the
+homepage directly with HTTP 200. Localhost and subdirectory URLs require local
+verification.
+
 ## Local Fonts
 
 In **Settings → Appearance**, upload a WOFF2, WOFF, TTF or OTF font (up to 5 MB,

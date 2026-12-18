@@ -63,18 +63,18 @@ try {
 $headerConfig = Config::load($root);
 $scriptResponse = Response::html('<script>untrusted()</script><script>approved()</script>')->withInlineScript('approved()');
 $scriptResponse = SecurityHeaders::apply($scriptResponse, new Request('GET', '/', [], [], []), $headerConfig);
-$scriptPolicy = (string)($scriptResponse->headers()['Content-Security-Policy-Report-Only'] ?? '');
+$scriptPolicy = (string)($scriptResponse->headers()['Content-Security-Policy'] ?? '');
 assertTrue(str_contains($scriptPolicy, base64_encode(hash('sha256', 'approved()', true))), 'explicitly registered inline scripts must be allowed');
 assertTrue(!str_contains($scriptPolicy, base64_encode(hash('sha256', 'untrusted()', true))), 'arbitrary response scripts must not automatically receive CSP authorization');
 $secured = SecurityHeaders::apply(Response::html('ok'), new Request('GET', '/', [], [], ['HTTPS' => 'on']), $headerConfig);
 assertSame('nosniff', (string)($secured->headers()['X-Content-Type-Options'] ?? ''), 'responses should prevent MIME sniffing');
 assertSame('DENY', (string)($secured->headers()['X-Frame-Options'] ?? ''), 'responses should deny framing');
-assertTrue(isset($secured->headers()['Content-Security-Policy-Report-Only']), 'default CSP rollout should be report-only');
+assertTrue(isset($secured->headers()['Content-Security-Policy']) && !isset($secured->headers()['Content-Security-Policy-Report-Only']), 'fresh installs should enforce CSP');
 foreach (['https://www.youtube.com', 'https://youtube.com', 'https://www.youtube-nocookie.com', 'https://youtube-nocookie.com'] as $videoOrigin) {
-    assertTrue(str_contains($secured->headers()['Content-Security-Policy-Report-Only'], $videoOrigin), 'default frame policy must cover supported YouTube embed origins');
+    assertTrue(str_contains($secured->headers()['Content-Security-Policy'], $videoOrigin), 'default frame policy must cover supported YouTube embed origins');
 }
 assertTrue(str_starts_with((string)($secured->headers()['Strict-Transport-Security'] ?? ''), 'max-age='), 'HTTPS responses should carry HSTS');
-assertTrue(!str_contains($secured->headers()['Content-Security-Policy-Report-Only'], 'upgrade-insecure-requests'), 'default report-only CSP must omit the enforcement-only upgrade directive');
+assertTrue(str_contains($secured->headers()['Content-Security-Policy'], 'upgrade-insecure-requests'), 'fresh HTTPS installs should upgrade insecure requests');
 
 $headerRoot = sys_get_temp_dir() . '/batoi-press-security-headers-' . bin2hex(random_bytes(4));
 mkdir($headerRoot . '/radpress/config', 0775, true);

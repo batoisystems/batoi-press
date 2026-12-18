@@ -42,6 +42,11 @@ try {
     $tags = SocialMetadata::render($record + [], ['name'=>'Fixture'], 'Fallback', 'Description', 'https://example.test/', false);
     backlogCheck(str_contains($tags, 'Sharing &quot;title&quot;') && str_contains($tags, 'name="twitter:card"'), 'Social output must escape attributes and include Twitter.');
     backlogCheck(SocialMetadata::canonical('https://example.test/sub', '/sub/example?tracking=1') === 'https://example.test/sub/example', 'Subdirectory must not duplicate in canonical URL.');
+    $name = 'Quotes " & </script><script>unexpected()</script>';
+    $block = SocialMetadata::jsonLd(['@type'=>'WebSite', 'name'=>$name]);
+    backlogCheck(substr_count($block, '<script') === 1 && substr_count($block, '</script>') === 1, 'Metadata must stay inside one JSON-LD block.');
+    $json = json_decode(strip_tags($block), true, 32, JSON_THROW_ON_ERROR);
+    backlogCheck($json === ['@context'=>'https://schema.org', '@type'=>'WebSite', 'name'=>$name], 'JSON-LD must preserve published text.');
     backlogCheck(str_contains(Appearance::footerIcon('uif:rss-feed'), 'data-uif-icon="rss-feed"'), 'UIF icon token renders.');
     backlogCheck(!str_contains(Appearance::footerIcon('<img onerror=alert(1)>'), '<img'), 'Footer markup must remain text.');
     backlogCheck(str_contains(Appearance::footerIcon('↗'), '↗'), 'Unicode symbols remain supported.');

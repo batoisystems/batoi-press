@@ -208,6 +208,17 @@ Settings values as CSS or executable markup.
 
 ### Custom-theme acceptance checklist
 
+- Use one meaningful H1, descriptive H2 headings, a main landmark and an
+  alt attribute on every image. Use HTTPS or site-relative resource URLs.
+- Keep the document head available for search metadata and canonical links.
+  On a published homepage, Press adds WebSite JSON-LD from the configured site
+  name and URL when the theme supplies no structured data. Preview banners
+  and error pages do not receive this fallback.
+- Test on a fresh HTTPS installation with CSP enforced. Check navigation,
+  images and scripts in Chrome and verify the 13 public checks in Press Studio.
+  The local delivery check evaluates the rendered HTML and the target policy.
+  Only the public check sees changes made by the web server or CDN.
+
 - Preview all supplied layouts before activation, including custom post-type
   archives and nested details. Do not assume compatibility inspection tests
   feature behavior or visual accessibility.
@@ -245,6 +256,33 @@ Compatible does not mean approved. Preview every provided layout before an
 owner explicitly activates the theme. Press does not retain or install rejected
 source archives. A convertible report includes the exact source SHA-256 for a
 governed Platform conversion record.
+
+### Include a sample site
+
+In a Press build with starter support, add `"starter": "starter.json"` to
+`theme.json`. Keep both files at the theme root. Upload the ZIP under
+**Themes → Inspect or upload theme**. The site owner can review the counts,
+choose whether to enable Google Maps, and select **Install sample site**.
+**Activate theme only** leaves the site's content and homepage in place.
+
+The starter file uses schema `1`. Set `theme` and `version` to the manifest
+slug and version, and `homepage` to the slug of an included page. Supply the
+following data as ordinary JSON.
+
+| Field | Contents |
+| --- | --- |
+| `pages` | An array of page titles, slugs, declared templates, SEO titles and descriptions. Page sections use the published collections. |
+| `posts` | An array of posts with an archive prefix, category, publication date, article body, SEO and featured image fields. Use an unused archive prefix. |
+| `collections` | Each collection key maps to a title, field definitions and rows of values. Press validates and publishes these through its collection repository. |
+| `media` | Each filename maps to the SHA-256 digest of a PNG, JPEG or WebP file in `assets/img/`. Reference it as `/assets/images/<theme-slug>/<filename>`. |
+| `menu` | A declared menu location and an ordered `items` array. Each item has a label and a URL for an included destination. |
+
+See `radpress/tests/theme_starter.php` for a complete example. Press checks the
+package and destination paths again before installation. Existing content
+that would conflict stops the import. Press stages the records privately,
+publishes new files and switches the theme and homepage together. A completed
+installation is recorded so that repeating the action preserves later edits.
+Use a theme-only ZIP for subsequent design changes.
 
 ### Convert an Exchange template
 

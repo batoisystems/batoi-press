@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Batoi\Press\Core;
 
 use Batoi\Press\Application\HealthReports;
+use Batoi\Press\Application\{DeliveryConnector,ThemeDelivery};
 use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
 use Batoi\Press\Content\ProductRepository;
@@ -18,11 +19,43 @@ final class App
 
     public function handle(Request $request): Response
     {
+        $config = Config::load($this->root);
+        $dir = $config->paths()->dataPath('integrations/theme-delivery');
+        if ($request->path === DeliveryConnector::VERIFY || str_starts_with($request->path, DeliveryConnector::PREFIX)) {
+            try {
+                $response = (new DeliveryConnector($config))->accept($request);
+            } catch (\Throwable $e) {
+                $response = Response::json(['error'=>'Request rejected'], $e->getMessage()==='conflict' ? 409 : 403);
+            }
+            return $response->withHeader('Cache-Control','no-store');
+        }
+        // Keep readers and ordinary admin edits outside a multi-file activation.
+        if ($request->path === '/admin/themes/delivery' || !is_dir($dir)) return $this->dispatch($request,$config);
+        $lock = @fopen($dir.'/site.lock', 'c+');
+        try {
+            if (!$lock || !flock($lock, LOCK_SH) || is_file($dir.'/pending.json')) {
+                return Response::html('Website update in progress.',503)->withHeader('Retry-After','10');
+            }
+            return $this->dispatch($request);
+        } finally {
+            if ($lock) fclose($lock);
+        }
+    }
+
+    private function dispatch(Request $request, ?Config $config = null): Response
+    {
         unset($GLOBALS['bp_plugin_context']);
         // Keep response middleware from the same code generation during an update request.
         class_exists(SecurityHeaders::class);
         class_exists(Response::class);
-        $config = Config::load($this->root);
+        $config ??= Config::load($this->root);
+        if (str_starts_with($request->path, '/theme-preview/')) {
+            try { $result = ThemeDelivery::preview($config, $request); }
+            catch (\Throwable) { $result = Response::html('Preview unavailable.',404); }
+            $result = SecurityHeaders::apply($result,$request,$config);
+            return $result->withHeader('Cache-Control','private, no-store')->withHeader('X-Robots-Tag','noindex, nofollow')
+                ->withHeader('Content-Security-Policy',($result->headers()['Content-Security-Policy'] ?? "default-src 'self'")."; sandbox allow-scripts allow-same-origin");
+        }
         $site = $config->site();
         $pairing = in_array($request->path, [StudioPairing::EXCHANGE, StudioPairing::CONFIRM], true);
         $redirect = $pairing ? null : PublicDelivery::canonicalHost($request, (string)($site['base_url'] ?? ''));

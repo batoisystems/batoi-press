@@ -119,7 +119,7 @@ try {
             assertTemplate(count(glob($root . '/radpress/data/versions/theme/demo/' . $key . '/*') ?: []) === 1, 'saving should snapshot the original custom template');
             $sameUrl = '/admin/theme-templates/edit/demo/' . $key;
             $editor = $controller->edit('demo/' . $key)->content();
-            assertTemplate(str_contains($editor, 'method="post" action="/testsite/public_html/admin.php?route=%2Fadmin%2Ftheme-templates%2Fsave"'), 'Save posts through the real admin entry point with installation prefix.');
+            assertTemplate(str_contains($editor, 'method="post" action="/testsite/public_html' . $sameUrl . '"'), 'Save posts back to the editor route with the installation prefix.');
             $sameUrlSave = $controller->save(new \Batoi\Press\Core\Request('POST', $sameUrl, [], $input, ['HTTP_X_PRESS_EDITOR'=>'1']));
             assertTemplate($sameUrlSave->status() === 200 && (json_decode($sameUrlSave->content(), true)['ok'] ?? false) && file_get_contents($target) === $source, 'Same-URL enhanced save preserves exact source and confirms success.');
             $input['source_encoded'] = 'invalid!base64';

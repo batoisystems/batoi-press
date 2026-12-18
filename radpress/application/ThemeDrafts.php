@@ -12,8 +12,8 @@ final class ThemeDrafts
 
     public static function kit(): array
     {
-        return ['kit'=>UifThemeKit::VERSION,'starter'=>UifThemeKit::starter(),'schema'=>UifThemeKit::schema(),
-            'workflow'=>'Return data-only JSON. Validate, then create a private draft and give its review_url to the owner. The owner downloads, uploads inactive, previews and activates through Themes. Draft status never means installed or live.',
+        return ['kit'=>UifThemeKit::VERSION,'delivery_kits'=>UifThemeKit::SUPPORTED,'starter'=>UifThemeKit::starter(),'schema'=>UifThemeKit::schema(),
+            'workflow'=>'Return data-only JSON. Validate, then create a private draft and give its review_url to the owner. Use a verified Theme Delivery connection for signed Studio packages. Owners review inactive versions in Themes. Draft status never means installed or live.',
             'targets'=>['responsive_web','mobile_browser','desktop_browser'],
             'limits'=>['definition_bytes'=>65536,'sections'=>20,'executable_input'=>false,'native_app_binaries'=>false]];
     }

@@ -555,6 +555,10 @@ final class Router
             return (new ImportController($this->config, $this->pages, $this->posts, $csrf, $audit, $user))->xml();
         }
 
+        if ($request->path === '/admin/themes/delivery') {
+            return (new \Batoi\Press\Admin\DeliveryController($this->config,$csrf,$user))->submit($request);
+        }
+
         if ($request->path === '/admin/themes') {
             return (new ThemeTemplateController($this->config, $files, $csrf, $audit, $user))->themes();
         }

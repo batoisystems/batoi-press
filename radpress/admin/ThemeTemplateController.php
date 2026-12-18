@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Batoi\Press\Admin;
 
 use Batoi\Press\Application\ThemeDeployment;
+use Batoi\Press\Application\ThemeStarter;
 use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
 use Batoi\Press\Core\AuditLog;
@@ -54,6 +55,11 @@ final class ThemeTemplateController
     ) {
     }
 
+    private function managedTheme(string $slug): bool
+    {
+        return $slug === 'real-estate-1-2-0' || str_starts_with($slug, ThemeInstaller::DEPLOYMENT_PREFIX);
+    }
+
     public function themes(): Response
     {
         if ($blocked = $this->authorize()) {
@@ -62,15 +68,16 @@ final class ThemeTemplateController
 
         $active = $this->activeTheme();
         $canDeploy = ($this->user['role'] ?? '') === 'owner';
+        $notice = $this->csrf->session()->pull('theme_deployment_notice');
         $actions = AdminLayout::buttonLink('View site', '/', 'site', true);
-        if (!str_starts_with($active, ThemeInstaller::DEPLOYMENT_PREFIX)) {
+        if (isset($notice['starter'])) $actions = AdminLayout::buttonLink('Manage collections', '/admin/collections', 'database', true) . $actions;
+        if (!$this->managedTheme($active)) {
             $actions = AdminLayout::buttonLink('Edit active theme', '/admin/theme-templates', 'code', true) . $actions;
         } else {
             $actions = AdminLayout::buttonLink('Template drafts', '/admin/theme-templates', 'code', true) . $actions;
         }
         if (($this->user['role'] ?? '') === 'owner') $actions = AdminLayout::buttonLink('Create UIF theme', '/admin/themes/uif-kit', 'plus') . $actions;
         $body = AdminLayout::pageHeader('Themes', 'Manage installed themes, inspect uploaded packages, and activate only reviewed Press themes.', $actions);
-        $notice = $this->csrf->session()->pull('theme_deployment_notice');
         if (is_array($notice)) {
             $body .= '<div class="bp-notice" role="status">' . $this->e($notice['message']);
             if (isset($notice['staged'])) {
@@ -78,13 +85,13 @@ final class ThemeTemplateController
             }
             $body .= '</div>';
         }
-        $body .= AdminLayout::section('Theme operations', $this->themeOperations(), 'Every upload is inspected without executing its source. Compatible themes install inactive; other packages receive a conversion report.');
 
+        if ($canDeploy) $body .= (new DeliveryController($this->config,$this->csrf,$this->user))->panel();
         $cards = '<div class="bp-admin-action-grid">';
         foreach ($this->themesList() as $theme) {
             $slug = (string)$theme['slug'];
             $isActive = $slug === $active;
-            $managed = str_starts_with($slug, ThemeInstaller::DEPLOYMENT_PREFIX);
+            $managed = $this->managedTheme($slug);
             $cards .= '<section class="bp-admin-action-card' . ($isActive ? ' is-active-theme' : '') . '"' . ($isActive ? ' aria-label="Active theme"' : '') . '>';
             $cards .= '<em>' . AdminLayout::icon($isActive ? 'check' : 'code') . '</em>';
             $cards .= '<strong>' . $this->e((string)$theme['name']) . '</strong>';
@@ -92,8 +99,23 @@ final class ThemeTemplateController
             $cards .= '<small>' . ($isActive ? 'Active theme' : 'Installed theme') . ' · ' . (int)$theme['asset_count'] . ' assets · ' . ((bool)$theme['valid'] ? 'Valid' : 'Needs attention') . '</small>';
             if (!(bool)$theme['valid']) {
                 $cards .= '<span class="bp-error">' . $this->e(implode(' ', (array)$theme['errors'])) . '</span>';
+            } elseif ($canDeploy && !$managed && $theme['starter']) {
+                try {
+                    $review = (new ThemeStarter($this->config, $this->files))->review($slug);
+                    if ($review['installed']) {
+                        $cards .= '<small>Sample site installed</small>';
+                    } else {
+                        $body .= $this->starterReview($theme, $review);
+                    }
+                } catch (RuntimeException $error) {
+                    $cards .= '<span class="bp-error">Sample site unavailable. ' . $this->e($error->getMessage()) . '</span>';
+                }
             }
             $cards .= '<div class="bp-uif-toolbar">';
+            if ($managed && !is_file($this->config->paths()->themePath($slug.'/'.ThemeInstaller::RECEIPT))) {
+                $cards .= '<span>Managed in Theme delivery</span></div></section>';
+                continue;
+            }
             if ($managed) {
                 $cards .= '<span>Signed deployment · ' . $this->e($slug) . '</span>' . AdminLayout::buttonLink('Template drafts', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true) . AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true);
                 if ($canDeploy) {
@@ -106,7 +128,7 @@ final class ThemeTemplateController
             $cards .= AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true);
             $cards .= '<form method="post" action="/admin/themes/duplicate" class="bp-inline-form bp-theme-copy-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '"><input type="text" name="name" aria-label="Duplicated theme name" placeholder="Copy name" required>' . AdminLayout::submitButton('Duplicate', 'copy') . '</form>';
             if (!$isActive && (bool)$theme['valid']) {
-                $cards .= '<form method="post" action="/admin/themes/activate" class="bp-inline-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '">' . AdminLayout::submitButton('Activate', 'check') . '</form>';
+                $cards .= '<form method="post" action="/admin/themes/activate" class="bp-inline-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '">' . AdminLayout::submitButton($theme['starter'] ? 'Activate theme only' : 'Activate', 'check') . '</form>';
             }
             $cards .= '</div></section>';
         }
@@ -117,6 +139,7 @@ final class ThemeTemplateController
         $upload .= '<label>Theme ZIP <input type="file" name="theme_zip" accept=".zip" required><span class="bp-field-help">Press inspects the archive first. Compatible packages require <code>theme.json</code> and all required layouts; incompatible source is not installed or executed.</span></label>';
         $upload .= AdminLayout::submitButton('Inspect and Upload', 'upload') . '</form>';
 
+        $body .= AdminLayout::section('Theme operations', $this->themeOperations(), 'Every upload is inspected without executing its source. Compatible themes install inactive; other packages receive a conversion report.');
         $body .= AdminLayout::section('Installed themes', $cards, 'Active theme: ' . $active);
         if ($canDeploy) {
             $form = '<form method="post" action="/admin/themes/deployments/stage" enctype="multipart/form-data" class="bp-form bp-compact-form">' . $this->csrf->field();
@@ -125,9 +148,29 @@ final class ThemeTemplateController
             $form .= AdminLayout::submitButton('Stage signed theme', 'upload') . '</form>';
             $body .= AdminLayout::section('Signed theme deployment', $form, 'Upload the package and signature from your trusted signer. Press verifies both files and stages the theme for preview.');
         }
-        $body .= AdminLayout::section('Inspect or upload theme', $upload, 'Compatible packages install as inactive themes. Convertible packages must be processed through the governed Batoi Platform Build converter.');
+        $body .= AdminLayout::section('Inspect or upload theme', $upload, 'Upload a theme or starter ZIP here. If it includes sample content, the site owner can review and publish it after upload. Use Batoi Platform Build for packages that need conversion.');
 
         return Response::html($this->layout('Themes', $body));
+    }
+
+    private function starterReview(array $theme, array $review): string
+    {
+        $summary = sprintf(
+            'Press will publish %d pages, %d posts and %d records in %d collections. It will add %d media files and a navigation menu, activate this theme and set “%s” as the homepage. Press keeps your existing content.',
+            $review['pages'], $review['posts'], $review['records'], $review['collections'], $review['media'], $review['homepage']
+        );
+        $form = '<form method="post" action="/admin/themes/activate" class="bp-form bp-compact-form">'
+            . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($theme['slug']) . '">'
+            . '<input type="hidden" name="install_starter" value="1">'
+            . '<input type="hidden" name="revision" value="' . $this->e($review['revision']) . '">';
+        if (($this->config->integrations()['google_maps_embed'] ?? false) === true) {
+            $form .= '<span class="bp-field-help">Google Maps embeds are already enabled.</span>';
+        } else {
+            $form .= '<label class="bp-check-option"><input type="checkbox" name="enable_maps" value="1">'
+                . '<span>Enable Google Maps embeds<small>Visitors will load embedded maps from Google. You can change this later in Settings.</small></span></label>';
+        }
+        $form .= '<div class="bp-uif-toolbar">' . AdminLayout::submitButton('Install sample site', 'check') . '</div></form>';
+        return AdminLayout::section($theme['name'] . ' ' . $theme['version'] . ' sample site', $form, $summary);
     }
 
     private function signedThemeAction(string $slug, string $active, bool $isActive): string
@@ -213,13 +256,16 @@ final class ThemeTemplateController
         }
 
         $theme = $this->sanitizeSlug($request->input('theme'));
-        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
+        if ($this->managedTheme($theme)) return $this->deploymentManaged();
         if ($theme === '' || !$this->themeExists($theme)) {
             return Response::html($this->layout('Themes', '<p class="bp-error">Theme not found.</p><p>' . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true) . '</p>'), 404);
         }
         $validation = (new ThemeManager($this->config->paths(), $this->files))->validate($theme);
         if (!($validation['ok'] ?? false)) {
             return Response::html($this->layout('Themes', '<p class="bp-error">Theme cannot be activated: ' . $this->e(implode(' ', (array)$validation['errors'])) . '</p><p>' . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true) . '</p>'), 400);
+        }
+        if (array_key_exists('install_starter', $request->post)) {
+            return $this->installStarter($request, $theme);
         }
 
         $store = new \Batoi\Press\Content\WebsiteDocumentStore($this->config->paths(), $this->files);
@@ -230,6 +276,33 @@ final class ThemeTemplateController
         catch (\Batoi\Press\Content\MenuConflictException $exception) { return Response::html($this->layout('Themes', '<p class="bp-error">Settings changed during activation. Reload and try again.</p>'), 409); }
         $this->audit->record((string)($this->user['username'] ?? 'admin'), 'theme.activated', $theme, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
 
+        return Response::redirect('/admin/themes');
+    }
+
+    private function installStarter(Request $request, string $theme): Response
+    {
+        if (($this->user['role'] ?? '') !== 'owner') {
+            return Response::html(AdminLayout::message('Themes', 'Only the site owner can install a sample site.', true), 403);
+        }
+        $revision = $request->post['revision'] ?? null;
+        if ($request->method !== 'POST' || $request->post['install_starter'] !== '1' || !is_string($revision) || $revision === '') {
+            return Response::html(AdminLayout::message('Themes', 'Return to Themes and review the sample site before installing it.', true), 400);
+        }
+        $actor = (string)($this->user['username'] ?? 'owner');
+        $enableMaps = ($request->post['enable_maps'] ?? '') === '1';
+        try {
+            $details = (new ThemeStarter($this->config, $this->files))->install($theme, $actor, $enableMaps, $revision);
+        } catch (RuntimeException $error) {
+            return Response::html($this->layout('Themes', '<p class="bp-error" role="alert">' . $this->e($error->getMessage()) . '</p>'
+                . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true)), 409);
+        }
+        $message = $this->themeName($theme) . ' sample site installed.';
+        try {
+            $this->audit->record($actor, 'theme.starter.installed', $theme, (string)($request->server['REMOTE_ADDR'] ?? ''), details: $details);
+        } catch (RuntimeException) {
+            $message .= ' Press could not write the audit entry.';
+        }
+        $this->csrf->session()->set('theme_deployment_notice', ['message' => $message, 'starter' => $theme]);
         return Response::redirect('/admin/themes');
     }
 
@@ -283,7 +356,7 @@ final class ThemeTemplateController
         $sourceSlug = $this->sanitizeSlug($request->input('theme'));
         $name = trim($request->input('name'));
         $slug = $this->sanitizeSlug($name);
-        if (str_starts_with($slug, ThemeInstaller::DEPLOYMENT_PREFIX) || str_starts_with($sourceSlug, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
+        if ($this->managedTheme($slug) || $this->managedTheme($sourceSlug)) return $this->deploymentManaged();
         if ($sourceSlug === '' || !$this->themeExists($sourceSlug) || $slug === '' || is_dir($this->config->paths()->themePath($slug))) {
             return Response::html($this->layout('Themes', '<p class="bp-error">Choose a unique name for the duplicated theme.</p>'), 400);
         }
@@ -292,6 +365,7 @@ final class ThemeTemplateController
         $manifest = $this->files->readJson($target . '/theme.json');
         $manifest['name'] = $name;
         $manifest['slug'] = $slug;
+        unset($manifest['starter']); // The starter belongs to the original theme and its content identifiers.
         $this->files->writeJson($target . '/theme.json', $manifest);
         $this->audit->record((string)($this->user['username'] ?? 'admin'), 'theme.duplicated', $sourceSlug . ':' . $slug, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
         return Response::redirect('/admin/themes');
@@ -304,7 +378,7 @@ final class ThemeTemplateController
         }
 
         $requestedTheme = $this->sanitizeSlug($theme);
-        if (str_starts_with($requestedTheme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
+        if ($this->managedTheme($requestedTheme)) {
             try {
                 (new ThemeDeployment($this->config, $this->files))->checkStaged($requestedTheme);
             } catch (RuntimeException | \JsonException $exception) {
@@ -400,7 +474,7 @@ final class ThemeTemplateController
         }
 
         $theme = $this->resolveTheme($theme);
-        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
+        if ($this->managedTheme($theme)) {
             $body = AdminLayout::pageHeader('Theme Templates', 'Save template drafts for review and signed deployment.', AdminLayout::buttonLink('Themes', '/admin/themes', 'back', true));
             foreach (ThemeDeployment::DRAFT_FILES as $key => $path) {
                 if (is_file($this->config->paths()->themePath($theme . '/' . $path))) {
@@ -439,7 +513,7 @@ final class ThemeTemplateController
 
         [$theme, $key] = $this->parseTarget($target);
         if (!$this->validExplicitTheme($theme)) return Response::html($this->layout('Theme Templates', '<p class="bp-error">Theme not found.</p>'), 404);
-        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
+        if ($this->managedTheme($theme)) {
             return isset(ThemeDeployment::DRAFT_FILES[$key]) ? $this->editSignedDraft($theme, $key) : $this->deploymentManaged();
         }
         try {
@@ -474,11 +548,12 @@ final class ThemeTemplateController
 JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>data-theme-example-layout="wide"</code> to a <code>&lt;section&gt;</code> in Body HTML source.</p></details>';
         }
         $active = $this->activeTheme();
-        if (str_starts_with($active, ThemeInstaller::DEPLOYMENT_PREFIX) && isset(ThemeDeployment::DRAFT_FILES[$key])) {
+        if ($this->managedTheme($active) && isset(ThemeDeployment::DRAFT_FILES[$key])) {
             $body .= '<p class="bp-field-help">Theme: ' . $this->e($theme) . ' (inactive). For live-site changes, open the signed theme draft.</p>' . AdminLayout::buttonLink('Edit signed theme draft', '/admin/theme-templates/edit/' . rawurlencode($active) . '/' . $key, 'code', true);
         }
-        // Submit to a real entry point so pretty URL rewrites cannot turn a save into a GET.
-        $body .= '<form method="post" action="/admin.php?route=%2Fadmin%2Ftheme-templates%2Fsave" class="bp-form bp-admin-editor bp-template-editor" autocomplete="off" data-bp-code-submit>';
+        // Post back to the editor route, which is already available on this installation.
+        $savePath = '/admin/theme-templates/edit/' . rawurlencode($theme) . '/' . rawurlencode($key);
+        $body .= '<form method="post" action="' . $this->e($savePath) . '" class="bp-form bp-admin-editor bp-template-editor" autocomplete="off" data-bp-code-submit>';
         $body .= '<p class="bp-field-help">Changes are applied only after Save Template succeeds. Use Download source to keep a copy of your edits if the server cannot confirm the save.</p>';
         $body .= $this->csrf->field();
         $body .= '<input type="hidden" name="theme" value="' . $this->e($theme) . '">';
@@ -540,7 +615,7 @@ JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>
                 if (is_string($decoded)) $source = $decoded;
             }
             $theme = $request->input('theme');
-            if (strlen($source) <= 2097152 && $this->validExplicitTheme($theme) && !str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) {
+            if (strlen($source) <= 2097152 && $this->validExplicitTheme($theme) && !$this->managedTheme($theme)) {
                 try {
                     $editor = $this->edit($theme . '/' . rawurlencode($request->input('template')), $source, $message);
                     $response = Response::html($editor->content(), $response->status());
@@ -579,7 +654,7 @@ JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>
 
         $theme = $request->input('theme');
         if (!$this->validExplicitTheme($theme)) return Response::html('<p class="bp-error">Theme not found.</p>', 404);
-        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
+        if ($this->managedTheme($theme)) return $this->deploymentManaged();
         $key = $request->input('template');
         try {
             $template = $this->template($theme, $key);
@@ -643,7 +718,7 @@ JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>
 
         $theme = $request->input('theme');
         if (!$this->validExplicitTheme($theme)) return Response::html('<p class="bp-error">Theme not found.</p>', 404);
-        if (str_starts_with($theme, ThemeInstaller::DEPLOYMENT_PREFIX)) return $this->deploymentManaged();
+        if ($this->managedTheme($theme)) return $this->deploymentManaged();
         $key = $request->input('template');
         $snapshot = $request->input('snapshot');
         try {
@@ -683,6 +758,7 @@ JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>
                 'version' => (string)($manifest['version'] ?? 'unknown'),
                 'author' => (string)($manifest['author'] ?? 'Unknown'),
                 'asset_count' => count($manager->assetFiles($slug)),
+                'starter' => ($manifest['starter'] ?? null) === 'starter.json',
                 'valid' => (bool)($validation['ok'] ?? false),
                 'errors' => (array)($validation['errors'] ?? []),
             ];

@@ -62,6 +62,23 @@ try {
     collectionCheck($controller->handle($post(['action' => 'save_schema', 'csrf_token' => 'invalid']))->status() === 400, 'Collection write passed without CSRF.');
     collectionCheck($editor->handle($post(['action' => 'save_schema', 'fields' => $fields]))->status() === 403, 'Editor can manage schema.');
     collectionCheck($author->handle($get([]))->status() === 403, 'Author can access Collections.');
+    $images = $repository->saveSchema('photos', '', 'Photos', [
+        ['key' => 'portrait', 'label' => 'Profile "image"', 'type' => 'media', 'public' => '1'],
+        ['key' => 'file', 'label' => 'Document', 'type' => 'media'],
+    ], true);
+    $server = $_SERVER;
+    $_SERVER['DOCUMENT_ROOT'] = '/srv/www';
+    $_SERVER['SCRIPT_FILENAME'] = '/srv/www/demo/public_html/index.php';
+    $imageForm = $editor->handle($get(['id' => 'photos', 'action' => 'record']))->content();
+    $_SERVER = $server;
+    collectionCheck(substr_count($imageForm, 'data-bp-media-field="/demo/public_html"') === 2
+        && str_contains($imageForm, 'data-bp-picker-url="/demo/public_html/admin/media/picker"')
+        && str_contains($imageForm, 'data-bp-upload-url="/demo/public_html/admin/media/upload"')
+        && str_contains($imageForm, 'alt="Profile &quot;image&quot; preview"')
+        && str_contains($imageForm, 'name="values[portrait]"'), 'Media picker lost the mount path, escaped preview label or URL fallback.');
+    $savePhoto = ['id' => 'photos', 'action' => 'save_record', 'revision' => $images['revision']];
+    collectionCheck($editor->handle($post($savePhoto + ['values' => ['portrait' => 'https://example.test/image.jpg']]))->status() === 422, 'Media accepted an external image.');
+    collectionCheck($editor->handle($post($savePhoto + ['values' => ['portrait' => '/assets/images/image.jpg', 'file' => '/media/info.pdf']]))->status() === 303, 'Media fields lost support for portable image or document URLs.');
     collectionCheck($controller->handle($post(['action' => 'save_schema', 'title' => 'Members', 'fields' => $fields, 'editors' => '1']))->status() === 303, 'Could not create a collection through Admin.');
     $ordered = $repository->saveSchema('ordered', '', 'Ordered fields', array_slice($fields, 0, 2), true);
     $ordered = $repository->saveRecord('ordered', $ordered['revision'], '', ['name' => 'A member', 'organisation' => 'A company']);

@@ -10,6 +10,8 @@ use ZipArchive;
 final class UifThemeKit
 {
     public const VERSION = '1.0.0';
+    public const DESIGN = 'batoi-press-uif-theme-kit/v2';
+    public const SUPPORTED = self::VERSION . ',' . self::DESIGN;
     private const PRESETS = ['corporate', 'editorial', 'shop', 'newspaper'];
     public function __construct(private readonly string $sourceTheme = __DIR__ . '/../theme/default') {}
     public static function starter(): array

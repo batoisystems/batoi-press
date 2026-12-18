@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Application;
 
+use Batoi\Press\Core\Response;
+use Batoi\Press\Core\SocialMetadata;
 use DOMDocument;
 use DOMXPath;
 
@@ -50,6 +52,34 @@ final class HealthRules
         $facts = self::inspect($body, '', true);
         return $facts === null ? preg_match('/<img\b(?![^>]*\balt\s*=)[^>]*>/i', $body) === 1
             : $facts['images_missing_alt'] > 0;
+    }
+
+    /** Match Studio's bounded public homepage check without making a network request. */
+    public static function homepageChecks(Response $response): array
+    {
+        $html = $response->content();
+        if ($response->status() !== 200 || trim($html) === '' || strlen($html) > 2097152
+            || !class_exists(DOMDocument::class)) return [];
+        $document = new DOMDocument();
+        if (!@$document->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) return [];
+        $xp = new DOMXPath($document);
+        $has = static fn(string $query): bool => (bool)$xp->evaluate('boolean(' . $query . ')');
+        $headers = array_change_key_case($response->headers());
+        return [
+            'title' => $has('//title[normalize-space()]'),
+            'description' => $has('//meta[@name="description" and normalize-space(@content)]'),
+            'canonical' => $has('//link[@rel="canonical" and normalize-space(@href)]'),
+            'heading' => $has('count(//h1[normalize-space()]) = 1'),
+            'alt' => !$has('//img[not(@alt)]'),
+            'schema' => SocialMetadata::hasStructuredData($document),
+            'subheadings' => $has('//h2[normalize-space()]'),
+            'main' => $has('//main | //*[@role="main"]'),
+            'hsts' => (bool)preg_match('/max-age=[1-9]/i', $headers['strict-transport-security'] ?? ''),
+            'csp' => !empty($headers['content-security-policy']),
+            'nosniff' => strtolower($headers['x-content-type-options'] ?? '') === 'nosniff',
+            'referrer' => !empty($headers['referrer-policy']),
+            'resources' => !$has('//*[starts-with(@src,"http://")] | //link[starts-with(@href,"http://")]'),
+        ];
     }
 
     public static function inspect(string $html, string $canonical, bool $fragment = false, string $robotsHeader = ''): ?array

@@ -95,6 +95,44 @@ final class SocialMetadata
         return $tags;
     }
 
+    public static function hasStructuredData(\DOMDocument $document): bool
+    {
+        foreach ($document->getElementsByTagName('script') as $script) {
+            if ($script->getAttribute('type') !== 'application/ld+json') continue;
+            $value = json_decode($script->textContent, true);
+            if (is_array($value) && (!empty($value['@type']) || !empty($value['@graph']))) return true;
+        }
+        return false;
+    }
+
+    public static function homepageSchema(string $html, array $site, array $record): string
+    {
+        $base = self::siteBase((string)($site['base_url'] ?? ''));
+        $name = trim((string)($site['name'] ?? ''));
+        if ($base === '' || $name === '') return '';
+
+        // Respect an existing theme graph without mistaking examples or comments for markup.
+        if (stripos($html, 'application/ld+json') !== false && class_exists(\DOMDocument::class)) {
+            $document = new \DOMDocument();
+            if (@$document->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)
+                && self::hasStructuredData($document)) return '';
+        }
+        $entity = ['@type' => 'WebSite', 'name' => $name, 'url' => $base . '/'];
+        $description = trim((string)($record['seo_description'] ?? ''));
+        if ($description !== '') $entity['description'] = $description;
+        return self::jsonLd($entity);
+    }
+
+    /** Encode public metadata as a data block, including when a field contains a closing script tag. */
+    public static function jsonLd(array $entity): string
+    {
+        if ($entity === []) return '';
+        $json = json_encode(['@context' => 'https://schema.org'] + $entity,
+            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_HEX_APOS | JSON_UNESCAPED_SLASHES
+            | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+        return '<script type="application/ld+json">' . $json . '</script>' . "\n";
+    }
+
     public static function render(array $record, array $site, string $title, string $description, string $url, bool $post): string
     {
         $pick = static fn(string $key, string $fallback): string => trim((string)($record[$key] ?? '')) ?: $fallback;
