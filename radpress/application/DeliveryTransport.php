@@ -49,8 +49,10 @@ class DeliveryTransport
         $decode=static fn($str)=>base64_decode(strtr($str,'-_','+/'),true);
         $header=json_decode($decode($h),true,8,JSON_THROW_ON_ERROR);
         $data=json_decode($decode($p),true,12,JSON_THROW_ON_ERROR);
-        $key=openssl_pkey_get_public($binding['issuer_keys'][$header['kid']]??'');
-        Package::check($key && openssl_pkey_get_details($key)['type']===OPENSSL_KEYTYPE_RSA && $header['alg']==='RS256'
+        Package::check(is_array($header) && is_array($data) && is_string($header['kid']??null)
+            && isset($binding['issuer_keys'][$header['kid']]) && ($header['alg']??null)==='RS256');
+        $key=openssl_pkey_get_public($binding['issuer_keys'][$header['kid']]);
+        Package::check($key && openssl_pkey_get_details($key)['type']===OPENSSL_KEYTYPE_RSA && openssl_pkey_get_details($key)['bits']>=2048
             && openssl_verify("$h.$p",$decode($s),$key,OPENSSL_ALGO_SHA256)===1);
         foreach ($claims+['iss'=>$binding['issuer']] as $field=>$value) Package::check(($data[$field]??null)===$value);
         foreach (['jti','sub'] as $field) Package::check((bool)preg_match('/^[a-zA-Z0-9._:-]{8,190}$/D',$data[$field]));

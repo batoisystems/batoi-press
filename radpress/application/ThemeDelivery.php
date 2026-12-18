@@ -43,15 +43,30 @@ final class ThemeDelivery
             && $binding['base_url']===HealthIdentity::base($config->site()));
         foreach (['workspace_uid','application_uid','profile_uid','site_uid','environment'] as $key) Package::check($binding[$key]===$state['scope'][$key]);
         if (str_starts_with($state['actor'],'owner:')) Package::check($state['actor']==='owner:'.$user['username']);
+        // Asset requests never invoke a theme or fall through to its PHP 404 layout.
+        if (str_starts_with($path,'/theme-assets/') || str_starts_with($path,'/assets/images/')) {
+            $prefix='/theme-assets/'.$state['slug'].'/';
+            Package::check(preg_match('~^/[a-zA-Z0-9_./-]+$~D',$path) && !str_contains($path,'..'));
+            $key=str_starts_with($path,$prefix)
+                ? 'theme/'.$state['slug'].'/assets/'.substr($path,strlen($prefix))
+                : 'content'.$path;
+            Package::check(isset($state['after'][$key]) && hash_equals($state['seal'],$delivery->seal($state['after'])));
+            Package::key($binding['trust'],$state['scope']['source'],$state['manifest']['kid']);
+            $file=$delivery->root.'/'.$id.'/site/radpress/'.$key;
+            Package::check(is_file($file) && hash_file('sha256',$file)===$state['after'][$key]);
+            return \Batoi\Press\Core\AssetResponse::make($file,$request,$config->site());
+        }
         Package::verify($delivery->root.'/'.$id.'/package.zip',$state['scope'],$binding['trust'],$binding['base_url'],$config->update()['current_version']);
         $site=Config::load($delivery->root.'/'.$id.'/site');
         Package::check($delivery->seal(DeliverySite::inventory($site->paths()))===$state['seal']);
-        if (!in_array($path,$state['routes'],true)) {
-            Package::check((str_starts_with($path,'/theme-assets/'.$state['slug'].'/') || str_starts_with($path,'/assets/images/'))
-                && preg_match('~^/[a-zA-Z0-9_./-]+$~D',$path) && !str_contains($path,'..'));
-            return DeliverySite::render($site,$path);
+        $query=[];
+        if (preg_match('~^(/(?:blog|journal))/filter/([a-f0-9]{2,512})$~D',$path,$filter)) {
+            $path=$filter[1];
+            parse_str((string)hex2bin($filter[2]),$query);
+            Package::check(!array_diff_key($query,['category'=>true,'page'=>true]) && !array_filter($query,'is_array'));
         }
-        $response=DeliverySite::render($site,$path);
+        Package::check(in_array($path,$state['routes'],true));
+        $response=DeliverySite::render($site,$path,$query);
         $base=rtrim($config->site()['base_url'],'/');
         $mount=(string)parse_url($base,PHP_URL_PATH);
         $html=preg_replace_callback('~\b(href|src)="([^"]*)"~',static function($m) use ($mount,$base,$id,$state) {
@@ -61,8 +76,11 @@ final class ThemeDelivery
             elseif (str_starts_with($url,$mount.'/')) $url=substr($url,strlen($mount));
             else return $m[0];
             [$url,$fragment]=array_pad(explode('#',$url,2),2,'');
-            $path=explode('?',$url,2)[0];
+            [$path,$search]=array_pad(explode('?',$url,2),2,'');
             if (!in_array($path,$state['routes'],true) && !preg_match('~^/(theme-assets|assets/images)/~',$path)) return $m[0];
+            if ($search!=='' && in_array($path,['/journal','/blog'],true)) {
+                $path.='/filter/'.bin2hex(html_entity_decode($search,ENT_QUOTES|ENT_HTML5,'UTF-8'));
+            }
             return $m[1].'="'.$mount.'/theme-preview/'.$id.$path.($fragment!==''?'#'.$fragment:'').'"';
         },$response->content());
         return new \Batoi\Press\Core\Response($html,$response->status(),$response->headers(),$response->inlineScriptHashes());
@@ -235,8 +253,10 @@ final class ThemeDelivery
         $scope=[];
         foreach (['workspace_uid','application_uid','profile_uid','site_uid','environment','source','source_uid','artifact_digest'] as $field) $scope[$field]=$r[$field];
         Package::check(!$state || ($state['scope']===$scope && $state['actor']===$actor),'conflict');
-        $revision=$this->revision();
-        Package::check(hash_equals($revision,$r['expected_revision']) && (!$state || $state['revision']===$revision),'revision_changed');
+        $current=DeliverySite::inventory($this->paths);
+        $revision=hash('sha256',Package::json($current));
+        Package::check(hash_equals($revision,$r['expected_revision'])
+            && (!$state || $stage==='rollback' || $state['revision']===$revision),'revision_changed');
         foreach (['theme_revision'=>'installed','restore_theme_revision'=>'previous','backup_digest'=>'backup'] as $key=>$field) {
             Package::check($r[$key]===($state[$field]??''),'conflict');
         }
@@ -247,7 +267,7 @@ final class ThemeDelivery
         if ($stage!=='rollback') Package::check(isset($this->capabilities()['theme.package']));
         if ($stage==='preflight' || $stage==='install') {
             $package=Package::verify($archive,$r,$this->trust,$base,$this->config->update()['current_version']);
-            $before=DeliverySite::inventory($this->paths);
+            $before=$current;
             $review=$service->review($package,$before);
             Package::check($review['report']['backup_available'],'backup_failed');
             if ($stage==='preflight') {
@@ -289,16 +309,38 @@ final class ThemeDelivery
                 $result=['private'=>true,'installed_theme_revision'=>$state['installed'],'preview_url'=>"$base/theme-preview/$id$entry"];
             } else {
                 $forward=$stage==='activation';
+                $expected=$state['after'];
+                if (!$forward) {
+                    // A newly reviewed public revision may contain unrelated work. Only undo
+                    // delivery-owned files that still match their activated hashes.
+                    $expected=$current;
+                    foreach (array_diff_assoc($state['after'],$state['before']) as $key=>$digest) {
+                        Package::check(($current[$key]??null)===$digest,'conflict');
+                        if (isset($state['before'][$key])) $expected[$key]=$state['before'][$key];
+                        else unset($expected[$key]);
+                    }
+                    ksort($expected);
+                }
+                // Validate every reversal source before the journal can trigger recovery.
+                foreach (array_diff_assoc($state['after'],$state['before']) as $key=>$digest) {
+                    if (isset($state['before'][$key])) {
+                        $file="$dir/backup/$key";
+                        Package::check(is_file($file) && hash_file('sha256',$file)===$state['before'][$key],'backup_failed');
+                    }
+                }
                 $this->files->writeJson($this->root.'/pending.json',compact('id','stage'));
                 $this->restore($dir,$state,$forward);
                 $live=Config::load($this->paths->root());
-                $expected=$forward?$state['after']:$state['before'];
                 Package::check(DeliverySite::inventory($this->paths)===$expected,'conflict');
                 Package::check((new ThemeManager($this->paths))->validate($live->site()['theme']??'default')['ok']);
                 if ($forward) {
                     Package::check(DeliverySite::evidence($live,$state['routes'],$fresh?$live:null)===$state['proof'],'conflict');
                     $result=['active_theme_revision'=>$state['installed'],'preview_matched'=>true];
                 } else {
+                    $home=\Batoi\Press\Core\Router::homepageSlug($live->site());
+                    if (isset($expected['content/pages/'.$home.'/meta.json'])) {
+                        Package::check(DeliverySite::render($live,'/')->status()===200,'conflict');
+                    }
                     $result=['active_theme_revision'=>$state['previous'],'restored_backup_digest'=>$state['backup']];
                 }
                 $result['public_verified']=true;

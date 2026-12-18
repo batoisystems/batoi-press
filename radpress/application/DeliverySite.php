@@ -206,7 +206,7 @@ final class DeliverySite
         return $routes ? array_values(array_unique(array_diff($routes,['/'.$home]))) : ['/blog'];
     }
 
-    public static function render(Config $config,string $path): Response
+    public static function render(Config $config,string $path,array $query=[]): Response
     {
         $paths=$config->paths();
         $html=new HtmlContent($paths,$config->site());
@@ -217,7 +217,7 @@ final class DeliverySite
         $level=ob_get_level();
         try {
             $_SERVER=['SCRIPT_NAME'=>rtrim($base,'/').'/index.php','REQUEST_URI'=>rtrim($base,'/').$path,'REQUEST_METHOD'=>'GET','HTTPS'=>'on','HTTP_HOST'=>parse_url($config->site()['base_url'],PHP_URL_HOST)];
-            return $router->dispatch(new Request('GET',$path,[],[],$_SERVER));
+            return $router->dispatch(new Request('GET',$path,$query,[],$_SERVER));
         } finally {
             while (ob_get_level()>$level) ob_end_clean();
             $_SERVER=$original;

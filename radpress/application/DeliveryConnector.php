@@ -70,7 +70,10 @@ final class DeliveryConnector
             && in_array($r['source'],['exchange','generated'],true) && $r['installation_mode']==='inactive');
         foreach (['artifact_digest','request_digest','expected_revision'] as $field) Package::check((bool)preg_match('/^[0-9a-f]{64}$/D',$r[$field]));
         $early=in_array($stage,['preflight','install'],true);
-        foreach (['theme_revision','restore_theme_revision','backup_digest'] as $field) Package::check(($r[$field]==='')===$early);
+        foreach (['theme_revision','restore_theme_revision','backup_digest'] as $field) {
+            $pattern=$field==='backup_digest'?'~^[a-f0-9]{64}$~D':'~^[a-zA-Z0-9_.:@/-]{1,190}$~D';
+            Package::check($early?$r[$field]==='':preg_match($pattern,$r[$field])===1);
+        }
         if ($stage==='preflight') Package::check(json_decode($r['content_choice'],true)===['mode'=>'inspect']);
         else ThemeDelivery::choice($r['content_choice']);
     }
@@ -129,7 +132,8 @@ final class DeliveryConnector
     {
         $b=$this->binding;
         $caps=$this->service->capabilities();
-        $ready=($b['certified']??false)===true && !empty($b['issuer_keys']) && !empty($b['issuer']) && !empty($b['token_url'])
+        $ready=isset($caps['theme.package']) && ($b['operations']['site.verify']??'')==='read'
+            && ($b['certified']??false)===true && !empty($b['issuer_keys']) && !empty($b['issuer']) && !empty($b['token_url'])
             && !empty($b['client_secret']) && !empty($b['callback_secret']);
         foreach (ThemeDelivery::STAGES as $stage=>$authority) $ready=$ready && ($b['operations']['theme.package.'.$stage]??'')===$authority;
         if ($ready) {
@@ -139,7 +143,7 @@ final class DeliveryConnector
                     && preg_match('~^https://[A-Za-z0-9.-]+(?::\d+)?/[A-Za-z0-9/_-]+$~D',$b['token_url'])
                     && array_filter($b['issuer_keys'],static function($pem) {
                         $key=openssl_pkey_get_public($pem);
-                        return $key && openssl_pkey_get_details($key)['type']===OPENSSL_KEYTYPE_RSA;
+                        return $key && openssl_pkey_get_details($key)['type']===OPENSSL_KEYTYPE_RSA && openssl_pkey_get_details($key)['bits']>=2048;
                     });
             } catch (Throwable) { $ready=false; }
         }

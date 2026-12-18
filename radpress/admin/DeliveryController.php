@@ -56,10 +56,13 @@ final class DeliveryController
             $report=$s['review']['report'];
             $stage=$s['stage'];
             $owner=$s['actor']===$actor;
-            $next=$owner?(self::NEXT[$stage]??null):($stage==='preflight'?'preflight':null);
+            $next=$owner?(self::NEXT[$stage]??null):($stage==='preflight' && str_starts_with($s['actor'],'studio:')?'preflight':null);
             $e=static fn($text)=>htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
             $status=['preflight'=>'Ready to review','install'=>'Installed inactive','preview'=>'Preview available','activation'=>'Activated','rollback'=>'Restored'];
+            $revision=$s['revision'];
+            if ($next==='rollback') $revision=$service->revision();
             $html.='<details><summary>'.$e($s['slug']).' · '.$status[$stage].' · '.($owner?'Admin':'Studio').' · '.$e(substr($id,0,12)).'</summary>';
+            if ($revision!==$s['revision']) $html.='<p>Content changed since activation. Rollback keeps unrelated changes and stops if a file it would restore has been edited.</p>';
             if (isset($s['backup'])) $html.='<p>Backup of '.$e($s['previous']).' · '.$e(substr($s['backup'],0,12)).'</p>';
             foreach (['conflicts'=>'Keep existing','mappings'=>'Media destinations','dependencies'=>'Dependencies','changes'=>'Changes'] as $field=>$label) {
                 if ($report[$field]) $html.='<p><strong>'.$label.'</strong> '.$e(implode(', ',$report[$field])).'</p>';
@@ -68,7 +71,7 @@ final class DeliveryController
             if ($stage==='activation') $html.=AdminLayout::buttonLink('Manage content','/admin/collections','database',true);
             if ($next) {
                 $html.='<form class="bp-form" method="post" action="/admin/themes/delivery">'.$this->csrf->field();
-                foreach (['delivery'=>$id,'step'=>$next,'revision'=>$s['revision']] as $name=>$value) $html.='<input type="hidden" name="'.$name.'" value="'.$e($value).'">';
+                foreach (['delivery'=>$id,'step'=>$next,'revision'=>$revision] as $name=>$value) $html.='<input type="hidden" name="'.$name.'" value="'.$e($value).'">';
                 if ($next==='install') {
                     $html.='<label>Content<select name="mode"><option value="theme">Theme only or selected examples</option>';
                     if ($report['site_state']!=='populated') $html.='<option value="sample">All sample content</option>';
@@ -105,7 +108,7 @@ final class DeliveryController
                 ($state['actor']===$actor && (self::NEXT[$state['stage']]??null)===$step)));
             $choice=$state['choice']??'{"mode":"inspect"}';
             if ($step==='install') {
-                $options=['mode'=>$post['mode'],'examples'=>$post['examples']??[]];
+                $options=['mode'=>$post['mode'],'examples'=>$post['mode']==='sample'?[]:($post['examples']??[])];
                 foreach (['branding','menus','homepage'] as $flag) $options[$flag]=($post[$flag]??'')==='yes';
                 $choice=Package::json($options);
             }

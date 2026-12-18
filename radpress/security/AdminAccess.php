@@ -15,7 +15,7 @@ final class AdminAccess
         if ($path === '/admin/comments') return in_array($role, ['owner', 'admin', 'editor'], true);
         if ($path === '/admin/social-publishing/publish') return in_array($role, ['owner', 'admin'], true);
         if ($path === '/admin/editor-recovery' || str_starts_with($path,'/admin/editor-recovery/')) return in_array($role,['owner','admin','editor','author'],true);
-        if ($path === '/admin/themes/uif-kit') return $role === 'owner';
+        if (in_array($path, ['/admin/themes/uif-kit','/admin/themes/delivery'],true)) return $role === 'owner';
         if (str_starts_with($path, '/admin/themes/deployments/')) return $role === 'owner';
         if ($path === '/admin/commerce' || str_starts_with($path, '/admin/commerce/')) return $role === 'owner';
         if ($path === '/admin/orders' || str_starts_with($path, '/admin/orders/')) return in_array($role, ['owner','admin'], true);
