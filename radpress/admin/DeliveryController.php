@@ -37,13 +37,23 @@ final class DeliveryController
 
     public function panel(): string
     {
+        $setup='';
         try {
             $actor=$this->actor();
+            new DeliveryConnector($this->config);
+            $notice=$this->csrf->session()->pull('exchange_connected');
+            if ($notice===true) $setup='<p class="bp-notice" role="status">Exchange settings saved. Verify Site Connection in Press Studio.</p>';
+            $setup.='<details><summary>Connect Exchange downloads</summary><form method="post" action="/admin/themes/delivery" enctype="multipart/form-data" class="bp-form">'
+                .'<p>In Press Studio, open Themes and choose Browse Exchange. Download the signed settings for this site and environment. Import the file within 30 minutes.</p>'
+                .$this->csrf->field().'<input type="hidden" name="step" value="exchange_connection">'
+                .'<label>Signed settings from Press Studio<input type="file" name="settings" accept=".json" required></label>'
+                .'<label><input type="checkbox" name="confirm" value="yes" required> Replace the download settings for this site</label>'
+                .AdminLayout::submitButton('Import settings','check').'</form></details>';
             $service=$this->service();
         } catch (\Throwable) {
-            return AdminLayout::section('Theme delivery','<p>Connect and verify this site in Press Studio to receive signed themes.</p>');
+            return AdminLayout::section('Theme delivery','<p>Connect and verify this site in Press Studio to receive signed themes.</p>'.$setup);
         }
-        $html='<p>Connection configured. Choose a checked package below or continue in Studio.</p>';
+        $html='<p>Connection configured. Choose a checked package below or continue in Studio.</p>'.$setup;
         foreach (glob($service->root.'/jobs/*.json') as $job) {
             $j=(new FileStore())->readJson($job);
             if (!isset($j['sent'])) $html.='<p>Waiting for processing or delivery confirmation. Check the scheduled worker if this persists.</p>';
@@ -99,6 +109,15 @@ final class DeliveryController
             || !is_string($post['csrf_token']??null) || !$this->csrf->validate($post['csrf_token'])) return Response::html('Access denied.',403);
         try {
             $actor=$this->actor();
+            if (($post['step']??'')==='exchange_connection') {
+                $file=$_FILES['settings']??[];
+                Package::check(($file['error']??null)===UPLOAD_ERR_OK && is_uploaded_file($file['tmp_name']));
+                $raw=file_get_contents($file['tmp_name'],false,null,0,8193);
+                if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+                \Batoi\Press\Application\ExchangeConnection::import($this->config,$raw);
+                $this->csrf->session()->set('exchange_connected',true);
+                return Response::redirect('/admin/themes');
+            }
             $service=$this->service();
             $id=ThemeDelivery::id($post['delivery']);
             $state=$service->record($id);
@@ -121,7 +140,9 @@ final class DeliveryController
             $service->execute($r,$actor,$service->root.'/'.$id.'/package.zip');
             return Response::redirect('/admin/themes');
         } catch (\Throwable $e) {
-            $message=match($e->getMessage()) {
+            $message=($post['step']??'')==='exchange_connection'
+                ? 'Check the site and finish any pending deliveries. Download fresh signed settings in Press Studio and try again.'
+                : match($e->getMessage()) {
                 'revision_changed'=>'Site content changed. Run a new review in Studio.',
                 'backup_failed'=>'Check private backup storage and available disk space before retrying.',
                 'conflict'=>'Keep conflicting content and check the selected homepage and navigation.',
