@@ -6,6 +6,7 @@ use Batoi\Press\Application\{DeliveryConnector as Connector,DeliveryTransport,Th
 use Batoi\Press\Core\{Request,App,ThemeInstaller};
 use Batoi\Press\Security\SecretStore;
 use BuildPressPackageDelivery as Platform;
+if (PHP_SAPI!=='cli') exit(1);
 ob_start();
 chdir(dirname(__DIR__,2));
 require 'radpress/autoload.php';
@@ -67,14 +68,14 @@ $other=sodium_crypto_sign_publickey(sodium_crypto_sign_keypair());
 $trust[$source==='exchange'?'generated':'exchange']['other']=['active'=>true,'public_key'=>base64_encode($other),'sha256'=>hash('sha256',$other),'alg'=>'Ed25519','publisher_uid'=>P::PUBLISHER];
 $inactive=$trust;
 $inactive[$source]['test']['active']=false;
-rejected(fn()=>P::verify("$r/a.zip",$req,$inactive,$c->site()['base_url'],'4.15.0'));
-$package=P::verify("$r/a.zip",$req,$trust,$c->site()['base_url'],'4.15.0');
+rejected(fn()=>P::verify("$r/a.zip",$req,$inactive,$c->site()['base_url'],$c->update()['current_version']));
+$package=P::verify("$r/a.zip",$req,$trust,$c->site()['base_url'],$c->update()['current_version']);
 $z=new ZipArchive;
 copy("$r/a.zip","$r/tampered.zip");
 $z->open("$r/tampered.zip");
 $z->addFromString('starter.json','{}');
 $z->close();
-rejected(fn()=>P::verify("$r/tampered.zip",['artifact_digest'=>hash_file('sha256',"$r/tampered.zip")]+$req,$trust,$c->site()['base_url'],'4.15.0'));
+rejected(fn()=>P::verify("$r/tampered.zip",['artifact_digest'=>hash_file('sha256',"$r/tampered.zip")]+$req,$trust,$c->site()['base_url'],$c->update()['current_version']));
 $secret=bin2hex(random_bytes(32));
 $credential=bin2hex(random_bytes(32));
 $store=new SecretStore($c->paths());
@@ -115,6 +116,15 @@ $transport->bytes=$bytes;
 $connector=new Connector($c,$transport);
 $service=new Service($c,$trust);
 $initial=$service->revision();
+$second=sys_get_temp_dir().'/td-control-'.bin2hex(random_bytes(6));
+mkdir($second,0700);
+$f->writeJson("$second/radpress/config/paths.json",$f->readJson("$r/radpress/config/paths.json"));
+$f->writeJson("$second/radpress/config/site.json",$c->site());
+$independent=Config::load($second);
+(new HealthIdentity($independent->paths()))->initialize();
+$f->writeJson($independent->paths()->dataPath('security/theme-connector.json'),$binding);
+rejected(fn()=>new Connector($independent));
+$control=S::inventory($independent->paths());
 $profile=['a_press_instance_url'=>$binding['base_url'],'a_environment'=>'sandbox','a_press_site_uid'=>'site','a_integration_binding_uid'=>'binding','a_environment_id'=>1,
  'a_remote_revision'=>$initial,'a_callback_endpoint_uid'=>'test','a_health_status'=>'healthy','a_lifecycle_status'=>'ready','a_public_identity_status'=>'verified'];
 $delivery=['uid'=>'sample','a_target_hash'=>Platform::target($profile),'a_source_kind'=>$source,'a_source_uid'=>'rev','a_artifact_digest'=>$req['artifact_digest'],
@@ -132,6 +142,24 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
     foreach (['workspace_uid','site_uid','extra'] as $field) rejected(fn()=>$connector->accept($make([$field=>'wrong'])));
     rejected(fn()=>$connector->accept($make([],str_repeat('a',40))));
     if ($stage==='activation') {
+        if ($scenario==='root' && function_exists('pcntl_fork') && function_exists('posix_kill')) {
+            $pid=pcntl_fork();
+            P::check($pid>=0);
+            if ($pid===0) {
+                $writes=0;
+                $crash=new Service($c,$trust,static function() use (&$writes) {
+                    if (++$writes===4) posix_kill(getmypid(),SIGKILL);
+                });
+                $crash->execute($data,'studio:client');
+                exit(2);
+            }
+            pcntl_waitpid($pid,$status);
+            P::check(pcntl_wifsignaled($status) && pcntl_wtermsig($status)===SIGKILL && is_file($service->root.'/pending.json'));
+            P::check((new App($r))->handle(new Request('GET','/',[],[],[]))->status()===503);
+            $service->locked(static fn()=>null);
+            P::check($service->revision()===$initial);
+            echo "Worker termination recovered after four writes\n";
+        }
         $failure=new Service($c,$trust,static fn()=>throw new RuntimeException('interrupted'));
         try { $failure->execute($data,'studio:client'); throw new RuntimeException('Expected interruption'); }
         catch (Throwable $e) { if ($e->getMessage()!=='interrupted') throw $e; }
@@ -184,6 +212,7 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
                 $post['revision']=$service->revision();
                 $post+=['mode'=>'sample','homepage'=>'yes','branding'=>'yes','menus'=>'yes'];
                 P::check($admin->submit($submit($post))->status()===302,'Admin '.$operation);
+                P::check(session_status()!==PHP_SESSION_ACTIVE,"Session lock retained");
             }
             P::check($service->revision()===$initial);
             echo "Owner Admin lifecycle restored. Editor denied.\n";
@@ -198,6 +227,14 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
         $_COOKIE['batoi_press_session']=session_id();
         $preview=(new App($r))->handle(new Request('GET','/theme-preview/sample'.($scenario==='theme'?'/blog':''),[],[],[]));
         P::check($preview->status()===200 && str_contains($preview->content(),$mount.'/theme-preview/sample/theme-assets/') && str_contains($preview->headers()['Cache-Control'],'no-store'),'private preview');
+        $asset='/theme-preview/sample/theme-assets/'.$package['theme']['slug'].'/css/theme.css';
+        P::check((new App($r))->handle(new Request('GET',$asset,[],[],[]))->status()===200);
+        P::check((new App($r))->handle(new Request('GET',$asset,['token'=>'bad'],[],[]))->status()===404);
+        if ($source==='exchange' && !$only) {
+            $archive=(new App($r))->handle(new Request('GET','/theme-preview/sample/journal',[],[],[]));
+            P::check(preg_match('~/theme-preview/sample/journal/filter/[a-f0-9]+~',$archive->content(),$links)===1,'category link');
+            P::check((new App($r))->handle(new Request('GET',$links[0],[],[],[]))->status()===200,'category page');
+        }
         unset($_COOKIE['batoi_press_session']);
     }
     if ($stage==='activation') {
@@ -232,11 +269,23 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
             $doc=$repo->archive('estate-gallery',$doc['revision'],$id,true);
             $repo->publish('estate-gallery',$doc['revision']);
             P::check(!str_contains(S::render($live,'/media')->content(),'Edited gallery sample'));
-            rejected(fn()=>$service->execute(['operation'=>'theme.package.rollback','theme_revision'=>$event['active_theme_revision']]+$data,'studio:client'));
+            $attempt=['operation'=>'theme.package.rollback','expected_revision'=>$service->revision()]+$data;
+            try { $service->execute($attempt,'studio:client'); throw new RuntimeException('Edited record replaced'); }
+            catch (RuntimeException $error) { P::check($error->getMessage()==='conflict'); }
+            P::check($f->read($gallery)!==$original && !is_file($service->root.'/pending.json'));
             $f->write($gallery,$original);
             echo "Native content, menu selection, gallery edit, reorder, publish and hide verified\n";
         }
         foreach ($files as $file=>$value) if (str_starts_with($file,'theme/')) P::check(hash_file('sha256',$c->paths()->themePath($package['theme']['slug'].'/'.substr($file,6)))===hash('sha256',$value));
+        if ($scenario==='populated') {
+            $f->write($path->contentPath('assets/images/after.txt'),'later upload');
+            $profile['a_remote_revision']=$delivery['a_expected_revision']=$service->revision();
+        }
+    } elseif ($scenario==='populated' && $stage==='rollback') {
+        P::check($f->read($c->paths()->contentPath('assets/images/after.txt'))==='later upload');
+        P::check($f->read($c->paths()->contentPath('assets/images/real-estate-1-2-0/hero.webp'))==='customer file');
+        echo "Independent later upload and existing collision preserved\n";
     } else P::check($initial===$service->revision());
+    P::check(S::inventory($independent->paths())===$control);
     echo "$stage ".$delivery['a_delivery_status']."\n";
 }

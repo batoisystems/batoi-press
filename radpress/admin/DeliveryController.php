@@ -115,6 +115,9 @@ final class DeliveryController
             $r=$state['scope']+['operation'=>'theme.package.'.$step,'delivery_uid'=>$review?'admin-'.bin2hex(random_bytes(12)):$id,
                 'expected_revision'=>$post['revision'],'theme_revision'=>$state['installed']??'','restore_theme_revision'=>$state['previous']??'',
                 'backup_digest'=>$state['backup']??'','content_choice'=>$choice];
+            // Readers can hold a shared site lock while waiting for this owner's session.
+            // Release the session before waiting for the exclusive delivery lock.
+            if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
             $service->execute($r,$actor,$service->root.'/'.$id.'/package.zip');
             return Response::redirect('/admin/themes');
         } catch (\Throwable $e) {
