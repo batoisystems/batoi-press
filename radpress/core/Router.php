@@ -62,6 +62,9 @@ final class Router
 
     public function dispatch(Request $request): Response
     {
+        if ($request->path === \Batoi\Press\Application\PressDeliveryHistory::PATH) {
+            return (new \Batoi\Press\Application\PressDeliveryHistory($this->config))->handle($request);
+        }
         if ($request->path === '/commerce' || str_starts_with($request->path, '/commerce/')) {
             return (new \Batoi\Press\Commerce\StorefrontController($this->config, $this->theme))->handle($request);
         }

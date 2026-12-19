@@ -104,6 +104,7 @@ final class PressConnect
             $scope['artifact_digest']=$doc['digest'];
             $id='connect-'.substr($pending['state'],0,32);
             $binding=$scope+['active'=>true,'installation_id'=>$scope['site_uid'],'base_url'=>$pending['base'],'trust'=>$doc['trust'],'studio'=>$pending['studio']];
+            if (($doc['events']??0)===1) $binding['receipt']=(new PressDeliveryHistory($this->config))->prepare($pending,$doc['digest']);
             $service=new ThemeDelivery($this->config,$binding['trust']);
             $service->execute($scope+['delivery_uid'=>$id,'operation'=>'theme.package.preflight',
                 'expected_revision'=>$service->revision(),'content_choice'=>'{"mode":"inspect"}',

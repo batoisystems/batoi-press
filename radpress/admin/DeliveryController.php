@@ -102,6 +102,9 @@ final class DeliveryController
         if ($stage==='activation') $html.=AdminLayout::buttonLink('Manage content','/admin/collections','database',true);
         if ($local) {
             $html.='<p>Site <strong>'.$e($s['connect']['base_url']).'</strong> · '.$e($s['scope']['environment']).'</p>';
+            foreach (['activation'=>'Activated','rollback'=>'Rolled back'] as $event=>$label) {
+                if (isset($s['events'][$event])) $html.='<p>'.$label.' '.gmdate('Y-m-d H:i:s',$s['events'][$event]).' UTC</p>';
+            }
             if ($stage==='preflight') $html.='<p>Choose what to include. Press will create a backup and a private preview before you publish.</p>';
             if ($stage==='preview') $html.='<p>Only you can see this preview. Activation changes the public site.</p>';
             $html.=AdminLayout::buttonLink('Return to Press Studio',$s['connect']['studio'].'?publishing_view=themes&environment='.$s['scope']['environment'],'back',true);
@@ -238,6 +241,9 @@ final class DeliveryController
             if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
             $service->execute($r,$actor,$service->root.'/'.$id.'/package.zip');
             if ($local) {
+                if (in_array($step,['activation','rollback'],true)) {
+                    (new \Batoi\Press\Application\PressDeliveryHistory($this->config))->notify($service,$id);
+                }
                 if ($step==='install') {
                     $installed=$service->record($id);
                     $service->execute($state['scope']+['operation'=>'theme.package.preview','delivery_uid'=>$id,

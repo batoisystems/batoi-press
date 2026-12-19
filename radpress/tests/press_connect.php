@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 
-use Batoi\Press\Application\{PressConnect,HealthIdentity,DeliverySite};
-use Batoi\Press\Core\{Config,FileStore};
+use Batoi\Press\Application\{PressConnect,PressDeliveryHistory,HealthIdentity,DeliverySite};
+use Batoi\Press\Core\{AuditLog,Config,FileStore,Request};
 
 if (PHP_SAPI!=='cli') exit(1);
 require dirname(__DIR__).'/autoload.php';
@@ -21,6 +21,7 @@ function denyConnect(callable $fn): void
 $root=sys_get_temp_dir().'/press-connect-'.bin2hex(random_bytes(6));
 $files=new FileStore();
 mkdir($root.'/radpress/data',0700,true);
+mkdir($root.'/public_html',0700);
 foreach (['paths','routes','security','update'] as $name) {
     $files->write("$root/radpress/config/$name.json",$files->read(dirname(__DIR__)."/config/$name.json"));
 }
@@ -63,3 +64,34 @@ expectConnect(DeliverySite::rollbackRevision(['content/pages/about/meta.json'=>$
 expectConnect(DeliverySite::rollbackRevision([$original=>hash('sha256','edited')]+$withCopy,$site)!==$rev);
 expectConnect(DeliverySite::rollbackRevision($withCopy,[])!==DeliverySite::rollbackRevision($site,[]));
 echo "Press Connect passed for mounted HTTPS sites, both sources, owner, state, expiry and identity checks.\n";
+
+$history=new PressDeliveryHistory($config);
+foreach (['exchange','generated'] as $kind) {
+    $pending=$bridge->begin(str_replace('.exchange.',".$kind.",$selection),'owner');
+    $id='connect-'.substr($pending['state'],0,32);
+    $scope=$pending['scope']+['artifact_digest'=>$hash];
+    $key=$history->prepare($pending,$hash);
+    $record=['scope'=>$scope,'stage'=>'activation','actor'=>'owner:owner','connect'=>$scope+['base_url'=>$pending['base'],'receipt'=>$key]];
+    $audit=new AuditLog($config->paths(),$files);
+    $audit->record('owner:owner','theme.package.activation',$id,'','failed');
+    $audit->record('owner:other','theme.package.activation',$id);
+    expectConnect(!$history->timeline($id,$record));
+    $audit->record('owner:owner','theme.package.activation',$id);
+    $times=$history->timeline($id,$record);
+    expectConnect(isset($times['activation']) && !isset($times['rollback']));
+    $record['events']=['activation'=>time()-12,'rollback'=>time()-2];
+    $record['stage']='rollback';
+    $event=$history->receipt($record);
+    $seed=hash_hmac('sha256','press-events-v1|'.$key,$pending['verifier'],true);
+    expectConnect(sodium_crypto_sign_verify_detached(base64_decode($event['signature']),
+        "press-events-v1|$key|{$event['at']}|{$event['back']}",sodium_crypto_sign_publickey(sodium_crypto_sign_seed_keypair($seed))));
+    $files->writeJson($config->paths()->dataPath("integrations/theme-delivery/$id/record.json"),$record);
+    $historyScope=hash('sha256',implode('|',[$pending['base'],$uid,$uid,$uid,'sandbox']));
+    $entries=$history->history($historyScope);
+    expectConnect(count($entries)===1 && $entries[0]['at']===$record['events']['activation'] && $entries[0]['back']===$record['events']['rollback']);
+    expectConnect(!$history->history(str_repeat('f',64)));
+    (new HealthIdentity($config->paths()))->initialize(true);
+    expectConnect(!$history->history($historyScope));
+}
+expectConnect($history->handle(new Request('GET',PressDeliveryHistory::PATH,[],[],[]))->status()===403);
+echo "Event signing, scoped historical timestamps and rejected requests passed.\n";

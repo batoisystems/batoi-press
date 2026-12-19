@@ -379,6 +379,9 @@ final class ThemeDelivery
         if (in_array($stage,['install','preview','activation'],true)) $result+=['uif_verified'=>true,'content_verified'=>true,'uif_runtime'=>'4.2.0'];
         $revision=$this->revision();
         $result+=['remote_revision'=>$revision,'evidence_digest'=>hash('sha256',Package::json([$revision,$result,$state['proof']??[]]))];
+        if (isset($state['connect']) && in_array($stage,['activation','rollback'],true)) {
+            $state['events'][$stage]=time();
+        }
         $this->files->writeJson("$dir/record.json",array_replace($state,compact('stage','revision','fingerprint','result')));
         if (is_file($this->root.'/pending.json')) unlink($this->root.'/pending.json');
         return $result;
