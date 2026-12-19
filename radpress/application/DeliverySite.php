@@ -70,6 +70,7 @@ final class DeliverySite
         $site_state=!$content?'empty':($content===Package::pins()['seed']?'standard':'populated');
         $paths=$this->config->paths();
         Package::check(!file_exists($paths->themePath($slug)) && !is_link($paths->themePath($slug)),'conflict');
+        $archive=Package::EXCHANGE_THEMES[$slug]['archive']??'journal';
         $targets=$missing=$conflicts=$mappings=[];
         foreach (['pages','posts'] as $type) foreach ($starter[$type] as $item) {
             $id=$item['slug'];
@@ -77,8 +78,8 @@ final class DeliverySite
                 && !isset($targets["$type:$id"]) && is_array($item['metadata']) && trim($item['title'])!=='');
             if ($type==='pages') {
                 Package::check(isset($package['theme']['page_templates'][$item['template']]) && $item['body']===''
-                    && !Router::shadowsPage('/'.$id,['journal','blog']) && !file_exists($paths->publicPath($id)));
-            } else Package::check($item['type']==='journal' && !file_exists($paths->contentPath('pages/journal')));
+                    && !Router::shadowsPage('/'.$id,[$archive,'blog']) && !file_exists($paths->publicPath($id)));
+            } else Package::check($item['type']===$archive && !file_exists($paths->contentPath('pages/'.$archive)));
             $targets["$type:$id"]="$type/$id/meta.json";
         }
         Package::check(isset($targets['pages:'.$starter['homepage']]));
@@ -165,7 +166,7 @@ final class DeliverySite
             if (in_array($type.':'.$item['slug'],$selected,true)) $needed[]=$item;
         }
         foreach ($data['collections'] as $id=>$definition) {
-            if (in_array($id,['estate-brand','design-brand'],true)?$choice['branding']:in_array("collections:$id",$selected,true)) $needed[]=$definition;
+            if (in_array("collections:$id",Package::BRAND_COLLECTIONS,true)?$choice['branding']:in_array("collections:$id",$selected,true)) $needed[]=$definition;
         }
         if ($choice['menus']) $needed[]=$data['menus'];
         $references=Package::json($needed);
@@ -180,7 +181,7 @@ final class DeliverySite
         }
         $repo=new CollectionRepository($stage);
         foreach ($data['collections'] as $id=>$definition) {
-            $brand=in_array($id,['design-brand','estate-brand'],true);
+            $brand=in_array("collections:$id",Package::BRAND_COLLECTIONS,true);
             if ($brand ? !$choice['branding'] : !in_array("collections:$id",$selected,true)) continue;
             Package::check(in_array("collections:$id",$report['missing'],true),'conflict');
             $draft=$repo->saveSchema($id,'',$definition['title'],$definition['fields'],true);
@@ -203,7 +204,7 @@ final class DeliverySite
                 $routes[]='/'.$id;
             } else {
                 $posts->save($input+['post_type'=>$item['type']],$actor);
-                $routes[]='/journal';
+                $routes[]='/'.$item['type'];
                 $routes[]=$posts->publicPath($id);
             }
         }
@@ -231,13 +232,18 @@ final class DeliverySite
         $files=new FileStore();
         $router=new Router(new Theme($paths,$config->site()),new PageRepository($paths,$files,$html),new PostRepository($paths,$files,$html),$config);
         $original=$_SERVER;
+        $originalQuery=$_GET;
         $base=(string)parse_url($config->site()['base_url'],PHP_URL_PATH);
         $level=ob_get_level();
         try {
-            $_SERVER=['SCRIPT_NAME'=>rtrim($base,'/').'/index.php','REQUEST_URI'=>rtrim($base,'/').$path,'REQUEST_METHOD'=>'GET','HTTPS'=>'on','HTTP_HOST'=>parse_url($config->site()['base_url'],PHP_URL_HOST)];
+            // A theme can read GET directly. Isolate delivery checks from the caller and
+            // suppress interactive features such as creating a visitor's demo session.
+            $_GET=$query;
+            $_SERVER=['BATOI_PRESS_DELIVERY'=>true,'SCRIPT_NAME'=>rtrim($base,'/').'/index.php','REQUEST_URI'=>rtrim($base,'/').$path,'REQUEST_METHOD'=>'GET','HTTPS'=>'on','HTTP_HOST'=>parse_url($config->site()['base_url'],PHP_URL_HOST)];
             return $router->dispatch(new Request('GET',$path,$query,[],$_SERVER));
         } finally {
             while (ob_get_level()>$level) ob_end_clean();
+            $_GET=$originalQuery;
             $_SERVER=$original;
         }
     }

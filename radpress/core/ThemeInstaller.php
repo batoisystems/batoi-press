@@ -107,7 +107,7 @@ final class ThemeInstaller
             $this->validateThemeRoot($source);
             $slug = $this->themeSlugFromUpload($source, $originalName);
             $target = $this->paths->themePath($slug);
-            if ($slug==='real-estate-1-2-0' && file_exists($target)) {
+            if (isset(DeliveryPackage::EXCHANGE_THEMES[$slug]) && file_exists($target)) {
                 throw new RuntimeException('Use Theme delivery to change a managed Exchange version.');
             }
             if (str_starts_with($slug, self::DEPLOYMENT_PREFIX) !== ($deployment !== null)) {

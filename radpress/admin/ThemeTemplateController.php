@@ -9,6 +9,7 @@ use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
 use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\Config;
+use Batoi\Press\Core\DeliveryPackage;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\HtmlContent;
 use Batoi\Press\Core\Request;
@@ -57,7 +58,7 @@ final class ThemeTemplateController
 
     private function managedTheme(string $slug): bool
     {
-        return $slug === 'real-estate-1-2-0' || str_starts_with($slug, ThemeInstaller::DEPLOYMENT_PREFIX);
+        return isset(DeliveryPackage::EXCHANGE_THEMES[$slug]) || str_starts_with($slug, ThemeInstaller::DEPLOYMENT_PREFIX);
     }
 
     public function themes(): Response

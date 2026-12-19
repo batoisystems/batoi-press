@@ -13,6 +13,13 @@ final class DeliveryPackage
     public const KID = 'batoi-systems-exchange-press-v1';
     public const PIN = 'e2507997d569f3c717f2f5bb8fa728c36923c49f24af90a2f0797b50cb0fde45';
 
+    // Identity and byte inventory are pinned together, never selected by the package.
+    public const EXCHANGE_THEMES = [
+        'real-estate-1-2-0'=>['slug'=>'real-estate','version'=>'1.2.0','inventory'=>'exchange','archive'=>'journal'],
+        'association-1-0-0'=>['slug'=>'association','version'=>'1.0.0','inventory'=>'association','archive'=>'insights'],
+    ];
+    public const BRAND_COLLECTIONS = ['collections:estate-brand','collections:design-brand','collections:association-brand'];
+
     public static function json(array $a): string
     {
         return json_encode($a, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
@@ -97,8 +104,10 @@ final class DeliveryPackage
             && !array_diff(['uif','templates','responsive','accessibility','media','links'],array_keys($checks))
             && !array_filter($checks,static fn($v)=>$v!==true) && $starter['schema']===1);
         if ($source==='exchange') {
-            self::check($meta['publisher_uid']===self::PUBLISHER && $meta['slug']==='real-estate' && $meta['version']==='1.2.0'
-                && $theme['slug']==='real-estate-1-2-0' && $meta['kit']===UifThemeKit::VERSION && $hashes===$pins['exchange']
+            $approved=self::EXCHANGE_THEMES[$theme['slug']]??null;
+            self::check($approved!==null && $meta['publisher_uid']===self::PUBLISHER
+                && $meta['slug']===$approved['slug'] && $meta['version']===$approved['version']
+                && $meta['kit']===UifThemeKit::VERSION && $hashes===$pins[$approved['inventory']]
                 && !array_diff(['block','reference','rights','target','admin','maps','content','mobile','desktop','approval'],array_keys($checks)));
         } else {
             self::check($theme['slug']===$meta['slug'] && preg_match('/^press-deploy-[a-z0-9][a-z0-9-]{0,78}$/D',$theme['slug'])===1

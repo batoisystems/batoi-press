@@ -23,9 +23,18 @@ final class ThemeDelivery
         Package::check(!str_starts_with(realpath($this->root).'/',rtrim((string)realpath($this->paths->publicPath()),'/').'/') && !is_link($this->root.'/site.lock'));
     }
 
+    // Association detail links and client-side filters preserve their own URL state.
+    private const ASSOCIATION_QUERY = [
+        '/events'=>['event','date','category','location','view','month'],
+        '/directory'=>['profile','q','type','industry','region','specialty','view'],
+        '/membership'=>['plan'],
+        '/resources'=>['q','format','topic','access'],
+        '/insights'=>['category','page'],
+    ];
+
     public static function preview(Config $config,\Batoi\Press\Core\Request $request): \Batoi\Press\Core\Response
     {
-        Package::check($request->method==='GET' && !$request->query && preg_match('~^/theme-preview/([^/]+)(/.*)?$~D',$request->path,$parts));
+        Package::check($request->method==='GET' && preg_match('~^/theme-preview/([^/]+)(/.*)?$~D',$request->path,$parts));
         $id=self::id($parts[1]);
         $path=$parts[2]??'/';
         $security=$config->security();
@@ -38,6 +47,14 @@ final class ThemeDelivery
         $delivery=new self($config,[]);
         $state=$delivery->record($id);
         Package::check(($state['stage']??'')==='preview');
+        $query=$request->query;
+        if ($query) {
+            Package::check($state['slug']==='association-1-0-0' && isset(self::ASSOCIATION_QUERY[$path])
+                && !array_diff(array_keys($query),self::ASSOCIATION_QUERY[$path]));
+            foreach ($query as $value) {
+                Package::check(is_string($value) && strlen($value)<=250 && !preg_match('/[\x00-\x1f\x7f]/',$value));
+            }
+        }
         $binding=isset($state['connect'])?PressConnect::binding($config,$state):(new FileStore())->readJson($config->paths()->dataPath('security/theme-connector.json'));
         Package::check(($binding['active']??false)===true && ($binding['installation_id']??'')===(new HealthIdentity($config->paths()))->current()
             && $binding['base_url']===HealthIdentity::base($config->site()));
@@ -59,7 +76,6 @@ final class ThemeDelivery
         Package::verify($delivery->root.'/'.$id.'/package.zip',$state['scope'],$binding['trust'],$binding['base_url'],$config->update()['current_version']);
         $site=Config::load($delivery->root.'/'.$id.'/site');
         Package::check($delivery->seal(DeliverySite::inventory($site->paths()))===$state['seal']);
-        $query=[];
         if (preg_match('~^(/(?:blog|journal))/filter/([a-f0-9]{2,512})$~D',$path,$filter)) {
             $path=$filter[1];
             parse_str((string)hex2bin($filter[2]),$query);
@@ -69,7 +85,8 @@ final class ThemeDelivery
         $response=DeliverySite::render($site,$path,$query);
         $base=rtrim($config->site()['base_url'],'/');
         $mount=(string)parse_url($base,PHP_URL_PATH);
-        $html=preg_replace_callback('~\b(href|src)="([^"]*)"~',static function($m) use ($mount,$base,$id,$state) {
+        $html=preg_replace_callback('~\b(href|src|action)="([^"]*)"~',static function($m) use ($mount,$base,$id,$state) {
+            if ($m[1]==='action' && $state['slug']!=='association-1-0-0') return $m[0];
             $url=$m[2];
             if ($url===$mount || $url===$base) $url='/';
             elseif (str_starts_with($url,$base.'/')) $url=substr($url,strlen($base));
@@ -78,7 +95,9 @@ final class ThemeDelivery
             [$url,$fragment]=array_pad(explode('#',$url,2),2,'');
             [$path,$search]=array_pad(explode('?',$url,2),2,'');
             if (!in_array($path,$state['routes'],true) && !preg_match('~^/(theme-assets|assets/images)/~',$path)) return $m[0];
-            if ($search!=='' && in_array($path,['/journal','/blog'],true)) {
+            if ($search!=='' && $state['slug']==='association-1-0-0' && isset(self::ASSOCIATION_QUERY[$path])) {
+                $path.='?'.$search;
+            } elseif ($search!=='' && in_array($path,['/journal','/blog'],true)) {
                 $path.='/filter/'.bin2hex(html_entity_decode($search,ENT_QUOTES|ENT_HTML5,'UTF-8'));
             }
             return $m[1].'="'.$mount.'/theme-preview/'.$id.$path.($fragment!==''?'#'.$fragment:'').'"';

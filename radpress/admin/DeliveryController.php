@@ -118,7 +118,7 @@ final class DeliveryController
                 else $html.='<p>Existing content will be kept. You can add missing examples below.</p>';
                 $html.='<details><summary>Choose examples and settings for the theme-only option</summary>';
                 foreach ($report['missing'] as $item) {
-                    if (str_starts_with($item,'menus:') || in_array($item,['collections:estate-brand','collections:design-brand'],true)) continue;
+                    if (str_starts_with($item,'menus:') || in_array($item,Package::BRAND_COLLECTIONS,true)) continue;
                     $html.='<label><input type="checkbox" name="examples[]" value="'.$e($item).'"> '.$e($item).'</label>';
                 }
                 foreach (['homepage'=>'Use the sample homepage','menus'=>'Use sample navigation','branding'=>'Apply branding'] as $flag=>$label) {
