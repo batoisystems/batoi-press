@@ -127,6 +127,10 @@ final class AuthController
 
     private function afterLogin(): Response
     {
+        $start=$this->csrf->session()->pull('press_connect_login',[]);
+        if (($start['until']??0)>time()) {
+            return Response::redirect(\Batoi\Press\Application\PressConnect::PATH.'?start='.rawurlencode($start['selection']));
+        }
         $pending = $this->csrf->session()->pull('studio_login', []);
         if (($pending['until'] ?? 0) > time() && \Batoi\Press\Security\StudioPairing::validId($pending['id'] ?? null)) {
             return Response::redirect(\Batoi\Press\Security\StudioPairing::REVIEW . '?request=' . $pending['id']);

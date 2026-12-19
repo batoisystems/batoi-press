@@ -336,6 +336,15 @@ final class Router
                     return Response::html('Invalid Studio origin.', $error->status());
                 }
             }
+            if ($request->method==='GET' && $request->path===\Batoi\Press\Application\PressConnect::PATH && isset($request->query['start'])) {
+                try {
+                    \Batoi\Press\Security\StudioPairing::origin($this->config,$request);
+                    \Batoi\Press\Application\PressConnect::selection($request->query['start']);
+                    $session->set('press_connect_login',['selection'=>$request->query['start'],'until'=>time()+600]);
+                } catch (\Throwable) {
+                    return Response::html('Start again in Press Studio.',400);
+                }
+            }
             return Response::redirect('/admin/login')->withHeader('Referrer-Policy', 'no-referrer');
         }
         $user['_commerce_active'] = (new \Batoi\Press\Commerce\StoreSettings($this->config))->read()['enabled'] || is_file($this->config->paths()->dataPath('commerce/state.json')) || is_dir($this->config->paths()->dataPath('commerce/orders'));

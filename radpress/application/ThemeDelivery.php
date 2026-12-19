@@ -38,7 +38,7 @@ final class ThemeDelivery
         $delivery=new self($config,[]);
         $state=$delivery->record($id);
         Package::check(($state['stage']??'')==='preview');
-        $binding=(new FileStore())->readJson($config->paths()->dataPath('security/theme-connector.json'));
+        $binding=isset($state['connect'])?PressConnect::binding($config,$state):(new FileStore())->readJson($config->paths()->dataPath('security/theme-connector.json'));
         Package::check(($binding['active']??false)===true && ($binding['installation_id']??'')===(new HealthIdentity($config->paths()))->current()
             && $binding['base_url']===HealthIdentity::base($config->site()));
         foreach (['workspace_uid','application_uid','profile_uid','site_uid','environment'] as $key) Package::check($binding[$key]===$state['scope'][$key]);
@@ -97,12 +97,14 @@ final class ThemeDelivery
         } finally { fclose($lock); }
     }
 
-    public function revision(): string
+    public function revision(?array $rollback=null): string
     {
-        return hash('sha256',Package::json(DeliverySite::inventory($this->paths)));
+        $current=DeliverySite::inventory($this->paths);
+        if (isset($rollback['connect'])) return DeliverySite::rollbackRevision($current,$rollback['after']);
+        return hash('sha256',Package::json($current));
     }
 
-    public function capabilities(): array
+    public function capabilities(?string $only=null): array
     {
         $version=$this->config->update()['current_version'] ?? '';
         $caps=['press.version'=>$version];
@@ -123,7 +125,7 @@ final class ThemeDelivery
             || !is_file(__DIR__.'/theme-delivery.php') || !class_exists(\ZipArchive::class) || !function_exists('sodium_crypto_sign_verify_detached') || !function_exists('curl_init')
             || !function_exists('openssl_verify') || !is_writable($this->root) || !is_writable($this->paths->themePath())
             || !is_writable($this->paths->contentPath()) || version_compare($version,'4.14.1','<') || version_compare($version,'5.0.0','>=')) return $caps;
-        foreach (['exchange','generated'] as $source) {
+        foreach (($only===null?['exchange','generated']:[$only]) as $source) {
             $ok=false;
             foreach (array_keys($this->trust[$source]??[]) as $kid) {
                 try { Package::key($this->trust,$source,$kid); $ok=true; } catch (Throwable) {}
@@ -222,13 +224,13 @@ final class ThemeDelivery
         Package::check(unlink($journal),'backup_failed');
     }
 
-    public function execute(array $r,string $actor,?string $archive=null): array
+    public function execute(array $r,string $actor,?string $archive=null,?array $connect=null): array
     {
-        return $this->locked(function() use ($r,$actor,$archive) {
+        return $this->locked(function() use ($r,$actor,$archive,$connect) {
             $audit=new AuditLog($this->paths,$this->files);
             $id=self::id($r['delivery_uid']);
             try {
-                $result=$this->apply($r,$actor,$archive);
+                $result=$this->apply($r,$actor,$archive,$connect);
                 $audit->record($actor,$r['operation'],$id);
                 return $result;
             } catch (Throwable $error) {
@@ -239,7 +241,7 @@ final class ThemeDelivery
         });
     }
 
-    private function apply(array $r,string $actor,?string $archive): array
+    private function apply(array $r,string $actor,?string $archive,?array $connect): array
     {
         $stage=substr($r['operation'],strlen('theme.package.'));
         $id=self::id($r['delivery_uid']);
@@ -255,7 +257,9 @@ final class ThemeDelivery
         Package::check(!$state || ($state['scope']===$scope && $state['actor']===$actor),'conflict');
         $current=DeliverySite::inventory($this->paths);
         $revision=hash('sha256',Package::json($current));
-        Package::check(hash_equals($revision,$r['expected_revision'])
+        $reviewed=$stage==='rollback' && isset($state['connect'])
+            ? DeliverySite::rollbackRevision($current,$state['after']) : $revision;
+        Package::check(hash_equals($reviewed,$r['expected_revision'])
             && (!$state || $stage==='rollback' || $state['revision']===$revision),'revision_changed');
         foreach (['theme_revision'=>'installed','restore_theme_revision'=>'previous','backup_digest'=>'backup'] as $key=>$field) {
             Package::check($r[$key]===($state[$field]??''),'conflict');
@@ -264,7 +268,10 @@ final class ThemeDelivery
         $service=new DeliverySite($this->config);
         $site=$this->config->site();
         $result=[];
-        if ($stage!=='rollback') Package::check(isset($this->capabilities()['theme.package']));
+        if ($connect!==null) Package::check($stage==='preflight' && str_starts_with($actor,'owner:'));
+        if (isset($state['connect'])) PressConnect::binding($this->config,$state);
+        $local=$connect!==null || isset($state['connect']);
+        if ($stage!=='rollback') Package::check(isset($this->capabilities($local?$scope['source']:null)['theme.package']));
         if ($stage==='preflight' || $stage==='install') {
             $package=Package::verify($archive,$r,$this->trust,$base,$this->config->update()['current_version']);
             $before=$current;
@@ -274,6 +281,10 @@ final class ThemeDelivery
                 Package::check(json_decode($r['content_choice'],true)===['mode'=>'inspect']);
                 $service->inspect($package);
                 $state=compact('scope','actor','review')+['manifest'=>$package['manifest'],'slug'=>$package['theme']['slug']];
+                if ($connect!==null) {
+                    $state['connect']=$connect;
+                    PressConnect::binding($this->config,$state);
+                }
                 $this->files->write("$dir/package.zip",$this->files->read($archive));
                 $result=['preflight'=>$review['report']];
             } else {

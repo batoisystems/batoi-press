@@ -31,6 +31,22 @@ final class DeliverySite
         return $all;
     }
 
+    private const VARIANT='~^content/assets/images/derived/([a-f0-9]{64})-[1-9][0-9]{0,3}\.(?:webp|avif)$~D';
+
+    /** Ignore new responsive copies of unchanged originals only for the
+     * rollback decision. Keep them in backups and the final inventory. */
+    public static function rollbackRevision(array $current,array $activated): string
+    {
+        $originals=[];
+        foreach ($activated as $path=>$hash) {
+            if (str_starts_with($path,'content/assets/images/') && ($current[$path]??null)===$hash) $originals[$hash]=true;
+        }
+        foreach (array_diff_key($current,$activated) as $path=>$hash) {
+            if (preg_match(self::VARIANT,$path,$match) && isset($originals[$match[1]])) unset($current[$path]);
+        }
+        return hash('sha256',Package::json($current));
+    }
+
     public static function path(Paths $paths,string $key): string
     {
         [$group,$name]=explode('/',$key,2);
@@ -48,7 +64,9 @@ final class DeliverySite
         $starter=$package['starter'];
         $slug=$package['theme']['slug'];
         $content=[];
-        foreach ($before as $key=>$digest) if (str_starts_with($key,'content/')) $content[substr($key,8)]=$digest;
+        foreach ($before as $key=>$digest) if (str_starts_with($key,'content/') && !preg_match(self::VARIANT,$key)) {
+            $content[substr($key,8)]=$digest;
+        }
         $site_state=!$content?'empty':($content===Package::pins()['seed']?'standard':'populated');
         $paths=$this->config->paths();
         Package::check(!file_exists($paths->themePath($slug)) && !is_link($paths->themePath($slug)),'conflict');
