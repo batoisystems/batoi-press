@@ -23,13 +23,22 @@ final class ThemeDelivery
         Package::check(!str_starts_with(realpath($this->root).'/',rtrim((string)realpath($this->paths->publicPath()),'/').'/') && !is_link($this->root.'/site.lock'));
     }
 
-    // Association detail links and client-side filters preserve their own URL state.
-    private const ASSOCIATION_QUERY = [
-        '/events'=>['event','date','category','location','view','month'],
-        '/directory'=>['profile','q','type','industry','region','specialty','view'],
-        '/membership'=>['plan'],
-        '/resources'=>['q','format','topic','access'],
-        '/insights'=>['category','page'],
+    // Only the reviewed routes can carry filters and detail links into a private preview.
+    private const STORE_FILTERS = ['q','category','brand','size','color','rating','min','max','available','sort','view','pg'];
+    private const PREVIEW_QUERY = [
+        'association-1-0-0'=>[
+            '/events'=>['event','date','category','location','view','month'],
+            '/directory'=>['profile','q','type','industry','region','specialty','view'],
+            '/membership'=>['plan'],
+            '/resources'=>['q','format','topic','access'],
+            '/insights'=>['category','page'],
+        ],
+        'e-commerce-1-0-0'=>[
+            '/store'=>self::STORE_FILTERS, '/men'=>self::STORE_FILTERS, '/women'=>self::STORE_FILTERS,
+            '/packs'=>self::STORE_FILTERS, '/footwear'=>self::STORE_FILTERS, '/sale'=>self::STORE_FILTERS,
+            '/new-arrivals'=>self::STORE_FILTERS,
+            '/item'=>['sku'], '/account'=>['tab'], '/track'=>['order'], '/fieldnotes'=>['category','page'],
+        ],
     ];
 
     public static function preview(Config $config,\Batoi\Press\Core\Request $request): \Batoi\Press\Core\Response
@@ -48,9 +57,9 @@ final class ThemeDelivery
         $state=$delivery->record($id);
         Package::check(($state['stage']??'')==='preview');
         $query=$request->query;
+        $allowed=self::PREVIEW_QUERY[$state['slug']]??[];
         if ($query) {
-            Package::check($state['slug']==='association-1-0-0' && isset(self::ASSOCIATION_QUERY[$path])
-                && !array_diff(array_keys($query),self::ASSOCIATION_QUERY[$path]));
+            Package::check(isset($allowed[$path]) && !array_diff(array_keys($query),$allowed[$path]));
             foreach ($query as $value) {
                 Package::check(is_string($value) && strlen($value)<=250 && !preg_match('/[\x00-\x1f\x7f]/',$value));
             }
@@ -85,8 +94,8 @@ final class ThemeDelivery
         $response=DeliverySite::render($site,$path,$query);
         $base=rtrim($config->site()['base_url'],'/');
         $mount=(string)parse_url($base,PHP_URL_PATH);
-        $html=preg_replace_callback('~\b(href|src|action)="([^"]*)"~',static function($m) use ($mount,$base,$id,$state) {
-            if ($m[1]==='action' && $state['slug']!=='association-1-0-0') return $m[0];
+        $html=preg_replace_callback('~\b(href|src|action)="([^"]*)"~',static function($m) use ($mount,$base,$id,$state,$allowed) {
+            if ($m[1]==='action' && !$allowed) return $m[0];
             $url=$m[2];
             if ($url===$mount || $url===$base) $url='/';
             elseif (str_starts_with($url,$base.'/')) $url=substr($url,strlen($base));
@@ -95,13 +104,20 @@ final class ThemeDelivery
             [$url,$fragment]=array_pad(explode('#',$url,2),2,'');
             [$path,$search]=array_pad(explode('?',$url,2),2,'');
             if (!in_array($path,$state['routes'],true) && !preg_match('~^/(theme-assets|assets/images)/~',$path)) return $m[0];
-            if ($search!=='' && $state['slug']==='association-1-0-0' && isset(self::ASSOCIATION_QUERY[$path])) {
+            if ($search!=='' && isset($allowed[$path])) {
                 $path.='?'.$search;
             } elseif ($search!=='' && in_array($path,['/journal','/blog'],true)) {
                 $path.='/filter/'.bin2hex(html_entity_decode($search,ENT_QUOTES|ENT_HTML5,'UTF-8'));
             }
             return $m[1].'="'.$mount.'/theme-preview/'.$id.$path.($fragment!==''?'#'.$fragment:'').'"';
         },$response->content());
+        if ($state['slug']==='e-commerce-1-0-0') {
+            // Scope storefront links, per-tab demo selections and embedded catalog images to this preview.
+            $preview=$mount.'/theme-preview/'.$id;
+            $html=str_replace('data-base="'.bp_attr($mount).'"','data-base="'.bp_attr($preview).'"',$html);
+            $html=preg_replace_callback('~\bdata-products="[^"]*"~',static fn($m)=>str_replace(
+                '&quot;'.bp_attr($mount).'/assets/images/','&quot;'.bp_attr($preview).'/assets/images/',$m[0]),$html);
+        }
         return new \Batoi\Press\Core\Response($html,$response->status(),$response->headers(),$response->inlineScriptHashes());
     }
 
