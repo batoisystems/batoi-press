@@ -147,6 +147,15 @@ final class DeliveryController
         if ($request->method==='GET' && isset($query['start'])) {
             $pending=$connect->begin($query['start'],$owner);
             $session->set('press_connect',$pending);
+            // End the login form's redirect chain on this origin. The browser then
+            // navigates separately to the Studio URL built from the validated selection.
+            if (($query['resume']??'')==='1') {
+                $title='Returning to Press Studio';
+                $body=AdminLayout::pageHeader($title,'Review the selected theme and approve one download.')
+                    .AdminLayout::buttonLink('Continue to Press Studio',$pending['authorize'],'site');
+                return Response::html(AdminLayout::render($title,$body))
+                    ->withHeader('Refresh','0; url='.$pending['authorize']);
+            }
             return Response::redirect($pending['authorize'],303);
         }
         if ($request->method==='GET' && isset($query['delivery'])) {

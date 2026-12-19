@@ -2,10 +2,12 @@
 declare(strict_types=1);
 
 use Batoi\Press\Application\{PressConnect,PressDeliveryHistory,HealthIdentity,DeliverySite};
-use Batoi\Press\Core\{AuditLog,Config,FileStore,Request};
+use Batoi\Press\Core\{App,AuditLog,Config,FileStore,Request,Response};
+use Batoi\Press\Security\{MfaRepository,Password,SecretStore,Totp};
 
 if (PHP_SAPI!=='cli') exit(1);
 require dirname(__DIR__).'/autoload.php';
+require dirname(__DIR__).'/helpers/url.php';
 
 function expectConnect(bool $ok): void
 {
@@ -30,6 +32,63 @@ $config=Config::load($root);
 $bridge=new PressConnect($config);
 $uid='49c3f3fe-edc6-4894-a0c4-0a209b9dae53';
 $selection="example.$uid.$uid.$uid.sandbox.exchange.$uid";
+
+// Exercise the actual login, MFA and delivery routes with the policy enforced.
+$security=$config->security();
+$security['headers']['csp_mode']='enforce';
+$files->writeJson("$root/radpress/config/security.json",$security);
+$password=bin2hex(random_bytes(20));
+$files->writeJson("$root/radpress/config/users.json",['users'=>[[
+    'username'=>'owner','role'=>'owner','password_hash'=>Password::hash($password),
+]]]);
+$app=new App($root);
+$server=$_SERVER;
+$request=static function(string $path,array $query=[],array $post=[]) use ($app): Response {
+    $_SERVER=['HTTPS'=>'on','HTTP_HOST'=>'example.org','SCRIPT_NAME'=>'/mount/index.php',
+        'REQUEST_URI'=>'/mount'.$path.($query?'?'.http_build_query($query):'')];
+    return $app->handle(new Request($post?'POST':'GET',$path,$query,$post,$_SERVER));
+};
+foreach (['exchange','generated'] as $source) {
+    $choice=str_replace('.exchange.',".$source.",$selection);
+    $mfa=$source==='generated';
+    if ($mfa) {
+        $secret=Totp::generateSecret();
+        (new MfaRepository($config->paths(),$files,new SecretStore($config->paths())))
+            ->enable('owner',$secret,Totp::recoveryCodes(6));
+    }
+    $start=$request(PressConnect::PATH,['start'=>$choice]);
+    expectConnect($start->headers()['Location']==='/mount/admin/login');
+    $login=$request('/admin/login');
+    $policy=$login->headers()['Content-Security-Policy'];
+    expectConnect(in_array("form-action 'self'",explode('; ',$policy),true));
+    $response=$request('/admin/login',[],['csrf_token'=>$_SESSION['csrf_token'],'username'=>'owner','password'=>$password]);
+    if ($mfa) {
+        expectConnect($response->headers()['Location']==='/mount/admin/login/mfa' && !isset($_SESSION['press_connect']));
+        $response=$request('/admin/login/mfa',[],['csrf_token'=>$_SESSION['csrf_token'],'mfa_code'=>Totp::currentCode($secret)]);
+    }
+    expectConnect($response->status()===303 && !isset($_SESSION['press_connect_login']));
+    $location=$response->headers()['Location'];
+    expectConnect(parse_url($location,PHP_URL_PATH)==='/mount'.PressConnect::PATH && !parse_url($location,PHP_URL_HOST));
+    parse_str(parse_url($location,PHP_URL_QUERY),$query);
+    expectConnect($query['start']===$choice);
+    $page=$request(PressConnect::PATH,$query);
+    $headers=$page->headers();
+    expectConnect($page->status()===200 && !isset($headers['Location']));
+    expectConnect($headers['Content-Security-Policy']===$policy && $headers['Referrer-Policy']==='no-referrer'
+        && $headers['Cache-Control']==='private, no-store');
+    $pending=$_SESSION['press_connect'];
+    expectConnect($headers['Refresh']==='0; url='.$pending['authorize'] && $pending['scope']['source']===$source);
+    expectConnect(str_contains($page->content(),'href="'.htmlspecialchars($pending['authorize'],ENT_QUOTES).'"')
+        && !str_contains($page->content(),$pending['verifier']));
+    $direct=$request(PressConnect::PATH,['start'=>$choice]);
+    expectConnect($direct->status()===303 && $direct->headers()['Location']===$_SESSION['press_connect']['authorize']);
+    $request('/admin/logout',[],['csrf_token'=>$_SESSION['csrf_token']]);
+    unset($_SESSION['press_connect']);
+}
+session_write_close();
+$_SERVER=$server;
+echo "Owner login and MFA resume on-site under the original CSP. Direct Studio handoff passed.\n";
+
 foreach (['',[],str_replace('example','//foreign',$selection),$selection.'.extra',str_replace('.exchange.','.bad.',$selection)] as $bad) {
     denyConnect(fn()=>PressConnect::selection($bad));
 }
