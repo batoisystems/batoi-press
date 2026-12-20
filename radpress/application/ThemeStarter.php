@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Batoi\Press\Application;
 
 use Batoi\Press\Content\{CollectionRepository, ContentTransaction, MenuRepository, PageRepository, PostRepository, WebsiteDocumentStore};
-use Batoi\Press\Core\{AssetManager, Config, FileStore, HtmlContent, Paths, Router, ThemeInstaller, ThemeManager, ThemeStarterPackage};
+use Batoi\Press\Core\{AssetManager, BrandAssetManager, Config, FileStore, HtmlContent, Paths, Router, ThemeInstaller, ThemeManager, ThemeStarterPackage};
 use Closure;
 use RuntimeException;
 use Throwable;
@@ -215,7 +215,9 @@ final class ThemeStarter
                 'revision'=>$plan['review']['revision'],
             ]);
             $written[$plan['receipt']] = hash_file('sha256', $plan['receipt']);
-            $this->settings->commit('site', array_replace($site, ['theme'=>$slug, 'homepage'=>$data['homepage']]), ContentRevision::for($site));
+            $next = array_replace($site, ['homepage'=>$data['homepage']]);
+            BrandAssetManager::selectTheme($next, $slug);
+            $this->settings->commit('site', $next, ContentRevision::for($site));
             return array_replace($plan['review'], ['installed'=>true]);
         } catch (Throwable $error) {
             foreach (array_reverse($written, true) as $target => $hash) {

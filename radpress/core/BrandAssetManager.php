@@ -15,6 +15,23 @@ final class BrandAssetManager
     {
     }
 
+    /** An owner upload takes precedence over every theme's automatic icon. */
+    public static function selectTheme(array &$site, string $theme): void
+    {
+        $icons = $site['theme_favicons'] ?? [];
+        $previous = $site['theme'] ?? 'default';
+        $site['theme'] = $theme;
+        $current = $site['favicon'] ?? '';
+        if ($current !== '' && $current !== self::DEFAULT_FAVICON && $current !== ($icons[$previous] ?? null)) {
+            return;
+        }
+        if (!empty($icons[$theme])) {
+            $site['favicon'] = $icons[$theme];
+        } elseif (!empty($icons[$previous]) && $current === $icons[$previous]) {
+            unset($site['favicon']);
+        }
+    }
+
     public function branding(array $site): array
     {
         $name = trim((string)($site['name'] ?? 'Batoi Press')) ?: 'Batoi Press';
@@ -119,8 +136,9 @@ final class BrandAssetManager
         if ($url === '' || !str_starts_with($url, '/')) {
             return null;
         }
-        if (str_starts_with($url, '/assets/images/site/')) {
-            return (new AssetManager($this->paths))->resolveAsset(substr($url, 8)) !== null ? $url : null;
+        if (str_starts_with($url, '/assets/images/')) {
+            if ((new AssetManager($this->paths))->resolveAsset(substr($url, 8)) !== null) return $url;
+            if (str_starts_with($url, '/assets/images/site/')) return null;
         }
         $public = $this->paths->publicPath(ltrim($url, '/'));
         return is_file($public) ? $url : null;

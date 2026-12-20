@@ -150,6 +150,14 @@ final class Theme
         }
         $body = $themeBody . $libraries->tags('body', $localizedAssets);
         $asset = static fn(string $path): string => htmlspecialchars($localizedAssets && function_exists('bp_url') ? \bp_url($path) : $path, ENT_QUOTES, 'UTF-8');
+        // Delivered layouts may declare a sample icon or omit the link altogether.
+        // Keep their signed files intact and use the same selection as Press Admin.
+        if (isset($this->site['theme_favicons'][$slug]) && ($end = stripos($html, '</head>')) !== false) {
+            $markup = substr($html, 0, $end);
+            $markup = preg_replace('~<link\b[^>]*\srel\s*=\s*(["\'])(?:shortcut\s+)?icon\1[^>]*>~i', '', $markup) ?? $markup;
+            $html = $markup . substr($html, $end);
+            $head .= '<link rel="icon" href="' . $asset($branding['favicon_url'] ?? BrandAssetManager::DEFAULT_FAVICON) . '">';
+        }
         if (str_contains($html, 'data-bp-widget-uif') || str_contains($content, 'data-uif="tabs"')
             || str_contains($content, 'data-bp-uif-content-target')) {
             if (!str_contains($html . $head, '/assets/uif/uif.css')) $head .= '<link rel="stylesheet" href="' . $asset('/assets/uif/uif.css') . '">';

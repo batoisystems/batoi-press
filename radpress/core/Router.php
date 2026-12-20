@@ -119,7 +119,8 @@ final class Router
                     && (new AssetManager($paths))->resolveAsset(substr($icon, 8)) === null)) {
                 $icon = BrandAssetManager::DEFAULT_FAVICON;
             }
-            return Response::redirect($icon)->withHeader('Cache-Control', 'private, max-age=600');
+            // The selected icon can change on activation or rollback. Cache the image, not this choice.
+            return Response::redirect($icon)->withHeader('Cache-Control', 'private, no-store');
         }
 
         if (in_array($request->path, [AssetResponse::CHECKLIST_DOWNLOAD, AssetResponse::CHECKLIST], true)) {

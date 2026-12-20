@@ -129,6 +129,10 @@ For an existing custom theme, first retain its layouts/assets and omit new optio
 
 `$branding` includes `display`, `site_name`, `logo_url`, `logo_alt`, and `favicon_url`. A theme should support `text`, `logo`, and `logo_with_text` display modes and fall back to the site name when no valid logo is available.
 
+For Exchange and prompt-generated themes, include a square `favicon.png` or `*-site-icon.png` in the signed media inventory. Keep it within 1 MB and 4096 pixels per side. Press prefers this file, then a square brand icon or logo. If none qualifies, Press creates a local icon from the theme initial.
+
+Private preview shows the proposed favicon. Activation sets it in Press Admin even for a theme-only installation. An owner-uploaded favicon takes priority. The public page and `/favicon.ico` use the same setting. Rolling back restores the previous setting.
+
 `$theme` includes normalized manifest metadata, declared assets, validation status, and errors. The renderer injects declared asset tags; layouts should not duplicate those entry points.
 
 Page layouts also receive `$latestPosts`. It is an empty array unless the page enables its Latest posts section; otherwise it contains up to the page's configured limit of newest published posts. Custom themes can render this collection directly. The bundled Standard and Landing layouts use `partials/latest-posts.php`.

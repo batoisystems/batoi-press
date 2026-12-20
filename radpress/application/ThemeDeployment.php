@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Batoi\Press\Application;
 
 use Batoi\Press\Content\WebsiteDocumentStore;
-use Batoi\Press\Core\{Config, FileStore, ThemeCompatibilityInspector, ThemeInstaller, ThemeManager};
+use Batoi\Press\Core\{BrandAssetManager, Config, FileStore, ThemeCompatibilityInspector, ThemeInstaller, ThemeManager};
 use Batoi\Press\Update\ReleaseSignature;
 use RuntimeException;
 
@@ -98,7 +98,7 @@ final class ThemeDeployment
             if ($previous === $slug) return ['active' => $slug, 'changed' => false];
             $revision = ContentRevision::for($site);
             $this->files->writeJson($paths->dataPath('theme-deployments/' . $slug . '.json'), ['deployment' => $slug, 'previous' => $previous]);
-            $site['theme'] = $slug;
+            BrandAssetManager::selectTheme($site, $slug);
             $store->commit('site', $site, $revision);
             return ['active' => $slug, 'previous' => $previous, 'changed' => true];
         });
@@ -224,7 +224,7 @@ final class ThemeDeployment
             $previous = (string)($rollback['previous'] ?? '');
             $this->assertTheme($previous, historical: true);
             $revision = ContentRevision::for($site);
-            $site['theme'] = $previous;
+            BrandAssetManager::selectTheme($site, $previous);
             $store->commit('site', $site, $revision);
             return ['active' => $previous, 'previous' => $slug, 'changed' => true];
         });

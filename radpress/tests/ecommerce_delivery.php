@@ -183,6 +183,9 @@ foreach ([''=>'sample','/site'=>'selected'] as $mount=>$mode) {
             if ($mount) Package::check($store->read($paths->contentPath($collision))==='Keep this file');
             $live=Config::load($site);
             $home=DeliverySite::render($live,'/')->content();
+            $icon=$state['review']['map']['/assets/images/e-commerce/northfold.png'];
+            Package::check($live->site()['favicon']===$icon && str_contains($home,'rel="icon" href="'.$mount.$icon.'"'));
+            Package::check(DeliverySite::render($live,'/favicon.ico')->headers()['Location']===$mount.$icon);
             Package::check(str_contains($home,$mount.$state['review']['map']['/assets/images/e-commerce/summit.webp']));
             Package::check(str_contains(DeliverySite::render($live,'/item',['sku'=>'ridge-shell'])->content(),'<h1>Ridge Shell Jacket</h1>'));
         }

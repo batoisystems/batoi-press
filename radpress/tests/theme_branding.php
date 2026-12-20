@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use Batoi\Press\Application\DeliverySite;
 use Batoi\Press\Core\BrandAssetManager;
 use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\Config;
@@ -115,6 +116,24 @@ try {
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", LOCK_EX);
     file_put_contents($root . '/radpress/config/site.json', json_encode(['name' => 'Theme Test', 'theme' => 'demo'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", LOCK_EX);
     $config = Config::load($root);
+    $candidate = new ReflectionMethod(DeliverySite::class, 'faviconMedia');
+    $invalid = ['starter'=>['collections'=>[], 'media'=>[['url'=>'/assets/images/example/favicon.png','file'=>'media/favicon.png']]],
+        'files'=>['media/favicon.png'=>'not an image']];
+    assertTheme($candidate->invoke(null, $invalid) === null, 'invalid package icon should be ignored');
+    $fallback = new ReflectionMethod(DeliverySite::class, 'initialIcon');
+    $delivery = new DeliverySite($config);
+    $mark = $fallback->invoke($delivery, $config->paths(), ['name'=>'Harbour <script>']);
+    $path = $config->paths()->contentPath(ltrim($mark, '/'));
+    assertTheme($brandManager->resolveUrl($mark) === $mark && $brandManager->validateSvg($path) === null
+        && str_contains(file_get_contents($path), '>H</text>'), 'fallback must be a safe, local theme initial');
+    assertTheme($fallback->invoke($delivery, $config->paths(), ['name'=>'Harbour']) === $mark, 'reuse identical fallback icons');
+    $site = ['theme'=>'demo','theme_favicons'=>['house'=>$mark]];
+    BrandAssetManager::selectTheme($site, 'house');
+    assertTheme($site['favicon'] === $mark, 'apply theme icon');
+    $site['favicon'] = '/assets/images/site/customer.png';
+    BrandAssetManager::selectTheme($site, 'demo');
+    BrandAssetManager::selectTheme($site, 'house');
+    assertTheme($site['favicon'] === '/assets/images/site/customer.png', 'preserve owner override across switches');
     $files = new FileStore();
     $session = new Session('theme_test', $root . '/radpress/data/sessions');
     $csrf = new Csrf($session);

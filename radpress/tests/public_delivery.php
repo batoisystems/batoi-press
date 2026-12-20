@@ -77,7 +77,9 @@ try {
     deliveryCheck($app->handle($request($legacy, [], [], 'HEAD'))->status() === 200, 'previous checklist URL');
     $server = $_SERVER;
     $_SERVER = $request('/favicon.ico')->server;
-    deliveryCheck($app->handle($request('/favicon.ico'))->headers()['Location'] === '/press/assets/img/batoi-press/press-color-tile-32.png', 'mounted default favicon');
+    $defaultIcon = $app->handle($request('/favicon.ico'))->headers();
+    deliveryCheck($defaultIcon['Location'] === '/press/assets/img/batoi-press/press-color-tile-32.png', 'mounted default favicon');
+    deliveryCheck($defaultIcon['Cache-Control'] === 'private, no-store', 'favicon redirect follows theme changes immediately');
     $site = $files->readJson($config . '/site.json');
     $files->write($root . '/radpress/content/assets/images/site/icon.png', 'icon');
     $files->writeJson($config . '/site.json', $site + ['favicon' => '/assets/images/site/icon.png', 'asset_cache_max_age' => 90]);

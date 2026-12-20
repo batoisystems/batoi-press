@@ -41,14 +41,16 @@ mkdir("$r/radpress/content");
 $f->write("$r/radpress/uif/manifest.json",$f->read('radpress/uif/manifest.json'));
 $c=Config::load($r);$s=new S($c);
 $key=sodium_crypto_sign_keypair();$pk=sodium_crypto_sign_publickey($key);$sk=sodium_crypto_sign_secretkey($key);
-$source=in_array($argv[1]??'', ['hotel','portfolio','refined'],true)?'generated':'exchange';
+$source=in_array($argv[1]??'', ['hotel','portfolio','refined','no-icon'],true)?'generated':'exchange';
 $trust=[$source=>['test'=>['publisher_uid'=>P::PUBLISHER,'alg'=>'Ed25519','public_key'=>base64_encode($pk),'sha256'=>hash('sha256',$pk),'active'=>true]]];
 $req=['source'=>$source,'source_uid'=>'rev','environment'=>'sandbox','application_uid'=>'app'];
 if($source==='exchange'){
 $meta=$f->readJson("$d/review.json");foreach($meta['components'] as $name=>$hash)$files[$name]=$f->read("$d/package/$name");unset($meta['components']);
 $meta+=['publisher_uid'=>P::PUBLISHER,'checks'=>$f->readJson("$d/browser.json")['checks']+array_fill_keys(explode(' ','rights target admin maps content mobile desktop approval'),true)];
 }else{
-$z=new ZipArchive;$z->open(($argv[2]??'/tmp/td2-new').'/'.$argv[1].'/package.zip');for($i=0;$i<$z->numFiles;$i++)$files[$z->getNameIndex($i)]=$z->getFromIndex($i);
+$fixture=$argv[1]==='no-icon'?'hotel':$argv[1];
+$z=new ZipArchive;$z->open(($argv[2]??'/tmp/td2-new').'/'.$fixture.'/package.zip');for($i=0;$i<$z->numFiles;$i++)$files[$z->getNameIndex($i)]=$z->getFromIndex($i);
+if ($argv[1]==='no-icon') $files['media/logo.png']=$files['media/sunset.png']; // Rectangular logo.
 $meta=['source'=>$source,'revision_uid'=>'rev','environment'=>'sandbox','application_uid'=>'app','slug'=>'press-deploy-test-11','version'=>'1.0.0','press'=>'4.14.1','kit'=>'batoi-press-uif-theme-kit/v2','uif'=>'4.2.0','checks'=>array_fill_keys(explode(' ','uif templates links responsive accessibility media contrast'),true),'origin_hash'=>hash('sha256',$c->site()['base_url']),'evidence_digest'=>hash('sha256','test'),'reviewed_digest'=>hash('sha256',P::json(BuildPressThemePackage::inventory($files)))];}
 $bytes=BuildPressThemePackage::sign($files,$meta,'test',base64_encode($sk));file_put_contents("$r/a.zip",$bytes);
 $req['artifact_digest']=hash('sha256',$bytes);
@@ -62,6 +64,10 @@ if (in_array($scenario,['standard','populated','standard-theme'])) {
     if ($scenario==='populated') {
         $f->write($c->paths()->contentPath('assets/images/customer.txt'),'preserve');
         $f->write($c->paths()->contentPath('assets/images/real-estate-1-2-0/hero.webp'),'customer file');
+        $f->write($c->paths()->contentPath('assets/images/real-estate-1-2-0/avenor-site-icon.png'),'customer icon');
+        $f->write($c->paths()->contentPath('assets/images/site/customer.png'),$f->read('public_html/assets/img/batoi-press/press-color-tile-32.png'));
+        $f->writeJson($c->paths()->configPath('site.json'),['favicon'=>'/assets/images/site/customer.png']+$c->site());
+        $c=Config::load($r);
     }
 }
 $other=sodium_crypto_sign_publickey(sodium_crypto_sign_keypair());
@@ -227,6 +233,9 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
         $_COOKIE['batoi_press_session']=session_id();
         $preview=(new App($r))->handle(new Request('GET','/theme-preview/sample'.($scenario==='theme'?'/blog':''),[],[],[]));
         P::check($preview->status()===200 && str_contains($preview->content(),$mount.'/theme-preview/sample/theme-assets/') && str_contains($preview->headers()['Cache-Control'],'no-store'),'private preview');
+        $icon=Config::load($service->root.'/sample/site')->site()['favicon'];
+        P::check((Config::load($r)->site()['favicon']??null)===($c->site()['favicon']??null) && str_contains($preview->content(),$mount.'/theme-preview/sample'.$icon),'private favicon');
+        P::check((new App($r))->handle(new Request('GET','/theme-preview/sample'.$icon,[],[],[]))->status()===200);
         $asset='/theme-preview/sample/theme-assets/'.$package['theme']['slug'].'/css/theme.css';
         P::check((new App($r))->handle(new Request('GET',$asset,[],[],[]))->status()===200);
         P::check((new App($r))->handle(new Request('GET',$asset,['token'=>'bad'],[],[]))->status()===404);
@@ -236,6 +245,22 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
             P::check((new App($r))->handle(new Request('GET',$links[0],[],[],[]))->status()===200,'category page');
         }
         unset($_COOKIE['batoi_press_session']);
+    }
+    if ($stage==='activation') {
+        $live=Config::load($r);
+        $icon=$live->site()['favicon'];
+        $file=$source==='exchange'?'avenor-site-icon.png':'logo.png';
+        $page=S::render($live,$scenario==='theme'?'/blog':'/')->content();
+        P::check(substr_count($page,'rel="icon"')===1 && str_contains($page,'rel="icon" href="'.$mount.$icon.'"'),'single public favicon');
+        P::check(S::render($live,'/favicon.ico')->headers()['Location']===$mount.$icon,'mounted favicon redirect');
+        $managed=$live->site()['theme_favicons'][$live->site()['theme']];
+        $iconBytes=$f->read($live->paths()->contentPath(substr($managed,1)));
+        if ($scenario==='no-icon') P::check(str_ends_with($managed,'.svg') && str_contains($iconBytes,'</text>'),'theme initial fallback');
+        else P::check($iconBytes===$files['media/'.$file],'verified icon bytes');
+        P::check($icon===($pop?'/assets/images/site/customer.png':$managed),'owner favicon precedence');
+        P::check((new Batoi\Press\Core\BrandAssetManager($live->paths()))->branding($live->site())['favicon_url']===$icon,'Admin favicon');
+        if ($pop) P::check($managed!=='/assets/images/real-estate-1-2-0/avenor-site-icon.png','existing icon collision');
+        if ($only) P::check(count(glob(dirname($live->paths()->contentPath(substr($icon,1))).'/*'))===1,'theme only imported example media');
     }
     if ($stage==='activation' && in_array($scenario,['switch','switch-connect'],true)) {
         if ($scenario==='switch-connect') {
@@ -270,7 +295,9 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
         P::check(Config::load($r)->site()===$inactive);
         P::check($owner->activate($activate($slug))->status()===302,'Reactivate delivered theme');
         P::check(Config::load($r)->site()['theme']===$slug && !str_contains($controller($user)->themes()->content(),$action));
+        P::check(!isset($inactive['favicon']),'Inactive theme favicon leaked');
         $inactive['theme']=$slug;
+        $inactive['favicon']=$icon;
         P::check(Config::load($r)->site()===$inactive,'Reactivation changed site settings');
         $after=S::inventory($c->paths());
         unset($before['config/site.json'],$after['config/site.json']);

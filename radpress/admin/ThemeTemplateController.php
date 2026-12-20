@@ -9,6 +9,7 @@ use Batoi\Press\Application\ThemeStarter;
 use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
 use Batoi\Press\Core\AuditLog;
+use Batoi\Press\Core\BrandAssetManager;
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\DeliveryPackage;
 use Batoi\Press\Core\FileStore;
@@ -296,7 +297,7 @@ final class ThemeTemplateController
         $store = new \Batoi\Press\Content\WebsiteDocumentStore($this->config->paths(), $this->files);
         $site = $store->read('site');
         $revision = \Batoi\Press\Application\ContentRevision::for($site);
-        $site['theme'] = $theme;
+        BrandAssetManager::selectTheme($site, $theme);
         try { $store->commit('site', $site, $revision); }
         catch (\Batoi\Press\Content\MenuConflictException $exception) { return Response::html($this->layout('Themes', '<p class="bp-error">Settings changed during activation. Reload and try again.</p>'), 409); }
         $this->audit->record((string)($this->user['username'] ?? 'admin'), 'theme.activated', $theme, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
@@ -412,7 +413,7 @@ final class ThemeTemplateController
         }
         $theme = $this->resolveTheme($theme);
         $site = $this->config->site();
-        $site['theme'] = $theme;
+        BrandAssetManager::selectTheme($site, $theme);
         $files = new FileStore();
         $html = new HtmlContent($this->config->paths(), $site);
         $pages = new PageRepository($this->config->paths(), $files, $html);

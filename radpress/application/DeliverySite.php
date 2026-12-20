@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace Batoi\Press\Application;
 
 use Batoi\Press\Content\{CollectionRepository,CollectionSchema,MenuRepository,PageRepository,PostRepository};
-use Batoi\Press\Core\{AssetManager,Config,DeliveryPackage as Package,FileStore,HtmlContent,Paths,Request,Response,Router,Theme,ThemeCompatibilityInspector,ThemeInstaller,ThemeManager};
+use Batoi\Press\Core\{AssetManager,BrandAssetManager,Config,DeliveryPackage as Package,FileStore,HtmlContent,Paths,Request,Response,Router,Theme,ThemeCompatibilityInspector,ThemeInstaller,ThemeManager};
 use Batoi\Press\Security\SecurityHeaders;
 use ZipArchive;
 
@@ -110,6 +110,7 @@ final class DeliverySite
         }
         $dependencies=$starter['dependencies'];
         $changes=['Stage '.$slug,'Keep existing integrations','Apply only the selected content and settings'];
+        $changes[]='Set the theme favicon on activation unless the site already has a custom favicon';
         $report=compact('site_state','missing','conflicts','mappings','dependencies','changes')+['backup_available'=>is_writable($paths->dataPath()),'compatible'=>true];
         foreach ([$missing,$conflicts,$mappings,$dependencies] as $list) {
             Package::check(array_is_list($list) && count($list)<=200);
@@ -133,6 +134,51 @@ final class DeliverySite
         } finally {
             if (is_file($tmp)) unlink($tmp);
         }
+    }
+
+    /** Resolve only verified package media. Never fetch or copy an arbitrary branding URL. */
+    private static function faviconMedia(array $package): ?string
+    {
+        $starter=$package['starter'];
+        $icons=$logos=[];
+        foreach ($starter['collections'] as $id=>$collection) {
+            if (!in_array("collections:$id",Package::BRAND_COLLECTIONS,true)) continue;
+            $brand=$collection['rows'][0]??[];
+            $icons[]=$brand['favicon']??$brand['icon']??null;
+            $logos[]=$brand['logo']??$brand['image']??null;
+        }
+        $candidates=[];
+        foreach ($starter['media'] as $image) {
+            $url=$image['url'];
+            $name=pathinfo($image['file'],PATHINFO_FILENAME);
+            $rank=match (true) {
+                preg_match('/(?:^|[-_])(?:favicon|site[-_]icon)$/iD',$name)===1 => 0,
+                in_array($url,$icons,true) => 1,
+                in_array($url,$logos,true), $name==='logo' => 2,
+                default => null,
+            };
+            if ($rank===null || isset($candidates[$rank])) continue;
+            $bytes=$package['files'][$image['file']];
+            $size=@getimagesizefromstring($bytes);
+            if ($size && $size[0]===$size[1] && $size[0]<=4096 && strlen($bytes)<=1048576) {
+                $candidates[$rank]=$url;
+            }
+        }
+        return $candidates[0]??$candidates[1]??$candidates[2]??null;
+    }
+
+    /** A fixed, self-contained mark for themes with no usable square asset. */
+    private function initialIcon(Paths $stage,array $theme): string
+    {
+        $initial=preg_match('/[A-Za-z0-9]/',$theme['name']??'',$match) ? strtoupper($match[0]) : '•';
+        $svg='<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">'
+            .'<rect width="192" height="192" rx="32" fill="#0E68B0"/>'
+            .'<text x="96" y="145" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="138" fill="white">'.$initial.'</text></svg>';
+        $relative='images/site/themes/'.hash('sha256',$svg).'.svg';
+        $target=(new AssetManager($stage))->prepareTarget($relative);
+        if (file_exists($target)) Package::check($this->files->read($target)===$svg,'conflict');
+        else $this->files->write($target,$svg);
+        return '/assets/'.$relative;
     }
 
     public function stage(string $root,array $package,array $review,array $before,array $choice,string $actor): array
@@ -170,10 +216,11 @@ final class DeliverySite
         }
         if ($choice['menus']) $needed[]=$data['menus'];
         $references=Package::json($needed);
-        if ($selected || $choice['branding'] || $choice['menus']) {
+        $favicon=self::faviconMedia($package);
+        if ($favicon!==null || $selected || $choice['branding'] || $choice['menus']) {
             $assets=new AssetManager($stage);
             foreach ($data['media'] as $image) {
-                if (!$all && !str_contains($references,$image['url'])) continue;
+                if (!$all && $image['url']!==$favicon && !str_contains($references,$image['url'])) continue;
                 $url=$map[$image['url']];
                 $this->files->write($assets->prepareTarget(substr($url,8)),$package['files'][$image['file']]);
             }
@@ -189,7 +236,8 @@ final class DeliverySite
             $repo->publish($id,$draft['revision']);
         }
         $site=$this->config->site();
-        $site['theme']=$slug;
+        $site['theme_favicons'][$slug]=$favicon!==null ? $map[$favicon] : $this->initialIcon($stage,$theme);
+        BrandAssetManager::selectTheme($site,$slug);
         $html=new HtmlContent($stage,$site);
         $pages=new PageRepository($stage,$this->files,$html);
         $posts=new PostRepository($stage,$this->files,$html);

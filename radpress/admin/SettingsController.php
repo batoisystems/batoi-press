@@ -331,6 +331,9 @@ final class SettingsController
                 $site['favicon'] = $favicon;
             } elseif ($request->input('remove_favicon') === '1') {
                 unset($site['favicon']);
+                if (isset($site['theme_favicons'][$site['theme']])) {
+                    $site['theme_favicons'][$site['theme']] = '';
+                }
             }
 
             $darkLogo = $branding->saveUpload((array)($_FILES['brand_logo_dark'] ?? []), 'logo-dark');
