@@ -16,6 +16,6 @@ foreach (['owner', 'admin'] as $role) {
     foreach (['https://www.batoi.com/blogs/developers/website-health-checks-seo-aeo-security', 'https://www.youtube.com/watch?v=LwJfd1UNzxw'] as $url) {
         mediaPerfCheck(substr_count($health->content(), 'href="' . $url . '" target="_blank" rel="noopener"') === 1, 'health resource opens separately');
     }
-    mediaPerfCheck(str_contains($health->content(), 'href="' . bp_url($checklist) . '" download'), 'health checklist downloads from the installation');
+    mediaPerfCheck(str_contains($health->content(), 'href="' . bp_url('/assets/batoi-press/website-health-checklist.pdf') . '" download'), 'health checklist downloads from the installation');
 }
 echo "Hosting health checks passed\n";

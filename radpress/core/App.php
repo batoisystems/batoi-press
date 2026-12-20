@@ -79,7 +79,7 @@ final class App
         $products = new ProductRepository($config->paths(), $files, $html);
 
         $manualMaintenance = !$healthReport && !empty($site['maintenance_enabled']) && !str_starts_with($request->path, '/admin');
-        $assetRequest = preg_match('#^/(?:assets|theme-assets|media)/#', $request->path) === 1;
+        $assetRequest = $request->path === '/favicon.ico' || preg_match('#^/(?:assets|theme-assets|media)/#', $request->path) === 1;
         $adminPreview = false;
         if ($manualMaintenance && !$assetRequest) {
             $settings = (array)($config->security()['session'] ?? []);

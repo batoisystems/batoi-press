@@ -7,6 +7,7 @@ use RuntimeException;
 
 final class BrandAssetManager
 {
+    public const DEFAULT_FAVICON = '/assets/img/batoi-press/press-color-tile-32.png';
     private const LOGO_EXTENSIONS = ['gif', 'jpg', 'jpeg', 'png', 'svg', 'webp'];
     private const FAVICON_EXTENSIONS = ['ico', 'jpg', 'jpeg', 'png', 'svg', 'webp'];
 
@@ -27,7 +28,7 @@ final class BrandAssetManager
 
         $favicon = $this->resolveUrl((string)($site['favicon'] ?? ''));
         if ($favicon === null) {
-            $fallback = '/assets/img/batoi-press/press-color-tile-32.png';
+            $fallback = self::DEFAULT_FAVICON;
             $favicon = is_file($this->paths->publicPath(ltrim($fallback, '/'))) ? $fallback : null;
         }
 

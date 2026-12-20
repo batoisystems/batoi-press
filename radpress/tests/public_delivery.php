@@ -49,6 +49,45 @@ try {
     $hashes = array_map(static fn(string $path): string => hash_file('sha256', $path), $protected);
 
     $app = new App($root);
+    $cookie = ['HTTP_COOKIE' => 'session=test'];
+    foreach (['site.css', 'site.js', 'font.woff2', 'hero.webp'] as $filename) {
+        $files->write($theme . '/assets/' . $filename, 'fixture');
+        $asset = '/theme-assets/custom/' . $filename;
+        $query = ['v' => '1.0', 'h' => substr(hash('sha256', 'fixture'), 0, 16)];
+        $response = $app->handle($request($asset, $cookie, $query));
+        deliveryCheck($response->status() === 200 && $response->headers()['Cache-Control'] === 'private, max-age=600, must-revalidate'
+            && $response->headers()['Vary'] === 'Cookie, Authorization', 'cookie-bearing theme assets allow brief browser reuse');
+        $conditional = $app->handle($request($asset, $cookie + ['HTTP_IF_NONE_MATCH' => $response->headers()['ETag']], $query));
+        deliveryCheck($conditional->status() === 304 && $conditional->headers()['Cache-Control'] === $response->headers()['Cache-Control'], 'private asset revalidation');
+        deliveryCheck(str_contains($app->handle($request($asset, [], $query))->headers()['Cache-Control'], 'immutable'), 'anonymous fingerprint is immutable');
+    }
+    foreach ([[['HTTP_AUTHORIZATION' => 'Bearer test'], []], [['REMOTE_USER' => 'owner'], []], [[], ['preview' => '1']], [[], ['h' => 'stale']]] as [$headers, $query]) {
+        deliveryCheck($app->handle($request($asset, $headers + $cookie, $query))->headers()['Cache-Control'] === 'private, no-store', 'sensitive and unexpected requests stay uncached');
+    }
+    $pdf = '/assets/batoi-press/website-health-checklist.pdf';
+    $legacy = '/assets/docs/batoi-website-health-checklist.pdf';
+    deliveryCheck($app->handle($request($pdf))->status() === 404, 'missing checklist');
+    $files->write($root . '/public_html' . $legacy, '%PDF-fixture');
+    $download = $app->handle($request($pdf, $cookie));
+    ob_start();
+    $download->send();
+    deliveryCheck(ob_get_clean() === '%PDF-fixture' && $download->headers()['Content-Type'] === 'application/pdf'
+        && $download->headers()['Content-Disposition'] === 'attachment; filename="batoi-website-health-checklist.pdf"'
+        && $download->headers()['Cache-Control'] === 'private, max-age=600, must-revalidate', 'same-origin PDF download');
+    deliveryCheck($app->handle($request($legacy, [], [], 'HEAD'))->status() === 200, 'previous checklist URL');
+    $server = $_SERVER;
+    $_SERVER = $request('/favicon.ico')->server;
+    deliveryCheck($app->handle($request('/favicon.ico'))->headers()['Location'] === '/press/assets/img/batoi-press/press-color-tile-32.png', 'mounted default favicon');
+    $site = $files->readJson($config . '/site.json');
+    $files->write($root . '/radpress/content/assets/images/site/icon.png', 'icon');
+    $files->writeJson($config . '/site.json', $site + ['favicon' => '/assets/images/site/icon.png', 'asset_cache_max_age' => 90]);
+    deliveryCheck($app->handle($request('/favicon.ico'))->headers()['Location'] === '/press/assets/images/site/icon.png', 'mounted custom favicon');
+    deliveryCheck($app->handle($request($asset, $cookie, [], 'HEAD'))->headers()['Cache-Control'] === 'private, max-age=90, must-revalidate', 'shorter site cache duration wins');
+    $files->writeJson($config . '/site.json', $site + ['asset_cache_max_age' => 0]);
+    deliveryCheck($app->handle($request($pdf, $cookie))->headers()['Cache-Control'] === 'private, no-store', 'disabled browser reuse');
+    $files->writeJson($config . '/site.json', $site);
+    $_SERVER = $server;
+
     $robots = $app->handle($request('/robots.txt'));
     deliveryCheck($robots->status() === 200 && str_contains($robots->content(), "Sitemap: $base/sitemap.xml")
         && str_contains($robots->content(), 'Disallow: /press/admin'), 'robots uses the configured mount and domain');

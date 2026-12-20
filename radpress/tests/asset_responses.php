@@ -23,6 +23,7 @@ try {
         checkAsset($response->status() === 206 && emittedAsset($response) === $bytes && (int)$response->headers()['Content-Length'] === strlen($bytes), 'range ' . $range);
     }
     foreach (['bytes=10-','bytes=8-4','bytes=-0'] as $range) checkAsset($make(['HTTP_RANGE'=>$range])->status() === 416, 'unsatisfiable range');
+    checkAsset($make(['HTTP_RANGE'=>'bytes=10-'])->headers()['Cache-Control'] === 'no-store', 'range errors are not cached');
     foreach (['bytes=0-1,4-5', 'bogus', 'items=0-3'] as $range) checkAsset($make(['HTTP_RANGE'=>$range])->status() === 200, 'unsupported range ignored');
     checkAsset($make(['HTTP_RANGE'=>'bytes=0-1','HTTP_IF_RANGE'=>$etag])->status() === 206, 'If-Range match');
     foreach (['"stale"', 'W/' . $etag, 'invalid'] as $value) checkAsset($make(['HTTP_RANGE'=>'bytes=0-1','HTTP_IF_RANGE'=>$value])->status() === 200, 'If-Range mismatch');

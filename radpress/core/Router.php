@@ -111,6 +111,22 @@ final class Router
             return $this->media(rawurldecode(substr($request->path, 7)), $request);
         }
 
+        if ($request->path === '/favicon.ico' && in_array($request->method, ['GET', 'HEAD'], true)) {
+            $paths = $this->config->paths();
+            $icon = (string)($this->config->site()['favicon'] ?? '');
+            if (!preg_match('#^/assets/(?:[\w-]+/)*[\w.-]+\.(?:png|ico|svg|jpe?g|webp)$#iD', $icon)
+                || ((new BrandAssetManager($paths))->resolveUrl($icon) === null
+                    && (new AssetManager($paths))->resolveAsset(substr($icon, 8)) === null)) {
+                $icon = BrandAssetManager::DEFAULT_FAVICON;
+            }
+            return Response::redirect($icon)->withHeader('Cache-Control', 'private, max-age=600');
+        }
+
+        if (in_array($request->path, [AssetResponse::CHECKLIST_DOWNLOAD, AssetResponse::CHECKLIST], true)) {
+            $pdf = $this->config->paths()->publicPath(ltrim(AssetResponse::CHECKLIST, '/'));
+            return AssetResponse::make($pdf, $request, $this->config->site());
+        }
+
         if (str_starts_with($request->path, '/assets/')) {
             return $this->asset(rawurldecode(substr($request->path, 8)), $request);
         }

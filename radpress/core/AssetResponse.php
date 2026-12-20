@@ -5,6 +5,9 @@ namespace Batoi\Press\Core;
 /** Public files only: callers must resolve and authorize the path first. */
 final class AssetResponse
 {
+    public const CHECKLIST = '/assets/docs/batoi-website-health-checklist.pdf';
+    public const CHECKLIST_DOWNLOAD = '/assets/batoi-press/website-health-checklist.pdf';
+
     public static function policy(array $settings, bool $fingerprinted = false): string
     {
         if ($fingerprinted) return 'public, max-age=31536000, immutable';
@@ -34,11 +37,24 @@ final class AssetResponse
         $etag = '"' . $hash . '"';
         $fingerprint = is_string($request->query['h'] ?? null) ? $request->query['h'] : '';
         $immutable = $themeAsset && strlen($fingerprint) === 16 && hash_equals(substr($hash, 0, 16), $fingerprint);
-        $private = $request->header('Cookie') !== '' || $request->header('Authorization') !== ''
-            || isset($request->server['PHP_AUTH_USER']) || isset($request->server['REMOTE_USER']);
+        $cache = self::policy($settings, $immutable);
+        $authenticated = $request->header('Authorization') !== '' || isset($request->server['PHP_AUTH_USER'])
+            || isset($request->server['REMOTE_USER']) || isset($request->server['REDIRECT_HTTP_AUTHORIZATION']);
+        $checklist = in_array($request->path, [self::CHECKLIST_DOWNLOAD, self::CHECKLIST], true);
+        if ($authenticated || $request->header('Cookie') !== '' || $checklist) {
+            // Only fixed public resources can be reused across page views with cookies.
+            $themeFile = $themeAsset && str_starts_with($request->path, '/theme-assets/')
+                && preg_match('/\.(?:css|m?js|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|ico)$/iD', $path)
+                && !array_diff_key($request->query, ['v' => true, 'h' => true])
+                && (!array_key_exists('v', $request->query) || is_string($request->query['v']))
+                && (!array_key_exists('h', $request->query) || $immutable);
+            $ttl = min(600, (int)($settings['asset_cache_max_age'] ?? 600));
+            $cache = !$authenticated && $ttl > 0 && ($themeFile || ($checklist && !$request->query))
+                ? 'private, max-age=' . $ttl . ', must-revalidate' : 'private, no-store';
+        }
         $headers = ['Content-Type' => AssetManager::mimeType($path), 'ETag' => $etag,
             'Last-Modified' => gmdate('D, d M Y H:i:s', $mtime) . ' GMT',
-            'Cache-Control' => $private ? 'private, no-store' : self::policy($settings, $immutable),
+            'Cache-Control' => $cache,
             'Vary' => 'Cookie, Authorization', 'Accept-Ranges' => 'bytes', 'X-Content-Type-Options' => 'nosniff'];
         $noneMatch = $request->header('If-None-Match');
         $notModified = $noneMatch !== '' ? ($noneMatch === '*' || in_array($etag, array_map(static fn($value) => preg_replace('/^W\//', '', trim($value)), explode(',', $noneMatch)), true))
@@ -56,12 +72,15 @@ final class AssetResponse
             $end = $match[1] === '' || $match[2] === '' ? $size - 1 : min($size - 1, (int)$match[2]);
             if ($size === 0 || $start >= $size || $start > $end) {
                 fclose($stream);
-                return new Response('', 416, $headers + ['Content-Range' => 'bytes */' . $size, 'Content-Length' => '0']);
+                return new Response('', 416, ['Cache-Control' => 'no-store', 'Content-Range' => 'bytes */' . $size, 'Content-Length' => '0'] + $headers);
             }
             $status = 206;
             $offset = $start;
             $length = $end - $start + 1;
             $headers['Content-Range'] = 'bytes ' . $start . '-' . $end . '/' . $size;
+        }
+        if ($request->path === self::CHECKLIST_DOWNLOAD) {
+            $headers['Content-Disposition'] = 'attachment; filename="batoi-website-health-checklist.pdf"';
         }
         $headers['Content-Length'] = (string)$length;
         if ($request->method === 'HEAD') { fclose($stream); return new Response('', $status, $headers); }

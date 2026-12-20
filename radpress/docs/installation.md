@@ -174,8 +174,12 @@ mutable public asset freshness in seconds (3600 by default, capped at 86400), al
 with revalidation. Set it to 0 to revalidate on each use.
 Only theme URLs whose `h` parameter matches their current SHA-256 fingerprint
 receive one-year immutable caching. Filename suffixes and library versions are
-not assumed to identify content. Cookie/Authorization requests use
-`private, no-store`; asset responses vary on those headers. Admin responses are
+not assumed to identify content. Responses vary on Cookie and Authorization.
+With cookies, browsers can privately reuse public theme styles, scripts, fonts
+and images for up to 600 seconds. The bundled Hosting Health checklist uses
+the same private cache limit. A shorter site setting applies to both, and zero
+disables this reuse. Requests with authorization headers and other asset
+requests with cookies use `private, no-store`. Admin responses are
 private and non-stored. Direct files served by Apache/CDN use hosting policies,
 not these PHP policies.
 
