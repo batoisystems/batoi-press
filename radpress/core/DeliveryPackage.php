@@ -18,8 +18,9 @@ final class DeliveryPackage
         'real-estate-1-2-0'=>['slug'=>'real-estate','version'=>'1.2.0','inventory'=>'exchange','archive'=>'journal'],
         'association-1-0-0'=>['slug'=>'association','version'=>'1.0.0','inventory'=>'association','archive'=>'insights'],
         'e-commerce-1-0-0'=>['slug'=>'e-commerce','version'=>'1.0.0','inventory'=>'e-commerce','archive'=>'fieldnotes'],
+        'newspaper-1-0-0'=>['slug'=>'newspaper','version'=>'1.0.0','inventory'=>'newspaper','archive'=>'dispatch'],
     ];
-    public const BRAND_COLLECTIONS = ['collections:estate-brand','collections:design-brand','collections:association-brand','collections:e-commerce-brand'];
+    public const BRAND_COLLECTIONS = ['collections:estate-brand','collections:design-brand','collections:association-brand','collections:e-commerce-brand','collections:newspaper-brand'];
 
     public static function json(array $a): string
     {

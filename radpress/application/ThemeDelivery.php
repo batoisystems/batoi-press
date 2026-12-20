@@ -33,6 +33,9 @@ final class ThemeDelivery
             '/resources'=>['q','format','topic','access'],
             '/insights'=>['category','page'],
         ],
+        'newspaper-1-0-0'=>[
+            '/dispatch'=>['category','page'], '/story-index'=>['q','desk','day'],
+        ],
         'e-commerce-1-0-0'=>[
             '/store'=>self::STORE_FILTERS, '/men'=>self::STORE_FILTERS, '/women'=>self::STORE_FILTERS,
             '/packs'=>self::STORE_FILTERS, '/footwear'=>self::STORE_FILTERS, '/sale'=>self::STORE_FILTERS,
@@ -107,6 +110,11 @@ final class ThemeDelivery
             }
             return $m[1].'="'.$mount.'/theme-preview/'.$id.$path.($fragment!==''?'#'.$fragment:'').'"';
         },$response->content());
+        if ($state['slug']==='newspaper-1-0-0') {
+            // Keep preview bookmarks and reading preferences separate from the active newspaper.
+            $html=str_replace('data-root="'.bp_attr($mount ?: '/').'"',
+                'data-root="'.bp_attr($mount.'/theme-preview/'.$id).'"',$html);
+        }
         if ($state['slug']==='e-commerce-1-0-0') {
             // Scope storefront links, per-tab demo selections and embedded catalog images to this preview.
             $preview=$mount.'/theme-preview/'.$id;
