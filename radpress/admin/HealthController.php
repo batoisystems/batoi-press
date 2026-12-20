@@ -13,7 +13,10 @@ final class HealthController
     public function index(?Request $request = null, ?Csrf $csrf = null): Response
     {
         if (!in_array(AdminAccess::role($this->user), ['owner', 'admin'], true)) return Response::html('Forbidden', 403)->withHeader('Cache-Control', 'private, no-store');
-        $body = AdminLayout::pageHeader('Hosting Health', 'Review the installation and its public content.');
+        $resources = AdminLayout::buttonLink('Read about the 13 checks', 'https://www.batoi.com/blogs/developers/website-health-checks-seo-aeo-security', 'file', true, newTab: true)
+            . AdminLayout::buttonLink('Watch Learn in Two Minutes', 'https://www.youtube.com/watch?v=LwJfd1UNzxw', 'play', true, newTab: true)
+            . AdminLayout::buttonLink('Download checklist (PDF)', '/assets/docs/batoi-website-health-checklist.pdf', 'download', true, download: true);
+        $body = AdminLayout::pageHeader('Hosting Health', 'Review the installation and its public content.', $resources);
         if ($request !== null && $csrf !== null) $body .= $this->report($request, $csrf);
         if (AdminAccess::role($this->user) === 'owner') {
             $body .= '<p>Assessment freshness is independent of Studio access. <a href="/admin/connections">Check reporting in Connections</a>.</p>';
