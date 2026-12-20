@@ -5,6 +5,12 @@ namespace Batoi\Press\Update;
 
 final class VersionChecker
 {
+    private const MANIFEST_HEADERS = [
+        'Accept: application/json',
+        'Cache-Control: no-cache, no-store, max-age=0',
+        'Pragma: no-cache',
+    ];
+
     private readonly ?\Closure $fetcher;
 
     public function __construct(private readonly string $manifestUrl, ?callable $fetcher = null, private readonly array $publicKeys = [], private readonly bool $signatureRequired = false)
@@ -17,12 +23,23 @@ final class VersionChecker
         return $this->manifestUrl;
     }
 
+    /** Bypass copies stored before the stable feed stopped advertising a 48-hour lifetime. */
+    public static function manifestRequestUrl(string $url): string
+    {
+        // A custom endpoint may sign its exact URL, including any query parameters.
+        if (!in_array($url, ['https://www.batoi.com/pub/press/latest.json', 'https://batoi.com/pub/press/latest.json'], true)) {
+            return $url;
+        }
+        return $url . '?check=' . bin2hex(random_bytes(12));
+    }
+
     public function check(string $currentVersion): array
     {
         try {
+            $url = self::manifestRequestUrl($this->manifestUrl);
             $raw = $this->fetcher !== null
-                ? ($this->fetcher)($this->manifestUrl)
-                : $this->fetchManifest();
+                ? ($this->fetcher)($url)
+                : $this->fetchManifest($url);
         } catch (\Throwable) {
             // Transport diagnostics must not disclose credentials or internal exception details.
             $raw = false;
@@ -64,17 +81,17 @@ final class VersionChecker
         ];
     }
 
-    private function fetchManifest(): string|false
+    private function fetchManifest(string $url): string|false
     {
         // Both cURL and streams can abort in macOS getaddrinfo after fork.
         // Resolve DNS records directly for these workers, retaining the original
         // HTTPS hostname for SNI and certificate verification. Fail closed if
         // this transport is unavailable; do not fall back to the crashing path.
-        $dns = self::curlDnsOptions($this->manifestUrl);
+        $dns = self::curlDnsOptions($url);
         if ($dns === false) return false;
         $nativeResolverUnsafe = $dns !== [];
         if (function_exists('curl_init')) {
-            $handle = curl_init($this->manifestUrl);
+            $handle = curl_init($url);
             if ($handle !== false) {
                 if (!curl_setopt_array($handle, $dns + [
                     CURLOPT_RETURNTRANSFER => true,
@@ -82,7 +99,7 @@ final class VersionChecker
                     CURLOPT_TIMEOUT => 10,
                     CURLOPT_FOLLOWLOCATION => !$nativeResolverUnsafe,
                     CURLOPT_MAXREDIRS => 3,
-                    CURLOPT_HTTPHEADER => ['Accept: application/json'],
+                    CURLOPT_HTTPHEADER => self::MANIFEST_HEADERS,
                     CURLOPT_USERAGENT => 'Batoi Press Update Checker',
                 ])) return false;
                 $raw = curl_exec($handle);
@@ -95,7 +112,7 @@ final class VersionChecker
         }
 
         if ($nativeResolverUnsafe) return false;
-        return $this->fetchStreamManifest();
+        return $this->fetchStreamManifest($url);
     }
 
     private static function requiresDirectDns(string $os, string $sapi): bool
@@ -124,7 +141,7 @@ final class VersionChecker
     }
 
     /** Stream a direct HTTPS response into a private file, stopping at the byte limit. */
-    public static function downloadHttps(string $url, $file, int $maxBytes, int $timeout): bool
+    public static function downloadHttps(string $url, $file, int $maxBytes, int $timeout, bool $manifest = false): bool
     {
         if (!self::isHttpsUrl($url) || !function_exists('curl_init')) return false;
         $dns = self::curlDnsOptions($url);
@@ -147,6 +164,7 @@ final class VersionChecker
                 return $length;
             },
         ];
+        if ($manifest) $options[CURLOPT_HTTPHEADER] = self::MANIFEST_HEADERS;
         if (!curl_setopt_array($handle, $dns + $options) || curl_exec($handle) !== true) return false;
         return (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE) === 200 && $written > 0 && fflush($file);
     }
@@ -165,7 +183,7 @@ final class VersionChecker
         return $addresses === [] ? null : $host . ':' . (int)($parts['port'] ?? 443) . ':' . implode(',', $addresses);
     }
 
-    private function fetchStreamManifest(): string|false
+    private function fetchStreamManifest(string $url): string|false
     {
         if (!$this->streamTransportAvailable()) {
             return false;
@@ -176,7 +194,7 @@ final class VersionChecker
                 'timeout' => 10,
                 'ignore_errors' => true,
                 'max_redirects' => 3,
-                'header' => "Accept: application/json\r\nUser-Agent: Batoi Press Update Checker\r\n",
+                'header' => implode("\r\n", self::MANIFEST_HEADERS) . "\r\nUser-Agent: Batoi Press Update Checker\r\n",
             ],
             'ssl' => [
                 'verify_peer' => true,
@@ -184,7 +202,7 @@ final class VersionChecker
             ],
         ]);
 
-        $raw = @file_get_contents($this->manifestUrl, false, $context);
+        $raw = @file_get_contents($url, false, $context);
         $headers = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : ($http_response_header ?? []);
         $status = 0;
         foreach ($headers ?? [] as $header) {

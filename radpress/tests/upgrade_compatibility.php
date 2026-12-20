@@ -232,9 +232,10 @@ try {
     ];
     $calls = [];
     $fetch = static function (array $manifest) use ($package, &$calls, $runner): Closure {
-        return static function (string $url, $file, int $limit) use ($manifest, $package, &$calls, $runner): bool {
+        return static function (string $url, $file, int $limit, int $timeout, bool $isManifest = false) use ($manifest, $package, &$calls, $runner): bool {
             $calls[] = $url;
-            if (str_ends_with($url, '/latest.json')) {
+            if ($isManifest) {
+                upgradeCheck(preg_match('~^https://www\.batoi\.com/pub/press/latest\.json\?check=[0-9a-f]{24}$~D', $url) === 1, 'Upgrade must bypass cached stable indexes.');
                 $parallel = $runner->upgradeLatest([], static fn () => throw new RuntimeException('Concurrent updater reached download.'));
                 upgradeCheck(!($parallel['ok'] ?? true) && str_contains($parallel['error'], 'already running'), 'The update lock must cover remote fetch and install.');
                 $body = json_encode($manifest, JSON_THROW_ON_ERROR);
@@ -264,11 +265,14 @@ try {
         $phases[] = $stage;
     });
     upgradeCheck(($installed['ok'] ?? false) && $installed['version'] === '1.1.0' && count($calls) === 2 && is_file($installed['backup']), 'One-click must apply the verified release and create a rollback backup.');
+    upgradeCheck($calls[1] === $index['download_url'], 'Never change the signed package URL.');
+    $firstRequest = $calls[0];
     upgradeCheck($phases === ['checking', 'downloading', 'verifying', 'backing_up', 'installing', 'health_check'], 'Upgrade phases must reflect the actual signed update sequence.');
     upgradeCheck(glob($paths->dataPath('tmp/auto-update-*')) === [], 'The automatic stage must be cleaned up after install.');
     $calls = [];
     $current = $runner->upgradeLatest([], $fetch($signIndex($index)));
     upgradeCheck(($current['no_update'] ?? false) && !$current['manifest_behind'] && count($calls) === 1, 'Repeat clicks must skip package download and install.');
+    upgradeCheck($calls[0] !== $firstRequest, 'Each upgrade must fetch a fresh release index.');
     $calls = [];
     $older = $runner->upgradeLatest([], $fetch($signIndex(array_replace($index, ['version' => '1.0.0']))));
     upgradeCheck(($older['no_update'] ?? false) && $older['manifest_behind'] && count($calls) === 1, 'An older stable manifest must never downgrade the installation.');

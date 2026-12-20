@@ -120,7 +120,7 @@ final class UpdateRunner
         if ($file === false) return ['ok' => false, 'error' => 'Unable to create a temporary release file. Check the server’s temporary storage.'];
         $stageDir = $this->paths->dataPath('tmp/auto-update-' . bin2hex(random_bytes(12)));
         try {
-            if (!$download($manifestUrl, $file, self::MAX_INDEX_BYTES, 10) || !rewind($file)) {
+            if (!$download(VersionChecker::manifestRequestUrl($manifestUrl), $file, self::MAX_INDEX_BYTES, 10, true) || !rewind($file)) {
                 return ['ok' => false, 'error' => 'Unable to fetch the update manifest. Check outbound HTTPS, DNS and CA certificates. The manifest URL must serve the index directly.'];
             }
             $index = stream_get_contents($file, self::MAX_INDEX_BYTES + 1);

@@ -21,6 +21,20 @@ $available = (new VersionChecker('https://example.test/latest.json', static func
     return (string)$manifest;
 }))->check('1.7.0');
 assertVersion($requestedUrl === 'https://example.test/latest.json', 'The configured manifest URL should be fetched.');
+foreach (['https://www.batoi.com/pub/press/latest.json', 'https://batoi.com/pub/press/latest.json'] as $feed) {
+    $requests = [];
+    $checker = new VersionChecker($feed, static function (string $url) use (&$requests, $manifest, $feed): string {
+        $requests[] = $url;
+        return $url === $feed ? '{"version":"1.7.0"}' : (string)$manifest;
+    });
+    foreach ([1, 2] as $attempt) {
+        $result = $checker->check('1.7.0');
+        assertVersion($result['update_available'] && $result['manifest_url'] === $feed && $checker->manifestUrl() === $feed, 'Bypass a stale cached response without changing the configured URL.');
+    }
+    assertVersion(count(array_unique($requests)) === 2, 'Repeated checks must use distinct request URLs.');
+}
+$custom = 'https://www.batoi.com/pub/press/latest.json?channel=private&sig=a%2Bb';
+assertVersion(VersionChecker::manifestRequestUrl($custom) === $custom, 'Do not rewrite signed or customized endpoints.');
 assertVersion(($available['ok'] ?? false) === true, 'A valid update manifest should pass.');
 assertVersion(($available['update_available'] ?? false) === true, 'A newer manifest version should be reported.');
 
