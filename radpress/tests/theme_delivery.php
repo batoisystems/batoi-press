@@ -237,6 +237,47 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
         }
         unset($_COOKIE['batoi_press_session']);
     }
+    if ($stage==='activation' && in_array($scenario,['switch','switch-connect'],true)) {
+        if ($scenario==='switch-connect') {
+            // Model the owner-bound record retained after a direct Exchange activation.
+            $record=$service->record('sample');
+            $record['scope']['site_uid']=$binding['installation_id'];
+            $record['connect']=$record['scope']+$binding;
+            $record['actor']='owner:tester';
+            $f->writeJson($service->root.'/sample/record.json',$record);
+            P::check(rename($service->root.'/sample',$service->root.'/connect-example'));
+        }
+        $slug=$package['theme']['slug'];
+        $controller=fn($who)=>new Batoi\Press\Admin\ThemeTemplateController(Config::load($r),$f,$csrf,new Batoi\Press\Core\AuditLog($c->paths(),$f),$who);
+        $activate=fn($target)=>new Request('POST','/admin/themes/activate',[],['theme'=>$target,'csrf_token'=>$csrf->token()],[]);
+        $action='name="theme" value="'.$slug.'"';
+        $before=S::inventory($c->paths());
+        P::check($controller($user)->activate($activate('default'))->status()===302,'Switch to Versatile');
+        $owner=$controller($user);
+        $page=$owner->themes()->content();
+        P::check(str_contains($page,$action) && str_contains($page,$slug.' · Installed inactive'),'Missing reactivation action or stale status');
+        P::check($controller(['role'=>'admin','username'=>'other'])->activate($activate($slug))->status()!==302);
+        if ($scenario==='switch-connect') {
+            P::check($controller(['role'=>'owner','username'=>'other'])->activate($activate($slug))->status()===409);
+        }
+        P::check($owner->activate(new Request('POST','/admin/themes/activate',[],['theme'=>$slug],[]))->status()===400);
+        $inactive=Config::load($r)->site();
+        $manifest=$c->paths()->themePath($slug.'/theme.json');
+        $original=$f->read($manifest);
+        $f->write($manifest,$original."\n");
+        P::check($owner->activate($activate($slug))->status()===409,'Changed theme activated');
+        $f->write($manifest,$original);
+        P::check(Config::load($r)->site()===$inactive);
+        P::check($owner->activate($activate($slug))->status()===302,'Reactivate delivered theme');
+        P::check(Config::load($r)->site()['theme']===$slug && !str_contains($controller($user)->themes()->content(),$action));
+        $inactive['theme']=$slug;
+        P::check(Config::load($r)->site()===$inactive,'Reactivation changed site settings');
+        $after=S::inventory($c->paths());
+        unset($before['config/site.json'],$after['config/site.json']);
+        P::check($before===$after,'Reactivation rewrote delivered files');
+        echo "Switched to Versatile and reactivated verified theme without reinstalling\n";
+        break;
+    }
     if ($stage==='activation') {
         if ($only) P::check(!glob($c->paths()->contentPath('collections/*.json')));
         if ($source==='exchange' && !$only) {

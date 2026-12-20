@@ -36,6 +36,14 @@ final class DeliveryController
         return true;
     }
 
+    private function status(array $record): string
+    {
+        if ($record['stage']==='activation' && $record['slug']!==($this->config->site()['theme']??'default')) {
+            return self::STATUS['install'];
+        }
+        return self::STATUS[$record['stage']];
+    }
+
     public function panel(): string
     {
         $setup=AdminLayout::buttonLink('Browse Batoi Exchange',PressConnect::ORIGIN.'/exchange/','site',true,true);
@@ -44,7 +52,7 @@ final class DeliveryController
         foreach ($records as $file) {
             $record=(new FileStore())->readJson($file);
             if (isset($record['connect']) && $record['actor']===$this->actor()) {
-                $setup.='<p>'.AdminLayout::buttonLink($record['slug'].' · '.self::STATUS[$record['stage']],PressConnect::PATH.'?delivery='.basename(dirname($file)),'site',true).'</p>';
+                $setup.='<p>'.AdminLayout::buttonLink($record['slug'].' · '.$this->status($record),PressConnect::PATH.'?delivery='.basename(dirname($file)),'site',true).'</p>';
             }
         }
         try {
@@ -88,9 +96,9 @@ final class DeliveryController
         if ($next==='rollback') $revision=$service->revision($s);
         $local=isset($s['connect']);
         $title=$s['manifest']['meta']['slug'].' '.$s['manifest']['meta']['version'];
-        $html=$local ? AdminLayout::pageHeader(ucwords(str_replace('-',' ',$title)),self::STATUS[$stage],
+        $html=$local ? AdminLayout::pageHeader(ucwords(str_replace('-',' ',$title)),$this->status($s),
             AdminLayout::buttonLink('All themes','/admin/themes','back',true))
-            : '<details><summary>'.$e($s['slug']).' · '.self::STATUS[$stage].' · '.($owner?'Admin':'Studio').' · '.$e(substr($id,0,12)).'</summary>';
+            : '<details><summary>'.$e($s['slug']).' · '.$this->status($s).' · '.($owner?'Admin':'Studio').' · '.$e(substr($id,0,12)).'</summary>';
         if ($revision!==$s['revision']) $html.='<p>Content changed since activation. Rollback keeps unrelated changes and stops if a file it would restore has been edited.</p>';
         if (isset($s['backup'])) $html.='<p>Backup of '.$e($s['previous']).' · '.$e(substr($s['backup'],0,12)).'</p>';
         if ($local) $html.='<details><summary>Content, media and compatibility</summary>';

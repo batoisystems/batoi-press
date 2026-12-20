@@ -2,7 +2,7 @@
 declare(strict_types=1);
 namespace Batoi\Press\Application;
 
-use Batoi\Press\Core\{AuditLog,Config,DeliveryPackage as Package,FileStore,Paths,ThemeManager,UifThemeKit};
+use Batoi\Press\Core\{AuditLog,Config,DeliveryPackage as Package,FileStore,Paths,ThemeInstaller,ThemeManager,UifThemeKit};
 use Throwable;
 
 /** Owner and Studio deliveries share a site lock, immutable checkpoints and a recovery journal. */
@@ -64,10 +64,7 @@ final class ThemeDelivery
                 Package::check(is_string($value) && strlen($value)<=250 && !preg_match('/[\x00-\x1f\x7f]/',$value));
             }
         }
-        $binding=isset($state['connect'])?PressConnect::binding($config,$state):(new FileStore())->readJson($config->paths()->dataPath('security/theme-connector.json'));
-        Package::check(($binding['active']??false)===true && ($binding['installation_id']??'')===(new HealthIdentity($config->paths()))->current()
-            && $binding['base_url']===HealthIdentity::base($config->site()));
-        foreach (['workspace_uid','application_uid','profile_uid','site_uid','environment'] as $key) Package::check($binding[$key]===$state['scope'][$key]);
+        $binding=$delivery->verifiedBinding($state);
         if (str_starts_with($state['actor'],'owner:')) Package::check($state['actor']==='owner:'.$user['username']);
         // Asset requests never invoke a theme or fall through to its PHP 404 layout.
         if (str_starts_with($path,'/theme-assets/') || str_starts_with($path,'/assets/images/')) {
@@ -77,7 +74,6 @@ final class ThemeDelivery
                 ? 'theme/'.$state['slug'].'/assets/'.substr($path,strlen($prefix))
                 : 'content'.$path;
             Package::check(isset($state['after'][$key]) && hash_equals($state['seal'],$delivery->seal($state['after'])));
-            Package::key($binding['trust'],$state['scope']['source'],$state['manifest']['kid']);
             $file=$delivery->root.'/'.$id.'/site/radpress/'.$key;
             Package::check(is_file($file) && hash_file('sha256',$file)===$state['after'][$key]);
             return \Batoi\Press\Core\AssetResponse::make($file,$request,$config->site());
@@ -191,6 +187,47 @@ final class ThemeDelivery
     {
         $path=$this->root.'/'.self::id($id).'/record.json';
         return is_file($path)?$this->files->readJson($path):[];
+    }
+
+    /** Switching back selects only the installed files. Never replay a delivery or its sample data. */
+    public function canReactivate(string $slug, string $username): bool
+    {
+        $directory = $this->paths->themePath($slug);
+        if ($username === '' || is_file($directory.'/'.ThemeInstaller::RECEIPT) || !is_file($this->root.'/backup.key')) return false;
+        $installed = null;
+        foreach (glob($this->root.'/*/record.json') ?: [] as $file) {
+            try {
+                $record = $this->record(basename(dirname($file)));
+                if (($record['stage'] ?? '') !== 'activation' || ($record['slug'] ?? '') !== $slug) continue;
+                $actor = $record['actor'] ?? '';
+                if ($actor !== 'owner:'.$username && !str_starts_with($actor, 'studio:')) continue;
+                if (!isset($record['seal'], $record['after']) || !is_array($record['after'])) continue;
+                $expected = [];
+                $prefix = 'theme/'.$slug.'/';
+                foreach ($record['after'] as $path => $hash) {
+                    if (str_starts_with($path, $prefix)) $expected[substr($path, strlen($prefix))] = $hash;
+                }
+                $installed ??= ThemeInstaller::inventory($directory);
+                if (!$expected || $installed !== $expected || !hash_equals($record['seal'], $this->seal($record['after']))) continue;
+                $this->verifiedBinding($record);
+                return true;
+            } catch (Throwable) {
+                // Unreadable or obsolete history cannot authorize a switch.
+                continue;
+            }
+        }
+        return false;
+    }
+
+    private function verifiedBinding(array $state): array
+    {
+        $config=$this->config;
+        $binding=isset($state['connect'])?PressConnect::binding($config,$state):(new FileStore())->readJson($config->paths()->dataPath('security/theme-connector.json'));
+        Package::check(($binding['active']??false)===true && ($binding['installation_id']??'')===(new HealthIdentity($config->paths()))->current()
+            && $binding['base_url']===HealthIdentity::base($config->site()));
+        foreach (['workspace_uid','application_uid','profile_uid','site_uid','environment'] as $key) Package::check($binding[$key]===$state['scope'][$key]);
+        Package::key($binding['trust'],$state['scope']['source'],$state['manifest']['kid']);
+        return $binding;
     }
 
     private function seal(array $inventory): string

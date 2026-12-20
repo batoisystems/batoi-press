@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Admin;
 
+use Batoi\Press\Application\ThemeDelivery;
 use Batoi\Press\Application\ThemeDeployment;
 use Batoi\Press\Application\ThemeStarter;
 use Batoi\Press\Content\PageRepository;
@@ -61,6 +62,17 @@ final class ThemeTemplateController
         return isset(DeliveryPackage::EXCHANGE_THEMES[$slug]) || str_starts_with($slug, ThemeInstaller::DEPLOYMENT_PREFIX);
     }
 
+    private function canReactivate(string $slug): bool
+    {
+        if (($this->user['role'] ?? '') !== 'owner' || $slug === $this->activeTheme()
+            || !is_dir($this->config->paths()->dataPath('integrations/theme-delivery'))) return false;
+        try {
+            return (new ThemeDelivery($this->config, []))->canReactivate($slug, (string)($this->user['username'] ?? ''));
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     public function themes(): Response
     {
         if ($blocked = $this->authorize()) {
@@ -114,7 +126,12 @@ final class ThemeTemplateController
             }
             $cards .= '<div class="bp-uif-toolbar">';
             if ($managed && !is_file($this->config->paths()->themePath($slug.'/'.ThemeInstaller::RECEIPT))) {
-                $cards .= '<span>Managed in Theme delivery</span></div></section>';
+                if ($theme['valid'] && $this->canReactivate($slug)) {
+                    $cards .= $this->activateForm($slug, false);
+                } else {
+                    $cards .= '<span>Managed in Theme delivery</span>';
+                }
+                $cards .= '</div></section>';
                 continue;
             }
             if ($managed) {
@@ -129,7 +146,7 @@ final class ThemeTemplateController
             $cards .= AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true);
             $cards .= '<form method="post" action="/admin/themes/duplicate" class="bp-inline-form bp-theme-copy-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '"><input type="text" name="name" aria-label="Duplicated theme name" placeholder="Copy name" required>' . AdminLayout::submitButton('Duplicate', 'copy') . '</form>';
             if (!$isActive && (bool)$theme['valid']) {
-                $cards .= '<form method="post" action="/admin/themes/activate" class="bp-inline-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '">' . AdminLayout::submitButton($theme['starter'] ? 'Activate theme only' : 'Activate', 'check') . '</form>';
+                $cards .= $this->activateForm($slug, $theme['starter']);
             }
             $cards .= '</div></section>';
         }
@@ -246,6 +263,11 @@ final class ThemeTemplateController
             . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true)), $status);
     }
 
+    private function activateForm(string $slug, bool $starter): string
+    {
+        return '<form method="post" action="/admin/themes/activate" class="bp-inline-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '">' . AdminLayout::submitButton($starter ? 'Activate theme only' : 'Activate', 'check') . '</form>';
+    }
+
     public function activate(Request $request): Response
     {
         if ($blocked = $this->authorize()) {
@@ -257,7 +279,9 @@ final class ThemeTemplateController
         }
 
         $theme = $this->sanitizeSlug($request->input('theme'));
-        if ($this->managedTheme($theme)) return $this->deploymentManaged();
+        if ($this->managedTheme($theme) && (array_key_exists('install_starter', $request->post) || !$this->canReactivate($theme))) {
+            return $this->deploymentManaged();
+        }
         if ($theme === '' || !$this->themeExists($theme)) {
             return Response::html($this->layout('Themes', '<p class="bp-error">Theme not found.</p><p>' . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true) . '</p>'), 404);
         }
