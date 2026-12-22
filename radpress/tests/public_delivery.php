@@ -41,7 +41,7 @@ try {
     $files->writeJson($content . '/news/meta.json', ['title' => 'News', 'slug' => 'news', 'status' => 'published', 'seo_title' => 'Our news', 'seo_description' => 'An authored summary.']);
     $files->write($content . '/news/body.html', '<h1>News</h1><p>Announcements.</p>');
     $posts = $root . '/radpress/content/posts';
-    $files->writeJson($posts . '/talk/meta.json', ['title' => 'Talk', 'slug' => 'talk', 'status' => 'published', 'post_type' => 'events']);
+    $files->writeJson($posts . '/talk/meta.json', ['title' => 'Talk', 'slug' => 'talk', 'status' => 'published', 'post_type' => 'events', 'template' => 'post']);
     $files->write($posts . '/talk/body.html', '<p>Talk.</p>');
     $files->writeJson($posts . '/speaker/meta.json', ['title' => 'Speaker', 'slug' => 'speaker', 'status' => 'published', 'post_type' => 'events', 'parent_slug' => 'talk']);
     $files->write($posts . '/speaker/body.html', '<p>Speaker.</p>');
@@ -151,7 +151,11 @@ try {
     deliveryCheck($state($article) === 'BYPASS' && str_contains($article->content(), '<p>Talk.</p>2 related bodies'), 'custom themes retain related bodies, cache off by default');
     $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true, 'related_post_bodies'=>false]);
     $article = $get('/events/talk');
-    deliveryCheck(str_contains($article->content(), '<p>Talk.</p>0 related bodies') && $state($get('/events/talk')) === 'HIT', 'metadata-only related posts preserve the article');
+    deliveryCheck(str_contains($article->content(), '<p>Talk.</p>0 related bodies') && $state($article) === 'MISS' && $state($get('/events/talk')) === 'HIT', 'standard post templates cache the article with metadata-only related posts');
+    $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true, 'comments_enabled'=>true]);
+    deliveryCheck($state($get('/events/talk')) === 'BYPASS', 'article discussions bypass page caching');
+    $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true, 'public_page_cache_paths'=>['/']]);
+    deliveryCheck($state($get()) === 'MISS' && $state($get()) === 'HIT' && $state($get('/events/talk')) === 'BYPASS', 'cache only explicitly selected public routes');
     $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true]);
     $first = $get();
     $hit = $get();
@@ -213,6 +217,13 @@ try {
     deliveryCheck($state($get()) === 'MISS', 'broken cache rebuilt');
     (new \Batoi\Press\Core\Cache(\Batoi\Press\Core\Config::load($root)->paths()))->clear();
     deliveryCheck($state($get()) === 'MISS', 'admin cache clear');
+    $variants = $root . '/radpress/content/assets/images/derived';
+    for ($i = 0; $i < 4150; $i++) touch($variants . '/' . $i . '.webp');
+    deliveryCheck($state($get()) === 'MISS' && $state($get()) === 'HIT', 'image-heavy site can cache anonymous pages');
+    $files->write($variants . '/4149.webp', 'updated');
+    deliveryCheck($state($get()) === 'MISS', 'image changes above the old limit still invalidate pages');
+    for (; $i < 8193; $i++) touch($variants . '/' . $i . '.webp');
+    deliveryCheck($state($get()) === 'BYPASS', 'oversized inventories bypass cache instead of validating a partial listing');
     rename($dir, $dir . '-offline');
     deliveryCheck($state($get()) === 'BYPASS', 'missing cache storage falls back to rendering');
 } finally {

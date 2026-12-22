@@ -8,7 +8,9 @@
 - [x] Improve browser caching and compression for public assets and analytics-only visits. Keep session and private responses isolated.
 - [x] Prioritize linked carousel banners and defer secondary images without overriding explicit author choices.
 - [x] Validate the four Odia Samaj routes using isolated public fixtures, compare with the original code and run the regression suite.
-- [ ] Confirm the Live connection in batoizone3, deploy to the verified installation and repeat the public tests. Verify hosting compression and HTTP/2 separately.
+- [x] Deploy through the verified Odia Samaj installation and repeat public tests. Verify compression and the negotiated HTTP protocol separately.
+- [x] Test a large image inventory, standard post templates, selected routes and the mobile carousel on Odia Samaj.
+- [ ] Confirm the Studio Live connection in batoizone3 separately. The installation was updated through Press Admin.
 
 ## Scope
 
@@ -53,6 +55,14 @@ A separate copy of the bundled theme under a custom slug tested backwards compat
 - Local Apache served the site's 511 KB UI script in about 132 KB and its 108 KB stylesheet in about 17 KB. Both decoded to the original bytes. Chrome verified the rendered Settings control at widths of 1470 and 390 pixels without horizontal overflow.
 
 ## Release checks
+
+### Odia Samaj follow-up, 22 December 2026
+
+Press Admin confirmed 4.17.0. Version 4.17.1 incorporates the three runtime changes tested on the site. The old entry budget was exceeded by the combination of pages, posts and responsive images. The revised budget checks up to 8,192 entries while retaining the 16 MiB source limit. The standard post template is eligible when comments are off. Hosts can select specific routes to limit the cost of checking the source inventory and disable WebP generation during public requests.
+
+The homepage, About, Odisha Parba 2026 and Manabasa Gurubara article each returned a miss and two hits in both final runs. The contact form bypassed caching. HTTP/1.1 and gzip were observed. Two earlier requests returned HTTP 508 before the hosting limits changed. Four rapid requests in separate isolation tests returned HTTP 403 with server configuration denials. Normal navigation and individual forced refreshes passed.
+
+### Verification procedure
 
 1. Verify the existing installation, backup and rollback path through batoizone3. Inspect the installed version, active theme and current server rules. Test a copy with production-scale content first.
 2. Keep the page cache off for the first comparison. Verify the updated public pages, then compare repeat requests with caching enabled. The updater preserves `public_html/.htaccess`. Merge the static compression block where needed and check HTTP/2 at the host.

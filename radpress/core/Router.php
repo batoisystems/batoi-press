@@ -218,7 +218,7 @@ final class Router
             }
             \Batoi\Press\Application\HealthSamples::observe($this->config, $request, $response);
             if ($commentsEnabled) return $response->withHeader('Cache-Control', 'no-cache');
-            return $this->cacheRecord($post, $response);
+            return $this->cacheRecord($post, $response, true);
         }
 
         if (str_starts_with($request->path, '/admin')) {
@@ -260,9 +260,11 @@ final class Router
         return $this->cacheRecord($page, $response);
     }
 
-    private function cacheRecord(array $record, Response $response): Response
+    private function cacheRecord(array $record, Response $response, bool $isPost = false): Response
     {
-        if ($this->cache === null || !in_array($record['template'] ?? 'page', ['page', 'landing'], true)) return $response;
+        if ($this->cache === null) return $response;
+        $templates = $isPost ? ['post', 'page', 'landing'] : ['page', 'landing'];
+        if (!in_array($record['template'] ?? 'page', $templates, true)) return $response;
         $blocks = (array)($record['blocks'] ?? []);
         foreach ($blocks as $block) {
             if (!is_array($block) || !in_array($block['type'] ?? 'html', ['html', 'gallery', 'posts', 'widget'], true)) return $response;

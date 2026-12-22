@@ -11,6 +11,8 @@ final class PublicPageCache
     private const MAX_BYTES = 524288;
     private const TTL = 60;
     private const SLOTS = 128;
+    // Responsive image variants add filesystem entries without adding source bytes.
+    private const MAX_ENTRIES = 8192;
 
     private function __construct(
         private readonly Config $config,
@@ -23,6 +25,8 @@ final class PublicPageCache
     public static function begin(Config $config, Request $request): ?self
     {
         $site = $config->site();
+        $paths = $site['public_page_cache_paths'] ?? null;
+        if ($paths !== null && (!is_array($paths) || !in_array($request->path, $paths, true))) return null;
         if (($site['public_page_cache'] ?? false) !== true || !empty($site['maintenance_enabled'])
             || $request->method !== 'GET' || !PublicDelivery::isPublicRead($request)
             || $request->query || $request->post || $request->rawBody !== '' || $request->header('Range') !== ''
@@ -95,7 +99,7 @@ final class PublicPageCache
                     if (is_link($record)) return null;
                     foreach (['meta.json', 'body.html'] as $source) {
                         $path = $record . '/' . $source;
-                        if (++$count > 4096) return null;
+                        if (++$count > self::MAX_ENTRIES) return null;
                         $stat = @lstat($path);
                         if (!$stat || ($stat['mode'] & 0170000) !== 0100000) return null;
                         $data = self::hashSource($context, $path, $stat['size'], $bytes);
@@ -117,7 +121,7 @@ final class PublicPageCache
                 if (!is_dir($dir)) continue;
                 $iterator = new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS);
                 foreach (new \RecursiveIteratorIterator($iterator) as $entry) {
-                    if (++$count > 4096 || $entry->isLink()) return null;
+                    if (++$count > self::MAX_ENTRIES || $entry->isLink()) return null;
                     $extension = strtolower($entry->getExtension());
                     // New responsive copies change srcset. Avoid reading image payloads on hits.
                     if (in_array($extension, ['jpg','jpeg','png','webp','avif'], true)) {

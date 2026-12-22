@@ -93,7 +93,8 @@ final class Theme
             }
             $mediaSettings = isset($data['page']) ? (array)$data['page'] + ['lazy_images' => true] : ['lazy_images' => $layout === 'post'];
             $content = (new MediaPerformance($this->paths))->markup($content, $mediaSettings, $localizedAssets,
-                $status === 200 && $localizedAssets && $this->warmImages && empty($options['preview_banner']));
+                $status === 200 && $localizedAssets && $this->warmImages && empty($options['preview_banner'])
+                && ($this->site['generate_webp_on_request'] ?? true) !== false);
             if ($localizedAssets && function_exists('bp_localize_markup_urls')) {
                 $content = \bp_localize_markup_urls($content);
             }

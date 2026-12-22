@@ -212,10 +212,15 @@ cookies can return `X-Press-Cache: HIT` for up to 60 seconds. The header is
 absent on bypass. All cookies, authorization, query strings, forced refreshes,
 forms, active plugins, maintenance, commerce and private routes bypass reuse.
 The cache checks source changes and publication schedules on each lookup.
-It stores up to 129 entries of 512 KiB each. Validation stops above 4,096
+It stores up to 129 entries of 512 KiB each. Validation stops above 8,192
 entries or 16 MiB of source files. Large sites and slow disks can make these
 checks expensive. Compare hits and misses with caching off before enabling it.
 Turn it off and clear the runtime cache from Admin to revert.
+
+On busy sites, optionally set `public_page_cache_paths` in `site.json` to an
+array of exact route paths such as `["/", "/about"]`. Other routes skip
+inventory validation and render normally. An empty array bypasses all routes.
+Omit the setting for automatic eligibility. All exclusions above still apply.
 
 Custom themes receive complete related posts by default. If the article
 layout and widgets use only metadata for recent, previous and next posts,
@@ -240,7 +245,9 @@ Batoi Press gives the first visible carousel image priority when it is the first
 content image and defers inactive slides without explicit loading settings.
 Published pages can use WebP variants for existing local JPEG and PNG images.
 Where PHP GD supports WebP, public requests can prepare one eligible image at a
-time for later requests. Originals remain available, including on hosts with
+time for later requests. On CPU-limited hosts, set `generate_webp_on_request`
+to `false` in `site.json` and prepare new variants in Media. Existing variants
+continue to work. Originals remain available, including on hosts with
 read-only media storage. Page-level hero and lazy-loading settings are available
 in the editor.
 
