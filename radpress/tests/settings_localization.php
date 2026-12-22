@@ -108,10 +108,12 @@ try {
     assertSettings($fixtureController->datePreview(new Request('POST','/admin/settings/date-preview',[],$invalid,[]))->status() === 422, 'Oversized preview formats are rejected.');
     $invalid = $previewInput; $invalid['csrf_token'] = 'invalid';
     assertSettings($fixtureController->datePreview(new Request('POST','/admin/settings/date-preview',[],$invalid,[]))->status() === 400, 'Preview requires CSRF.');
-    $saveInput = $previewInput + ['name'=>'Date fixture','base_url'=>'https://example.test','locale'=>'en','expected_revision'=>ContentRevision::for($fixtureConfig->site())];
+    assertSettings(str_contains($formHtml, 'name="public_page_cache"'), 'Settings expose the public page cache.');
+    $saveInput = $previewInput + ['public_page_cache'=>'1','name'=>'Date fixture','base_url'=>'https://example.test','locale'=>'en','expected_revision'=>ContentRevision::for($fixtureConfig->site())];
     $save = $fixtureController->save(new Request('POST', '/admin/settings/save', [], $saveInput, []));
     assertSettings($save->status() === 302, 'Date/time preferences save through normal Settings.');
     $savedConfig = Config::load($fixture);
+    assertSettings(($savedConfig->site()['public_page_cache'] ?? false) === true, 'The public cache opt-in persists.');
     assertSettings($savedConfig->site()['date_format'] === 'd/m/Y' && $savedConfig->site()['time_format'] === 'g:i A' && $savedConfig->site()['private_option'] === 'PRESERVE', 'Formats persist while unrelated site data is preserved.');
     assertSettings($savedConfig->integrations()['recaptcha_version'] === 'v3', 'Saving Settings without a CAPTCHA version uses V3 on a new installation.');
     $stale = $fixtureController->save(new Request('POST','/admin/settings/save',[],$saveInput,[]));

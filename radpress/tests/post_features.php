@@ -66,6 +66,14 @@ try {
         'body' => '<p>Body</p>',
     ], 'owner');
     $adjacent = $posts->adjacentPublished('featured-post');
+    $read = new PostRepository(new Paths($root, ['content'=>'radpress/content', 'data'=>'radpress/data']), new FileStore(), new HtmlContent(), true);
+    $catalog = $read->allPublished(false);
+    assertPost(array_column($catalog, 'slug') === array_column($posts->allPublished(), 'slug') && !array_column($catalog, 'body'),
+        'The request catalog preserves public order without article bodies.');
+    $selection = $read->withPublishedBodies(array_slice($catalog, 0, 1));
+    assertPost(count($selection) === 1 && $selection[0]['slug'] === 'newer-article' && $selection[0]['body'] === '<p>Body</p>',
+        'Only the requested published slice is hydrated.');
+    assertPost(!isset($read->adjacentPublished('featured-post', false)['next']['body']), 'Adjacent links need only metadata.');
     assertPost(($adjacent['previous']['slug'] ?? '') === ($older['slug'] ?? ''), 'previous article should resolve to the next older published post');
     assertPost(($adjacent['next']['slug'] ?? '') === ($newer['slug'] ?? ''), 'next article should resolve to the next newer published post');
     $post = $posts->save([

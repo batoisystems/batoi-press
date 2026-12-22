@@ -56,7 +56,8 @@ final class Router
         private readonly PostRepository $posts,
         private readonly Config $config,
         private readonly ?ProductRepository $productRepository = null,
-        private readonly StudioResolver $studioResolver = new StudioResolver()
+        private readonly StudioResolver $studioResolver = new StudioResolver(),
+        private readonly ?PublicPageCache $cache = null
     ) {
     }
 
@@ -139,7 +140,7 @@ final class Router
         $postType = explode('/', trim($request->path, '/'))[0];
         $isPostType = in_array($postType, $this->posts->types(), true);
         if ($isPostType && $request->path === '/' . $postType) {
-            $publishedPosts = array_values(array_filter($this->posts->allPublished(), static fn(array $post): bool => ($post['post_type'] ?? 'blog') === $postType));
+            $publishedPosts = array_values(array_filter($this->posts->allPublished(false), static fn(array $post): bool => ($post['post_type'] ?? 'blog') === $postType));
             $categories = PostCategoryView::categories($publishedPosts);
             $category = $request->input('category');
             if ($category !== '' && !in_array($category, $categories, true)) return $this->notFound();
@@ -153,7 +154,7 @@ final class Router
                 return $this->notFound();
             }
             return $this->theme->render($category === '' ? 'blog' : 'category', [
-                'posts' => array_slice($publishedPosts, ($pageNumber - 1) * $perPage, $perPage),
+                'posts' => $this->posts->withPublishedBodies(array_slice($publishedPosts, ($pageNumber - 1) * $perPage, $perPage)),
                 'postUrls' => $this->posts->publicPaths($publishedPosts),
                 'pageNumber' => $pageNumber,
                 'pageCount' => $pageCount,
@@ -198,14 +199,16 @@ final class Router
             if (is_array($post['blocks'] ?? null) && $post['blocks'] !== []) {
                 $post['body'] = (new PageBlockRenderer($this->config->paths(), $this->posts, $this->products(), $this->config->site()))->render($post['blocks']);
             }
-            $adjacent = $this->posts->adjacentPublished((string)($post['slug'] ?? ''));
+            // Legacy PHP themes may use full bodies in their related article templates.
+            $withBodies = $this->theme->usesRelatedBodies();
+            $adjacent = $this->posts->adjacentPublished((string)($post['slug'] ?? ''), $withBodies);
             $response = $this->theme->render('post', [
                 'post' => $post,
                 'title' => (string)$post['title'],
                 'canonicalPath' => $postPath,
                 'discussionHtml' => $discussion['html'],
                 'widgets' => $this->sidebarWidgets(),
-                'recentPosts' => $this->posts->allPublished(),
+                'recentPosts' => $this->posts->allPublished($withBodies),
                 'postUrls' => $this->posts->publicPaths($this->posts->allPublished(false)),
                 'previousPost' => $adjacent['previous'],
                 'nextPost' => $adjacent['next'],
@@ -214,7 +217,8 @@ final class Router
                 return $response->withHeader('Cache-Control', 'private, no-store')->withHeader('X-Robots-Tag', 'noindex, follow');
             }
             \Batoi\Press\Application\HealthSamples::observe($this->config, $request, $response);
-            return $commentsEnabled ? $response->withHeader('Cache-Control', 'no-cache') : $response;
+            if ($commentsEnabled) return $response->withHeader('Cache-Control', 'no-cache');
+            return $this->cacheRecord($post, $response);
         }
 
         if (str_starts_with($request->path, '/admin')) {
@@ -253,7 +257,17 @@ final class Router
         $response = $this->renderPage($page, ($page['template'] ?? '') === 'contact' && ($request->query['contact'] ?? '') === 'sent'
             ? ['status' => 'sent'] : []);
         \Batoi\Press\Application\HealthSamples::observe($this->config, $request, $response);
-        return $response;
+        return $this->cacheRecord($page, $response);
+    }
+
+    private function cacheRecord(array $record, Response $response): Response
+    {
+        if ($this->cache === null || !in_array($record['template'] ?? 'page', ['page', 'landing'], true)) return $response;
+        $blocks = (array)($record['blocks'] ?? []);
+        foreach ($blocks as $block) {
+            if (!is_array($block) || !in_array($block['type'] ?? 'html', ['html', 'gallery', 'posts', 'widget'], true)) return $response;
+        }
+        return $this->cache->store($response);
     }
 
     public static function homepageSlug(array $site): string
@@ -295,12 +309,12 @@ final class Router
             $page['body'] = (new PageBlockRenderer($this->config->paths(), $this->posts, $this->products(), $this->config->site()))->render($page['blocks']);
         }
         $showLatest = !empty($page['show_latest_posts']);
-        $publishedPosts = $this->posts->allPublished($showLatest);
+        $publishedPosts = $this->posts->allPublished(false);
         return [
             'page' => $page,
             'title' => (string)($page['title'] ?? ''),
             'postUrls' => $this->posts->publicPaths($publishedPosts),
-            'latestPosts' => $showLatest ? array_slice($publishedPosts, 0, $limit) : [],
+            'latestPosts' => $showLatest ? $this->posts->withPublishedBodies(array_slice($publishedPosts, 0, $limit)) : [],
             'contact' => $contact + [
                 'status' => '',
                 'recaptcha_site_key' => (string)($integrations['recaptcha_site_key'] ?? ''),

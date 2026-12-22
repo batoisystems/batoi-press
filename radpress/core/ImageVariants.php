@@ -5,6 +5,8 @@ namespace Batoi\Press\Core;
 /** Optional GD derivatives; originals are never replaced. */
 final class ImageVariants
 {
+    private bool $queued = false;
+
     public function __construct(private readonly Paths $paths) {}
 
     public function generate(string $url, bool $webpOnly = false): array
@@ -21,9 +23,9 @@ final class ImageVariants
         // Do not replace animated PNG/WebP playback with a still derivative.
         if (str_contains($encoded, 'acTL') || str_contains($encoded, 'ANIM')) return [];
         $source = @imagecreatefromstring($encoded);
+        $hash = hash('sha256', $encoded);
         unset($encoded);
         if ($source === false) return [];
-        $hash = hash_file('sha256', $image['path']);
         $variants = [];
         try {
             $encoders = $webpOnly ? ['webp' => 'imagewebp'] : ['webp' => 'imagewebp', 'avif' => 'imageavif'];
@@ -44,21 +46,26 @@ final class ImageVariants
                             $variants[] = ['url' => '/assets/' . $relative, 'width' => $width, 'format' => $format];
                         }
                     } catch (\Throwable $exception) { /* Unsupported encoder: retain the original. */ }
-                    finally { imagedestroy($target); if (is_file($temporary)) unlink($temporary); }
+                    finally { unset($target); if (is_file($temporary)) unlink($temporary); }
                 }
             }
-        } finally { imagedestroy($source); }
+        } finally { unset($source); }
         (new FileStore())->writeJson($this->manifest($image['url']), ['sha256' => $hash, 'variants' => $variants]);
         return $variants;
     }
 
     public function scheduleWebp(array $image): bool
     {
+        return $this->queueWebp($image);
+    }
+
+    private function queueWebp(array $image, ?string $hash = null): bool
+    {
         $url = $image['url'];
         if (!function_exists('imagewebp') || !preg_match('/\.(?:jpe?g|png)$/iD', $url)
             || $image['width'] < 480 || $image['width'] * $image['height'] > 4000000
             || filesize($image['path']) > 4194304 || !is_writable($this->paths->dataPath('cache'))) return false;
-        $hash = hash_file('sha256', $image['path']);
+        $hash ??= hash_file('sha256', $image['path']);
         if ($hash === false || $this->attempted($url, $hash)) return false;
 
         register_shutdown_function(function () use ($url, $hash): void {
@@ -84,13 +91,14 @@ final class ImageVariants
         return true;
     }
 
-    public function srcset(array $image, bool $localized = true): string
+    public function srcset(array $image, bool $localized = true, bool $warm = false): string
     {
         $file = $this->manifest($image['url']);
         $hash = hash_file('sha256', $image['path']);
+        if ($hash === false) return '';
         if (is_file($file)) {
-            $data = (new FileStore())->readJson($file);
-            if (($data['sha256'] ?? '') !== $hash) return '';
+            $data = json_decode((string)@file_get_contents($file), true);
+            if (($data['sha256'] ?? '') !== $hash) $data = [];
         } else {
             // Cache maintenance must not remove responsive behavior for existing copies.
             $data = ['variants' => []];
@@ -105,6 +113,7 @@ final class ImageVariants
             $url = (string)($variant['url'] ?? '');
             if ((new MediaPerformance($this->paths))->image($url) !== null) $entries[] = ($localized ? \bp_url($url) : $url) . ' ' . (int)$variant['width'] . 'w';
         }
+        if ($entries === [] && $warm && !$this->queued) $this->queued = $this->queueWebp($image, $hash);
         return implode(', ', $entries);
     }
 

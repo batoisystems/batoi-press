@@ -75,7 +75,7 @@ final class App
         $theme = new Theme($config->paths(), $site, PHP_SAPI !== 'cli' && $request->method === 'GET'
             && PublicDelivery::isPublicRead($request));
         $pages = new PageRepository($config->paths(), $files, $html);
-        $posts = new PostRepository($config->paths(), $files, $html);
+        $posts = new PostRepository($config->paths(), $files, $html, PublicDelivery::isPublicRead($request));
         $products = new ProductRepository($config->paths(), $files, $html);
 
         $manualMaintenance = !$healthReport && !empty($site['maintenance_enabled']) && !str_starts_with($request->path, '/admin');
@@ -101,7 +101,13 @@ final class App
             }
         }
 
-        $response = (new Router($theme, $pages, $posts, $config, $products, $this->studioResolver))->dispatch($request);
+        $cache = $healthReport || $manualMaintenance || $assetRequest ? null : PublicPageCache::begin($config, $request);
+        $response = $cache?->read();
+        if ($response === null) {
+            $response = (new Router($theme, $pages, $posts, $config, $products, $this->studioResolver, $cache))->dispatch($request);
+        } else {
+            \Batoi\Press\Application\HealthSamples::observe($config, $request, $response);
+        }
         if ($adminPreview) $response = $response->withHeader('Cache-Control', 'private, no-store')->withHeader('X-Robots-Tag', 'noindex, nofollow');
         if (str_starts_with($request->path, '/admin')) $response = $response->withHeader('Cache-Control', 'private, no-store');
         if (!$pairing) $response = PublicDelivery::compress($request, $response, $site);

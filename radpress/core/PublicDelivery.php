@@ -11,6 +11,24 @@ final class PublicDelivery
             && !preg_match('~^/(?:admin|install|api|mcp|forms|contact|commerce|account|cart|checkout|\\.well-known)(?:[/.]|$)~i', $request->path);
     }
 
+    public static function anonymous(Request $request): bool
+    {
+        return $request->header('Cookie') === '' && empty($_COOKIE) && $request->header('Authorization') === ''
+            && !isset($request->server['PHP_AUTH_USER']) && !isset($request->server['REMOTE_USER'])
+            && !isset($request->server['REDIRECT_HTTP_AUTHORIZATION']);
+    }
+
+    /** Recognize only the analytics cookies written by the bundled Google tag. */
+    public static function analyticsOnly(Request $request): bool
+    {
+        $cookies = $request->header('Cookie');
+        if ($cookies === '') return false;
+        foreach (explode(';', $cookies) as $cookie) {
+            if (!preg_match('/^_ga(?:_[A-Z0-9]+)?=[A-Za-z0-9.$_-]+$/D', trim($cookie))) return false;
+        }
+        return true;
+    }
+
     public static function canonicalHost(Request $request, string $base): ?Response
     {
         if (!self::isPublicRead($request) || $request->header('Authorization') !== ''
@@ -55,14 +73,14 @@ final class PublicDelivery
         if (session_status() === PHP_SESSION_ACTIVE) return $response;
 
         $response = $response->varyOn('Accept-Encoding', 'Cookie', 'Authorization');
-        if ($request->header('Cookie') !== '' || $request->header('Authorization') !== ''
+        if (($request->header('Cookie') !== '' && !self::analyticsOnly($request)) || $request->header('Authorization') !== ''
             || isset($request->server['PHP_AUTH_USER']) || isset($request->server['REMOTE_USER'])
-            || !self::acceptsGzip($request->header('Accept-Encoding'))) return $response;
+            || isset($request->server['REDIRECT_HTTP_AUTHORIZATION']) || !self::acceptsGzip($request->header('Accept-Encoding'))) return $response;
 
         return $response->gzip();
     }
 
-    private static function acceptsGzip(string $value): bool
+    public static function acceptsGzip(string $value): bool
     {
         $qualities = [];
         foreach (explode(',', strtolower($value)) as $part) {

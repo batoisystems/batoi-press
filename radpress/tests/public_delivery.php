@@ -64,6 +64,11 @@ try {
     foreach ([[['HTTP_AUTHORIZATION' => 'Bearer test'], []], [['REMOTE_USER' => 'owner'], []], [[], ['preview' => '1']], [[], ['h' => 'stale']]] as [$headers, $query]) {
         deliveryCheck($app->handle($request($asset, $headers + $cookie, $query))->headers()['Cache-Control'] === 'private, no-store', 'sensitive and unexpected requests stay uncached');
     }
+    $analytics = ['HTTP_COOKIE'=>'_ga=GA1.2.567.123; _ga_GTEST=GS2.1.s123$o1'];
+    $files->write($root . '/radpress/content/assets/images/site/logo.png', 'public');
+    $logo = '/assets/images/site/logo.png';
+    deliveryCheck($app->handle($request($logo, $analytics))->headers()['Cache-Control'] === 'private, max-age=600, must-revalidate', 'analytics-only image reuse');
+    deliveryCheck($app->handle($request($logo, $cookie))->headers()['Cache-Control'] === 'private, no-store', 'session image remains private');
     $pdf = '/assets/batoi-press/website-health-checklist.pdf';
     $legacy = '/assets/docs/batoi-website-health-checklist.pdf';
     deliveryCheck($app->handle($request($pdf))->status() === 404, 'missing checklist');
@@ -125,9 +130,91 @@ try {
             $response = PublicDelivery::compress($uncompressed, $home, []);
             deliveryCheck(!isset($response->headers()['Content-Encoding']), 'excluded representations retain identity bytes');
         }
+        $tracked = PublicDelivery::compress($request('/', $analytics + ['HTTP_ACCEPT_ENCODING'=>'gzip']), $home, []);
+        deliveryCheck(gzdecode($tracked->content()) === $home->content(), 'analytics-only gzip');
+        $mixed = PublicDelivery::compress($request('/', ['HTTP_COOKIE'=>'_ga=abc; session=id','HTTP_ACCEPT_ENCODING'=>'gzip']), $home, []);
+        deliveryCheck(!isset($mixed->headers()['Content-Encoding']), 'analytics and a session remain excluded');
         $private = PublicDelivery::compress($request('/', ['HTTP_ACCEPT_ENCODING' => 'gzip']), $home->withHeader('Cache-Control', 'private, no-store'), []);
         deliveryCheck(!isset($private->headers()['Content-Encoding']), 'private response is never compressed');
     }
+    $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true]);
+    $files->writeJson($config . '/integrations.json', ['analytics_measurement_id'=>'G-TEST1234']);
+    $dir = $root . '/radpress/data/cache';
+    if (!is_dir($dir)) mkdir($dir, 0700, true);
+    $get = static fn(string $path = '/', array $headers = [], array $query = [], string $method = 'GET') =>
+        $app->handle($request($path, $headers + ['HTTPS'=>'on'], $query, $method));
+    $state = static fn($response) => $response->headers()['X-Press-Cache'] ?? 'BYPASS';
+    $files->write($theme . '/layouts/404.php', '<h1>Unavailable</h1>');
+    $files->write($theme . '/layouts/post.php', '<?php echo $post["body"], count(array_column($recentPosts, "body")), " related bodies";');
+    $files->writeJson($config . '/site.json', $site);
+    $article = $get('/events/talk');
+    deliveryCheck($state($article) === 'BYPASS' && str_contains($article->content(), '<p>Talk.</p>2 related bodies'), 'custom themes retain related bodies, cache off by default');
+    $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true, 'related_post_bodies'=>false]);
+    $article = $get('/events/talk');
+    deliveryCheck(str_contains($article->content(), '<p>Talk.</p>0 related bodies') && $state($get('/events/talk')) === 'HIT', 'metadata-only related posts preserve the article');
+    $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true]);
+    $first = $get();
+    $hit = $get();
+    deliveryCheck($state($first) === 'MISS' && $state($hit) === 'HIT' && $first->content() === $hit->content(), 'public cache reuses HTML');
+    deliveryCheck($first->inlineScriptHashes() !== [] && $hit->inlineScriptHashes() === $first->inlineScriptHashes()
+        && $hit->headers()['X-Request-ID'] !== $first->headers()['X-Request-ID'], 'CSP hashes retained and request identity refreshed');
+    foreach ([$cookie, $analytics, ['HTTP_AUTHORIZATION'=>'Basic test'], ['REMOTE_USER'=>'user'], ['HTTP_HOST'=>'other.test'],
+        ['HTTP_RANGE'=>'bytes=0-1'], ['REQUEST_URI'=>'/press/?a=1'], ['HTTPS'=>'off'], ['HTTP_CACHE_CONTROL'=>'no-cache'],
+        ['HTTP_CACHE_CONTROL'=>'no-store'], ['HTTP_PRAGMA'=>'no-cache']] as $headers) {
+        deliveryCheck($state($get('/', $headers)) === 'BYPASS', 'private or noncanonical request');
+    }
+    deliveryCheck($state($get('/', [], ['preview'=>'1'])) === 'BYPASS' && $state($get('/', [], [], 'POST')) === 'BYPASS'
+        && $state($get('/missing')) === 'BYPASS', 'preview, POST and error bypass');
+    if (function_exists('gzencode') && !(bool)ini_get('zlib.output_compression')) {
+        $compressed = $get('/', ['HTTP_ACCEPT_ENCODING'=>'gzip']);
+        deliveryCheck($state($compressed) === 'HIT' && gzdecode($compressed->content()) === $first->content(), 'compression after cache hit');
+    }
+    $body = $content . '/welcome/body.html';
+    $original = $files->read($body);
+    $mtime = filemtime($body);
+    $files->write($body, str_replace('Chamber', 'Updated', $original));
+    touch($body, $mtime);
+    $changed = $get();
+    deliveryCheck($state($changed) === 'MISS' && str_contains($changed->content(), '<h1>Updated</h1>'), 'same size same timestamp file edit');
+    $files->write($body, '<form method="post"><input name="csrf_token"></form>');
+    $files->write($theme . '/layouts/page.php', '<form method="post"><input name="csrf_token"></form>');
+    deliveryCheck($state($get()) === 'BYPASS', 'theme form and tokens never stored');
+    $files->write($theme . '/layouts/page.php', '<?php echo $page["body"];');
+    $files->write($body, $original);
+    $files->writeJson($root . '/radpress/content/menus/main.json', ['items'=>[]]);
+    deliveryCheck($state($get()) === 'MISS' && $state($get()) === 'HIT', 'menu invalidation');
+    $files->write($root . '/radpress/content/assets/images/derived/fixture.webp', 'fixture');
+    deliveryCheck($state($get()) === 'MISS', 'new image variants invalidate HTML');
+    $cacheFile = $dir . '/public-page-home.json';
+    $row = $files->readJson($cacheFile);
+    $row['at'] = time() - 60;
+    $files->writeJson($cacheFile, $row);
+    deliveryCheck($state($get()) === 'MISS', 'expired records are regenerated');
+    $files->writeJson($root . '/radpress/data/plugins/registry.json', ['enabled'=>['forms'=>true]]);
+    deliveryCheck($state($get()) === 'BYPASS', 'active plugin bypass');
+    $files->writeJson($root . '/radpress/data/plugins/registry.json', []);
+    $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true, 'maintenance_enabled'=>true]);
+    deliveryCheck($get()->status() === 503, 'maintenance precedes cache');
+    $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true]);
+    $meta = $files->readJson($content . '/welcome/meta.json');
+    $files->writeJson($content . '/welcome/meta.json', $meta + ['template'=>'checkout']);
+    deliveryCheck($state($get()) === 'BYPASS', 'commerce template on the homepage bypasses storage');
+    $until = time()+2;
+    $files->writeJson($content . '/news/meta.json', array_replace($files->readJson($content . '/news/meta.json'),
+        ['status'=>'scheduled', 'publish_at'=>date(DATE_ATOM, $until)]));
+    $files->writeJson($content . '/welcome/meta.json', $meta + ['unpublish_at'=>date(DATE_ATOM, $until)]);
+    deliveryCheck($get('/news')->status() === 404, 'future publication excluded');
+    deliveryCheck($state($get()) === 'MISS' && $state($get()) === 'HIT', 'cache before unpublishing');
+    while (time() < $until) usleep(20000);
+    deliveryCheck($get()->status() === 404, 'automatic unpublish without a write');
+    deliveryCheck($get('/news')->status() === 200 && $state($get('/news')) === 'HIT', 'automatic publication without a write');
+    $files->writeJson($content . '/welcome/meta.json', $meta);
+    $files->write($dir . '/public-page-home.json', '{broken');
+    deliveryCheck($state($get()) === 'MISS', 'broken cache rebuilt');
+    (new \Batoi\Press\Core\Cache(\Batoi\Press\Core\Config::load($root)->paths()))->clear();
+    deliveryCheck($state($get()) === 'MISS', 'admin cache clear');
+    rename($dir, $dir . '-offline');
+    deliveryCheck($state($get()) === 'BYPASS', 'missing cache storage falls back to rendering');
 } finally {
     if (is_dir($root)) {
         $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);

@@ -48,18 +48,43 @@ final class AssetResponse
                 && !array_diff_key($request->query, ['v' => true, 'h' => true])
                 && (!array_key_exists('v', $request->query) || is_string($request->query['v']))
                 && (!array_key_exists('h', $request->query) || $immutable);
+            $publicMedia = !$request->query && PublicDelivery::analyticsOnly($request)
+                && preg_match('~^/assets/(?:images|styles)/~D', $request->path)
+                && preg_match('/\.(?:css|png|jpe?g|gif|webp|avif|ico)$/iD', $path);
             $ttl = min(600, (int)($settings['asset_cache_max_age'] ?? 600));
-            $cache = !$authenticated && $ttl > 0 && ($themeFile || ($checklist && !$request->query))
+            $cache = !$authenticated && $ttl > 0 && ($themeFile || $publicMedia || ($checklist && !$request->query))
                 ? 'private, max-age=' . $ttl . ', must-revalidate' : 'private, no-store';
         }
         $headers = ['Content-Type' => AssetManager::mimeType($path), 'ETag' => $etag,
             'Last-Modified' => gmdate('D, d M Y H:i:s', $mtime) . ' GMT',
             'Cache-Control' => $cache,
             'Vary' => 'Cookie, Authorization', 'Accept-Ranges' => 'bytes', 'X-Content-Type-Options' => 'nosniff'];
+        // Only buffer small public styles and scripts. Byte ranges always use identity.
+        $encoded = null;
+        if ($size >= 1024 && $size <= 1048576 && ($settings['public_compression'] ?? true) !== false
+            && function_exists('gzencode') && !(bool)ini_get('zlib.output_compression')
+            && preg_match('/\.(?:css|m?js)$/iD', $path)) {
+            $headers['Vary'] .= ', Accept-Encoding';
+            if ($request->header('Range') === '' && PublicDelivery::acceptsGzip($request->header('Accept-Encoding'))) {
+                $source = stream_get_contents($stream, $size);
+                $gzip = is_string($source) && strlen($source) === $size ? gzencode($source, 5) : false;
+                if ($gzip !== false && strlen($gzip) < $size) {
+                    $encoded = $gzip;
+                    $headers['Content-Encoding'] = 'gzip';
+                    $headers['ETag'] = $etag = '"' . hash($algorithm, $gzip) . '"';
+                    unset($headers['Accept-Ranges']);
+                }
+            }
+        }
         $noneMatch = $request->header('If-None-Match');
         $notModified = $noneMatch !== '' ? ($noneMatch === '*' || in_array($etag, array_map(static fn($value) => preg_replace('/^W\//', '', trim($value)), explode(',', $noneMatch)), true))
             : ($request->header('If-Modified-Since') !== '' && ($date = strtotime($request->header('If-Modified-Since'))) !== false && $mtime <= $date);
         if ($notModified) { fclose($stream); return new Response('', 304, $headers); }
+        if ($encoded !== null) {
+            fclose($stream);
+            $headers['Content-Length'] = (string)strlen($encoded);
+            return new Response($request->method === 'HEAD' ? '' : $encoded, 200, $headers);
+        }
         $offset = 0;
         $length = $size;
         $status = 200;

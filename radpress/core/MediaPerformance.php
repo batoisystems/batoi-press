@@ -45,7 +45,7 @@ final class MediaPerformance
         if (!class_exists(\DOMDocument::class)) return $html;
         $slides = [];
         if (preg_match('~\bdata-uif\s*=\s*(["\'])carousel\1~i', $html)) {
-            preg_match_all('~(<(?:article|div)\b[^>]*\bdata-uif-role\s*=\s*(["\'])slide\2[^>]*>)\s*(<img\b[^>]*>)~i',
+            preg_match_all('~(<(?:article|div)\b[^>]*\bdata-uif-role\s*=\s*(["\'])slide\2[^>]*>)\s*(?:<a\b[^>]*>\s*)?(<img\b[^>]*>)~i',
                 $html, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
             foreach ($matches as $slide) {
                 $slides[$slide[3][1]] = preg_match('~\bdata-uif-state\s*=\s*(["\'])active\1~i', $slide[1][0]) === 1;
@@ -54,9 +54,9 @@ final class MediaPerformance
         }
 
         $index = 0;
-        $queued = false;
+        $sets = [];
         $variants = new ImageVariants($this->paths);
-        return preg_replace_callback('/<img\b[^>]*>/i', function ($match) use ($page, &$index, $localized, $warm, $slides, $variants, &$queued) {
+        return preg_replace_callback('/<img\b[^>]*>/i', function ($match) use ($page, &$index, $localized, $warm, $slides, $variants, &$sets) {
             $index++;
             [$tag, $offset] = $match[0];
             $dom = new \DOMDocument();
@@ -82,12 +82,10 @@ final class MediaPerformance
                 $img->setAttribute('fetchpriority', 'high');
             }
             if (!$img->hasAttribute('srcset')) {
-                $set = $variants->srcset($image, $localized);
+                $set = $sets[$image['url']] ??= $variants->srcset($image, $localized, $warm);
                 if ($set !== '') {
                     $img->setAttribute('srcset', $set);
                     if (!$img->hasAttribute('sizes')) $img->setAttribute('sizes', (string)($page['image_sizes'] ?? '100vw'));
-                } elseif ($warm && !$queued) {
-                    $queued = $variants->scheduleWebp($image);
                 }
             }
             return $dom->saveHTML($img);

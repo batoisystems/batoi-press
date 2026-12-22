@@ -25,7 +25,7 @@ final class HealthController
         $rows = (new UpdateHealthCheck($this->config->paths()))->hosting();
         $rows[] = ['name' => 'Public asset Cache-Control', 'status' => 'Application policy', 'help' => AssetResponse::policy($this->config->site())];
         $rows[] = ['name' => 'Verified theme fingerprint Cache-Control', 'status' => 'Application policy', 'help' => AssetResponse::policy($this->config->site(), true)];
-        $rows[] = ['name' => 'Authenticated / cookie asset requests', 'status' => 'Application policy', 'help' => 'private, no-store'];
+        $rows[] = ['name' => 'Private asset requests', 'status' => 'Application policy', 'help' => 'Authorization disables storage. Selected public assets allow brief browser reuse with cookies.'];
         $rows[] = ['name' => 'Compression', 'status' => 'Not verified', 'help' => 'PHP compression setting: ' . ((bool)ini_get('zlib.output_compression') ? 'enabled' : 'disabled') . '. Inspect actual Content-Encoding and Vary headers in the browser; hosting/CDN behavior cannot be established locally.'];
         $body .= '<div class="bp-table-wrap"><table class="bp-table"><thead><tr><th>Check</th><th>Status</th><th>Action / result</th></tr></thead><tbody>';
         foreach ($rows as $row) {

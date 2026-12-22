@@ -38,6 +38,22 @@ try {
     checkAsset($make()->headers()['Cache-Control'] === 'public, max-age=3600, must-revalidate', 'anonymous assets default to one hour');
     checkAsset($make([], 'GET', [], ['asset_cache_max_age'=>0])->headers()['Cache-Control'] === 'public, max-age=0, must-revalidate', 'explicit zero TTL is preserved');
     checkAsset($make([], 'GET', [], ['asset_cache_max_age'=>600])->headers()['Cache-Control'] === 'public, max-age=600, must-revalidate', 'configurable TTL');
+    if (function_exists('gzencode') && !(bool)ini_get('zlib.output_compression')) {
+        $css = $file . '.css';
+        try {
+            $source = str_repeat('.test {color: green}', 250);
+            file_put_contents($css, $source);
+            $style = static fn(array $headers = [], string $method = 'GET') => AssetResponse::make($css, new Request($method, '/theme-assets/test/a.css', [], [], $headers), [], true);
+            $accept = ['HTTP_ACCEPT_ENCODING'=>'gzip'];
+            $packed = $style($accept);
+            $compressed = emittedAsset($packed);
+            checkAsset(gzdecode($compressed) === $source && $packed->headers()['ETag'] !== $style()->headers()['ETag'], 'gzip has distinct validator');
+            checkAsset($style($accept + ['HTTP_IF_NONE_MATCH'=>$packed->headers()['ETag']])->status() === 304, 'gzip conditional request');
+            checkAsset($style($accept, 'HEAD')->headers()['Content-Length'] === (string)strlen($compressed), 'gzip HEAD length');
+            checkAsset(emittedAsset($style($accept + ['HTTP_RANGE'=>'bytes=0-4'])) === '.test', 'identity range with gzip accepted');
+            checkAsset(emittedAsset($style(['HTTP_ACCEPT_ENCODING'=>'gzip;q=0'])) === $source, 'client refuses compressed stylesheet');
+        } finally { unlink($css); }
+    }
     file_put_contents($file, 'ABCDEFGHIJ');
     checkAsset($make(['HTTP_IF_NONE_MATCH'=>$etag])->status() === 200, 'same-length same-second replacement invalidates ETag');
     file_put_contents($file, '');

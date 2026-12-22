@@ -177,8 +177,10 @@ receive one-year immutable caching. Filename suffixes and library versions are
 not assumed to identify content. Responses vary on Cookie and Authorization.
 With cookies, browsers can privately reuse public theme styles, scripts, fonts
 and images for up to 600 seconds. The bundled Hosting Health checklist uses
-the same private cache limit. A shorter site setting applies to both, and zero
-disables this reuse. Requests with authorization headers and other asset
+the same private cache limit. This also applies to query-free public images
+and styles under `/assets/images/` and `/assets/styles/` for visitors with
+only Google Analytics cookies (`_ga` and `_ga_*`). A shorter site setting
+applies to all three cases. Zero disables this reuse. Requests with authorization headers and other asset
 requests with cookies use `private, no-store`. Admin responses are
 private and non-stored. Direct files served by Apache/CDN use hosting policies,
 not these PHP policies.
@@ -197,12 +199,41 @@ and actual proxy/static-file headers require browser inspection; the view report
 “not verified” rather than guessing. Optional encoders and OPcache are separated
 from blocking runtime or operation prerequisites.
 
+### Public page cache
+
+Settings → Performance → Public page cache is off by default. Enable it only
+for themes that serve identical HTML to anonymous visitors. Leave it off for
+personalized themes, external data feeds or custom code that varies by request.
+Use the exact public Base URL, including the scheme and any installation path.
+Keep `radpress/data/cache` writable and outside the public directory.
+
+An eligible first GET returns `X-Press-Cache: MISS`. A repeat visit without
+cookies can return `X-Press-Cache: HIT` for up to 60 seconds. The header is
+absent on bypass. All cookies, authorization, query strings, forced refreshes,
+forms, active plugins, maintenance, commerce and private routes bypass reuse.
+The cache checks source changes and publication schedules on each lookup.
+It stores up to 129 entries of 512 KiB each. Validation stops above 4,096
+entries or 16 MiB of source files. Large sites and slow disks can make these
+checks expensive. Compare hits and misses with caching off before enabling it.
+Turn it off and clear the runtime cache from Admin to revert.
+
+Custom themes receive complete related posts by default. If the article
+layout and widgets use only metadata for recent, previous and next posts,
+set `related_post_bodies` to `false` in `site.json` to skip those body reads.
+Set it to `true` for customized default layouts that require those bodies.
+
 ### Public compression and images
 
-Batoi Press negotiates gzip for eligible public HTML and XML when PHP provides
-zlib. It excludes admin, private responses, authenticated requests, forms,
-and streamed files. Set `public_compression` to `false` in `site.json` if
-the host or CDN manages text compression. Existing Apache rules remain in use.
+Batoi Press negotiates gzip for eligible public HTML and XML with PHP zlib,
+including visits with only the analytics cookies described above. Admin,
+private and authenticated HTML, CSRF fields and byte ranges stay excluded.
+PHP-served CSS and JavaScript from 1 KiB through 1 MiB can also use gzip.
+Set `public_compression` to `false` in `site.json` if the host manages this.
+For direct static files, the bundled Apache configuration uses mod_filter and
+mod_deflate for CSS and JavaScript. Updates preserve `public_html/.htaccess`.
+Merge the static compression block into the existing file if the host permits
+it, or configure compression on the server or CDN. Verify Content-Encoding and
+Vary on the actual assets after deployment.
 
 Native carousel images keep their original URLs and explicit loading settings.
 Batoi Press gives the first visible carousel image priority when it is the first

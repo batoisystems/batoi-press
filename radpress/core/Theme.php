@@ -12,6 +12,12 @@ final class Theme
     ) {
     }
 
+    public function usesRelatedBodies(): bool
+    {
+        $slug = (new ThemeManager($this->paths))->activeSlug($this->site);
+        return ($this->site['related_post_bodies'] ?? ($slug !== 'default')) !== false;
+    }
+
     public function render(string $layout, array $data = [], int $status = 200, array $options = []): Response
     {
         $manager = new ThemeManager($this->paths);
@@ -85,7 +91,7 @@ final class Theme
                 $content = \Batoi\Press\Application\Recaptcha::upgradeBundledContactMarkup($content, $data['contact']);
                 $content = \Batoi\Press\Application\ContactController::withFeedback($content, $data['contact']);
             }
-            $mediaSettings = isset($data['page']) ? (array)$data['page'] + ['lazy_images' => true] : [];
+            $mediaSettings = isset($data['page']) ? (array)$data['page'] + ['lazy_images' => true] : ['lazy_images' => $layout === 'post'];
             $content = (new MediaPerformance($this->paths))->markup($content, $mediaSettings, $localizedAssets,
                 $status === 200 && $localizedAssets && $this->warmImages && empty($options['preview_banner']));
             if ($localizedAssets && function_exists('bp_localize_markup_urls')) {

@@ -53,11 +53,25 @@ final class PostRepository
     {
         $key = $withBody ? 'published' : 'published_meta';
         if ($this->snapshotReads && isset($this->readCache[$key])) return $this->readCache[$key];
+        if ($this->snapshotReads && !$withBody) {
+            return $this->readCache[$key] = array_values(array_filter($this->metadata(), PublicationState::isPublic(...)));
+        }
         $records = (new ContentTransaction($this->paths, $this->files))->read(
             'post', fn (): array => $this->loadAll($withBody, true)
         );
         if ($this->snapshotReads) $this->readCache[$key] = $records;
         return $records;
+    }
+
+    /** Recheck visibility under the repository lock when hydrating a selected slice. */
+    public function withPublishedBodies(array $items): array
+    {
+        $result = [];
+        foreach ($items as $item) {
+            $post = $this->findBySlug((string)($item['slug'] ?? ''));
+            if ($post !== null && PublicationState::isPublic($post)) $result[] = $post;
+        }
+        return $result;
     }
 
     public function all(): array
@@ -91,6 +105,7 @@ final class PostRepository
             $meta = $this->files->readJson($metaFile);
             if ($publicOnly && !PublicationState::isPublic($meta)) continue;
             if ($withBody) $meta['body'] = $this->html->sanitize($this->files->read($bodyFile));
+            else unset($meta['body']);
             $items[] = $meta;
         }
 
@@ -280,9 +295,9 @@ final class PostRepository
         return array_values(array_unique($types));
     }
 
-    public function adjacentPublished(string $slug): array
+    public function adjacentPublished(string $slug, bool $withBody = true): array
     {
-        $posts = $this->allPublished();
+        $posts = $this->allPublished($withBody);
         foreach ($posts as $index => $post) {
             if ((string)($post['slug'] ?? '') !== $slug) {
                 continue;

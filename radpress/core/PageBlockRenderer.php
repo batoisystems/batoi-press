@@ -26,14 +26,9 @@ final class PageBlockRenderer
         if ($depth === 0) {
             $sitePath = $this->paths->configPath('site.json');
             $site = $this->site ?? (is_file($sitePath) ? (new FileStore())->readJson($sitePath) : []);
-            $this->context = [
-                $site,
-                $this->posts->allPublished(), $this->products->published(),
-                (new \Batoi\Press\Content\WidgetRepository($this->paths))->load()['widgets'],
-                new HtmlContent($this->paths, $site),
-            ];
+            $this->context = [$site, new HtmlContent($this->paths, $site)];
         }
-        [$site, $posts, $products, $widgets, $sanitizer] = $this->context;
+        [$site, $sanitizer] = $this->context;
 
         foreach (array_slice($blocks, 0, 30) as $block) {
             if (!is_array($block)) {
@@ -98,7 +93,9 @@ final class PageBlockRenderer
                 continue;
             }
             if ($type === 'posts' || $type === 'products') {
-                $items = $this->filterItems($type === 'posts' ? $posts : $products, (string)($block['category'] ?? ''), (int)($block['limit'] ?? 6));
+                $this->context[$type] ??= $type === 'posts' ? $this->posts->allPublished(false) : $this->products->published();
+                $items = $this->filterItems($this->context[$type], (string)($block['category'] ?? ''), (int)($block['limit'] ?? 6));
+                if ($type === 'posts') $items = $this->posts->withPublishedBodies($items);
                 foreach ($items as &$item) {
                     $item['url'] = $type === 'posts' ? $this->posts->publicPath($item) : '/product/' . rawurlencode((string)($item['slug'] ?? ''));
                     $image = (string)($item['featured_image'] ?? '');
@@ -112,11 +109,12 @@ final class PageBlockRenderer
             }
             if ($type === 'widget') {
                 $wanted = trim((string)($block['widget'] ?? ''));
-                foreach ($widgets as $widget) {
+                $this->context['widgets'] ??= (new \Batoi\Press\Content\WidgetRepository($this->paths))->load()['widgets'];
+                foreach ($this->context['widgets'] as $widget) {
                     if (is_array($widget) && $wanted !== '' && strcasecmp((string)($widget['title'] ?? ''), $wanted) === 0) {
                         $html .= ThemePartial::render($this->paths, $site, 'block-widget', [
                             'title' => $title !== '' ? $title : $wanted, 'block' => $block,
-                            'widget' => $widget, 'body' => $this->widgetBody($widget, $posts),
+                            'widget' => $widget, 'body' => $this->widgetBody($widget, $this->context['posts'] ??= $this->posts->allPublished(false)),
                         ]);
                         break;
                     }

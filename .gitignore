@@ -3,6 +3,7 @@
 !/specs/
 /specs/*
 !/specs/data-collections-implementation-plan.md
+!/specs/public-performance-upgrade.md
 /tools/
 !/.github/
 !/.github/workflows/

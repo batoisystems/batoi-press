@@ -27,7 +27,7 @@ final class CacheController
 
         $body = AdminLayout::pageHeader(
             'Cache',
-            'Manage files in the runtime cache directory. Press does not currently cache rendered public pages.',
+            'Manage generated files and cached public pages. Enable public page caching under Settings.',
             AdminLayout::buttonLink('Back to Dashboard', '/admin', 'back', true)
         );
 
@@ -46,7 +46,7 @@ final class CacheController
         }
         $body .= AdminLayout::section('Cache maintenance', $action, 'This does not clear browser caches, hosting/CDN caches, or PHP OPcache.');
 
-        $guidance = '<p>This screen counts direct directory entries and removes regular files in the runtime cache directory. It does not create a rendered-page cache. Theme assets use verified content fingerprints; other asset freshness follows the configured HTTP cache policy. Investigate browser/CDN headers separately when output looks stale.</p>';
+        $guidance = '<p>This screen counts direct directory entries and removes regular files in the runtime cache directory. Clearing the cache forces eligible pages to render again on the next visit. Theme assets use verified content fingerprints; other asset freshness follows the configured HTTP cache policy. Investigate browser/CDN headers separately when output looks stale.</p>';
         $body .= AdminLayout::section('Operational notes', $guidance, 'Cache clearing is a low-risk maintenance action, but server permissions must be healthy.');
 
         return Response::html($this->layout('Cache', $body));

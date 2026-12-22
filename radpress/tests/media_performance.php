@@ -13,7 +13,7 @@ try {
     $paths = $config->paths();
     $imagePath = $paths->contentPath('assets/images/hero.png');
     $files->write($imagePath, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII='));
-    if (function_exists('imagecreatetruecolor')) { $im=imagecreatetruecolor(1200, 600); imagepng($im, $imagePath); imagedestroy($im); }
+    if (function_exists('imagecreatetruecolor')) { $im=imagecreatetruecolor(1200, 600); imagepng($im, $imagePath); unset($im); }
     $original = hash_file('sha256', $imagePath);
     $media = new MediaPerformance($paths);
     $settings = $media->normalize(['hero_image'=>'/assets/images/hero.png', 'hero_preload'=>'1', 'hero_priority'=>'high','lazy_images'=>'1']);
@@ -32,11 +32,21 @@ try {
         . '</section>', []);
     mediaPerfCheck(substr_count($carousel, 'fetchpriority="high"') === 1 && substr_count($carousel, 'loading="lazy"') === 1
         && substr_count($carousel, 'loading="eager"') === 1, 'carousel prioritizes its initial image and preserves explicit loading');
+    $linked = $media->markup('<section data-uif="carousel"><article data-uif-role="slide">
+        <a href="/brochure.pdf"><img src="/assets/images/hero.png"></a></article>
+        <article data-uif-role="slide"><img src="/assets/images/hero.png"></article></section>', ['lazy_images'=>true]);
+    mediaPerfCheck(substr_count($linked, 'fetchpriority="high"') === 1 && substr_count($linked, 'loading="lazy"') === 1
+        && str_contains($linked, 'href="/brochure.pdf"'), 'linked Odia Samaj banner receives priority without changing the link');
     $variants = (new ImageVariants($paths))->generate('/assets/images/hero.png');
     mediaPerfCheck(hash_file('sha256', $imagePath) === $original, 'original preserved');
     if (function_exists('imagewebp')) {
         mediaPerfCheck(count($variants) >= 1 && str_contains($media->markup('<img src="/assets/images/hero.png">', $settings), 'srcset='), 'WebP generated and responsive');
         mediaPerfCheck(str_contains($media->head($settings), 'imagesrcset='), 'preload selects same responsive representation');
+        $duplicate = $media->markup(str_repeat('<img src="/assets/images/hero.png">', 2), [], true, true);
+        mediaPerfCheck(substr_count($duplicate, 'srcset=') === 2, 'repeated images keep their responsive sources');
+        $manifest = $paths->dataPath('cache/media-variants-' . hash('sha256', '/assets/images/hero.png') . '.json');
+        $files->write($manifest, '{broken');
+        mediaPerfCheck(!str_contains($media->head($settings), 'imagesrcset='), 'a damaged variant manifest falls back to the original');
         (new \Batoi\Press\Core\Cache($paths))->clear();
         mediaPerfCheck(str_contains($media->head($settings), 'imagesrcset='), 'cache clearing preserves existing responsive copies');
     }

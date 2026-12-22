@@ -1,5 +1,14 @@
 Options -Indexes
 
+# Static styles and scripts only. Press negotiates HTML and protects private routes.
+<IfModule mod_filter.c>
+    <IfModule mod_deflate.c>
+        <FilesMatch "\.(?:css|m?js)$">
+            AddOutputFilterByType DEFLATE text/css text/javascript application/javascript
+        </FilesMatch>
+    </IfModule>
+</IfModule>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteCond %{HTTP:Authorization} .
