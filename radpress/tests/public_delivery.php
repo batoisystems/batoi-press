@@ -65,6 +65,9 @@ try {
         deliveryCheck($app->handle($request($asset, $headers + $cookie, $query))->headers()['Cache-Control'] === 'private, no-store', 'sensitive and unexpected requests stay uncached');
     }
     $analytics = ['HTTP_COOKIE'=>'_ga=GA1.2.567.123; _ga_GTEST=GS2.1.s123$o1'];
+    $query = ['v' => '1.0', 'h' => substr(hash('sha256', 'fixture'), 0, 16)];
+    deliveryCheck($app->handle($request($asset, $analytics, $query))->headers()['Cache-Control'] === 'private, max-age=31536000, immutable', 'fingerprinted analytics-only theme asset');
+    deliveryCheck($app->handle($request($asset, $analytics + ['HTTP_AUTHORIZATION'=>'Bearer test'], $query))->headers()['Cache-Control'] === 'private, no-store', 'authorized fingerprint bypass');
     $files->write($root . '/radpress/content/assets/images/site/logo.png', 'public');
     $logo = '/assets/images/site/logo.png';
     deliveryCheck($app->handle($request($logo, $analytics))->headers()['Cache-Control'] === 'private, max-age=600, must-revalidate', 'analytics-only image reuse');
@@ -92,6 +95,7 @@ try {
     deliveryCheck($app->handle($request($asset, $cookie, [], 'HEAD'))->headers()['Cache-Control'] === 'private, max-age=90, must-revalidate', 'shorter site cache duration wins');
     $files->writeJson($config . '/site.json', $site + ['asset_cache_max_age' => 0]);
     deliveryCheck($app->handle($request($pdf, $cookie))->headers()['Cache-Control'] === 'private, no-store', 'disabled browser reuse');
+    deliveryCheck($app->handle($request($asset, $analytics, $query))->headers()['Cache-Control'] === 'private, no-store', 'zero disables private fingerprint reuse');
     $files->writeJson($config . '/site.json', $site);
     $_SERVER = $server;
 
@@ -156,7 +160,27 @@ try {
     deliveryCheck($state($get('/events/talk')) === 'BYPASS', 'article discussions bypass page caching');
     $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true, 'public_page_cache_paths'=>['/']]);
     deliveryCheck($state($get()) === 'MISS' && $state($get()) === 'HIT' && $state($get('/events/talk')) === 'BYPASS', 'cache only explicitly selected public routes');
+    $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true, 'public_page_cache_paths'=>['/', '/events'], 'public_page_cache_analytics'=>true]);
+    deliveryCheck($state($get('/', $analytics)) === 'BYPASS' && $state($get()) === 'MISS', 'analytics cannot populate the shared cache');
+    deliveryCheck($state($get('/', $analytics)) === 'HIT', 'analytics can reuse the anonymous entry when selected');
+    foreach ([$analytics + ['HTTP_AUTHORIZATION'=>'Basic test'], $analytics + ['REMOTE_USER'=>'user'],
+        $analytics + ['REDIRECT_HTTP_AUTHORIZATION'=>'Basic test'], $analytics + ['PHP_AUTH_USER'=>'user'],
+        ['HTTP_COOKIE'=>'_ga=abc; session=test'], ['HTTP_COOKIE'=>'_ga=abc; preference=dark']] as $headers) {
+        deliveryCheck($state($get('/', $headers)) === 'BYPASS', 'analytics never overrides private state');
+    }
+    $files->write($theme . '/layouts/blog.php', '<h1>Events</h1>');
+    $talkMeta = $files->readJson($posts . '/talk/meta.json');
+    $files->writeJson($posts . '/talk/meta.json', $talkMeta + ['category'=>'Events']);
+    $archive = $get('/events');
+    deliveryCheck(str_contains($archive->content(), 'bp-category-filter') && $state($archive) === 'MISS'
+        && $state($get('/events', $analytics)) === 'HIT', 'explicitly selected public archive with category filter');
+    deliveryCheck($state($get('/events', [], ['page'=>'1'])) === 'BYPASS', 'archive query bypass');
+    $files->write($theme . '/layouts/blog.php', '<form method="post"><button>Send</button></form>');
+    deliveryCheck($state($get('/events')) === 'BYPASS', 'archive with additional form cannot populate cache');
+    $files->writeJson($posts . '/talk/meta.json', $talkMeta);
+    $files->write($theme . '/layouts/blog.php', '<h1>Events</h1>');
     $files->writeJson($config . '/site.json', $site + ['public_page_cache'=>true]);
+    deliveryCheck($state($get('/events')) === 'BYPASS', 'no implicit archive caching');
     $first = $get();
     $hit = $get();
     deliveryCheck($state($first) === 'MISS' && $state($hit) === 'HIT' && $first->content() === $hit->content(), 'public cache reuses HTML');

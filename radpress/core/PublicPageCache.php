@@ -19,7 +19,8 @@ final class PublicPageCache
         private readonly string $key,
         private readonly string $file,
         private readonly string $revision,
-        private readonly int $started
+        private readonly int $started,
+        private readonly bool $readOnly
     ) {}
 
     public static function begin(Config $config, Request $request): ?self
@@ -32,10 +33,22 @@ final class PublicPageCache
             || $request->query || $request->post || $request->rawBody !== '' || $request->header('Range') !== ''
             || preg_match('~\b(?:no-cache|no-store|max-age\s*=\s*0)\b~i', $request->header('Cache-Control'))
             || strcasecmp($request->header('Pragma'), 'no-cache') === 0
-            || !PublicDelivery::anonymous($request) || !self::stateless()
+            || !self::stateless()
             || !preg_match('~^/(?:[a-z0-9-]+(?:/[a-z0-9-]+)*)?$~D', $request->path)
             || preg_match('~^/(?:assets|media|theme-assets|theme-preview|search|shop|product|preview)(?:/|$)~', $request->path)) return null;
 
+        // Only an anonymous render can populate a shared entry. Analytics requests
+        // may consume that entry on sites that explicitly opt in to identical HTML.
+        $readOnly = !PublicDelivery::anonymous($request);
+        if ($readOnly) {
+            if (($site['public_page_cache_analytics'] ?? false) !== true
+                || !PublicDelivery::analyticsOnly($request) || $request->header('Authorization') !== ''
+                || isset($request->server['PHP_AUTH_USER']) || isset($request->server['REMOTE_USER'])
+                || isset($request->server['REDIRECT_HTTP_AUTHORIZATION'])) return null;
+            foreach ($_COOKIE as $name => $value) {
+                if (!is_string($value) || !preg_match('/^_ga(?:_[A-Z0-9]+)?$/D', (string)$name)) return null;
+            }
+        }
         $base = SocialMetadata::siteBase((string)($site['base_url'] ?? ''));
         $scheme = in_array(strtolower((string)($request->server['HTTPS'] ?? '')), ['on', '1'], true) ? 'https' : 'http';
         if ($base === '' || $base . $request->path !== $scheme . '://' . $request->header('Host') . ($request->server['REQUEST_URI'] ?? '')
@@ -53,7 +66,7 @@ final class PublicPageCache
         clearstatcache();
         $now = time();
         $revision = self::revision($config, $now);
-        return $revision === null ? null : new self($config, $key, $file, $revision, $now);
+        return $revision === null ? null : new self($config, $key, $file, $revision, $now, $readOnly);
     }
 
     private static function stateless(): bool
@@ -163,11 +176,17 @@ final class PublicPageCache
         return new Response($row['body'], 200, ['Content-Type'=>'text/html; charset=UTF-8', 'X-Press-Cache'=>'HIT'], $row['scripts']);
     }
 
-    public function store(Response $response): Response
+    public function store(Response $response, string $categoryFilter = ''): Response
     {
-        if ($response->status() !== 200 || $response->headers() !== ['Content-Type'=>'text/html; charset=UTF-8']
+        if ($this->readOnly || $response->status() !== 200 || $response->headers() !== ['Content-Type'=>'text/html; charset=UTF-8']
             || !self::stateless() || is_link($this->file) || strlen($response->content()) > self::MAX_BYTES
-            || preg_match('~<form\b|\b(?:csrf|nonce)\b|csrf[_-]~i', $response->content()) !== 0) return $response;
+            || preg_match('~\b(?:csrf|nonce)\b|csrf[_-]~i', $response->content()) !== 0) return $response;
+        // Exempt only the exact GET filter generated from public category names.
+        $inspect = $response->content();
+        if ($categoryFilter !== '' && substr_count($inspect, $categoryFilter) === 1) {
+            $inspect = str_replace($categoryFilter, '', $inspect);
+        }
+        if (preg_match('~<form\b~i', $inspect) !== 0) return $response;
         $raw = json_encode(['key'=>$this->key, 'revision'=>$this->revision, 'at'=>$this->started,
             'body'=>$response->content(), 'scripts'=>$response->inlineScriptHashes()], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (!is_string($raw) || strlen($raw) > self::MAX_BYTES) return $response;

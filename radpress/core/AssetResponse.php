@@ -54,6 +54,9 @@ final class AssetResponse
             $ttl = min(600, (int)($settings['asset_cache_max_age'] ?? 600));
             $cache = !$authenticated && $ttl > 0 && ($themeFile || $publicMedia || ($checklist && !$request->query))
                 ? 'private, max-age=' . $ttl . ', must-revalidate' : 'private, no-store';
+            if (!$authenticated && $themeFile && $immutable && $ttl > 0 && PublicDelivery::analyticsOnly($request)) {
+                $cache = 'private, max-age=31536000, immutable';
+            }
         }
         $headers = ['Content-Type' => AssetManager::mimeType($path), 'ETag' => $etag,
             'Last-Modified' => gmdate('D, d M Y H:i:s', $mtime) . ' GMT',

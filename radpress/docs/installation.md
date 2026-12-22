@@ -180,7 +180,10 @@ and images for up to 600 seconds. The bundled Hosting Health checklist uses
 the same private cache limit. This also applies to query-free public images
 and styles under `/assets/images/` and `/assets/styles/` for visitors with
 only Google Analytics cookies (`_ga` and `_ga_*`). A shorter site setting
-applies to all three cases. Zero disables this reuse. Requests with authorization headers and other asset
+applies to all three cases. For visitors with only these analytics cookies,
+a verified fingerprint on a public theme asset permits one year of private
+immutable caching. Zero disables cookie-based reuse, including this exception.
+Requests with authorization headers and other asset
 requests with cookies use `private, no-store`. Admin responses are
 private and non-stored. Direct files served by Apache/CDN use hosting policies,
 not these PHP policies.
@@ -209,8 +212,16 @@ Keep `radpress/data/cache` writable and outside the public directory.
 
 An eligible first GET returns `X-Press-Cache: MISS`. A repeat visit without
 cookies can return `X-Press-Cache: HIT` for up to 60 seconds. The header is
-absent on bypass. All cookies, authorization, query strings, forced refreshes,
-forms, active plugins, maintenance, commerce and private routes bypass reuse.
+absent on bypass. Authorization, query strings, forced refreshes, active plugins,
+maintenance, commerce and private routes bypass reuse. Cookies and forms
+also bypass reuse by default.
+
+On sites where analytics never changes the HTML, set
+`public_page_cache_analytics` to `true` in `site.json` to let visits carrying
+only the Google Analytics cookies described above read an existing anonymous
+entry. These visits cannot create or refresh entries. Other cookies still
+bypass the cache.
+
 The cache checks source changes and publication schedules on each lookup.
 It stores up to 129 entries of 512 KiB each. Validation stops above 8,192
 entries or 16 MiB of source files. Large sites and slow disks can make these
@@ -220,7 +231,10 @@ Turn it off and clear the runtime cache from Admin to revert.
 On busy sites, optionally set `public_page_cache_paths` in `site.json` to an
 array of exact route paths such as `["/", "/about"]`. Other routes skip
 inventory validation and render normally. An empty array bypasses all routes.
-Omit the setting for automatic eligibility. All exclusions above still apply.
+Omit the setting for automatic eligibility of pages and articles. To include
+the first page of a public post archive, list its exact path, such as `/blog`.
+Only the standard Press category filter can appear as a form on a cached
+archive. Filtered requests, pagination queries and additional forms bypass reuse.
 
 Custom themes receive complete related posts by default. If the article
 layout and widgets use only metadata for recent, previous and next posts,

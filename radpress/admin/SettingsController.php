@@ -152,7 +152,7 @@ final class SettingsController
         $body .= $this->section('Performance', 'Use only with themes that show the same public content to every visitor.',
             '<label for="bp-page-cache">Public page cache</label><select id="bp-page-cache" name="public_page_cache" aria-describedby="bp-cache-help">'
             . '<option value="0"' . (!$cacheEnabled ? ' selected' : '') . '>Off</option><option value="1"' . ($cacheEnabled ? ' selected' : '') . '>On</option></select>'
-            . '<p class="bp-field-help" id="bp-cache-help">Reuse eligible pages and articles for up to one minute. Signed-in visits, cookies, forms and query strings bypass the cache.</p>');
+            . '<p class="bp-field-help" id="bp-cache-help">Reuse eligible public pages for up to one minute. Signed-in visits and query strings bypass the cache. Cookies and forms bypass it by default.</p>');
         $searchEnabled = ($site['search_enabled'] ?? false) === true;
         $body .= $this->section('Website search', 'Let visitors search published pages, posts, and products.',
             '<label for="bp-search-enabled">Public search</label><select id="bp-search-enabled" name="search_enabled" aria-describedby="bp-search-setting-help">'

@@ -153,7 +153,7 @@ final class Router
             if ($pageNumber > $pageCount) {
                 return $this->notFound();
             }
-            return $this->theme->render($category === '' ? 'blog' : 'category', [
+            $response = $this->theme->render($category === '' ? 'blog' : 'category', [
                 'posts' => $this->posts->withPublishedBodies(array_slice($publishedPosts, ($pageNumber - 1) * $perPage, $perPage)),
                 'postUrls' => $this->posts->publicPaths($publishedPosts),
                 'pageNumber' => $pageNumber,
@@ -166,6 +166,13 @@ final class Router
                 'archiveWidget' => $this->archiveWidget($postType),
                 'canonicalPath' => PostCategoryView::url('/' . $postType, $category, $pageNumber),
             ]);
+            // Existing installations must explicitly select each archive.
+            $selected = $this->config->site()['public_page_cache_paths'] ?? null;
+            if ($this->cache !== null && $category === '' && $pageNumber === 1
+                && is_array($selected) && in_array($request->path, $selected, true)) {
+                return $this->cache->store($response, PostCategoryView::filter($request->path, $categories, ''));
+            }
+            return $response;
         }
 
         if ($request->path === '/shop') {
