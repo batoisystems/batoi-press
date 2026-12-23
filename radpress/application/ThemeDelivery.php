@@ -200,13 +200,18 @@ final class ThemeDelivery
     /** Switching back selects only the installed files. Never replay a delivery or its sample data. */
     public function canReactivate(string $slug, string $username): bool
     {
+        return $this->installedDelivery($slug, $username) !== null;
+    }
+
+    public function installedDelivery(string $slug, string $username): ?string
+    {
         $directory = $this->paths->themePath($slug);
-        if ($username === '' || is_file($directory.'/'.ThemeInstaller::RECEIPT) || !is_file($this->root.'/backup.key')) return false;
+        if ($username === '' || is_file($directory.'/'.ThemeInstaller::RECEIPT) || !is_file($this->root.'/backup.key')) return null;
         $installed = null;
         foreach (glob($this->root.'/*/record.json') ?: [] as $file) {
             try {
                 $record = $this->record(basename(dirname($file)));
-                if (($record['stage'] ?? '') !== 'activation' || ($record['slug'] ?? '') !== $slug) continue;
+                if (isset($record['demo_parent']) || ($record['stage'] ?? '') !== 'activation' || ($record['slug'] ?? '') !== $slug) continue;
                 $actor = $record['actor'] ?? '';
                 if ($actor !== 'owner:'.$username && !str_starts_with($actor, 'studio:')) continue;
                 if (!isset($record['seal'], $record['after']) || !is_array($record['after'])) continue;
@@ -218,13 +223,33 @@ final class ThemeDelivery
                 $installed ??= ThemeInstaller::inventory($directory);
                 if (!$expected || $installed !== $expected || !hash_equals($record['seal'], $this->seal($record['after']))) continue;
                 $this->verifiedBinding($record);
-                return true;
+                return basename(dirname($file));
             } catch (Throwable) {
                 // Unreadable or obsolete history cannot authorize a switch.
                 continue;
             }
         }
-        return false;
+        return null;
+    }
+
+    /** A separate owner review preserves Studio history and the original rollback point. */
+    public function startDemo(string $parent, string $actor, string $revision): string
+    {
+        return $this->locked(function () use ($parent, $actor, $revision) {
+            $record = $this->record($parent);
+            Package::check($record && str_starts_with($actor, 'owner:')
+                && $this->installedDelivery($record['slug'], substr($actor, 6)) === $parent, 'conflict');
+            $binding = $this->verifiedBinding($record);
+            $id = (isset($record['connect']) ? 'connect-' : '') . 'demo-' . bin2hex(random_bytes(12));
+            $request = $record['scope'] + [
+                'operation'=>'theme.package.preflight', 'delivery_uid'=>$id, 'expected_revision'=>$revision,
+                'theme_revision'=>'', 'restore_theme_revision'=>'', 'backup_digest'=>'', 'content_choice'=>'{"mode":"inspect"}',
+            ];
+            $service = new self($this->config, $binding['trust']);
+            $service->apply($request, $actor, $this->root.'/'.$parent.'/package.zip', $record['connect'] ?? null, $parent);
+            (new AuditLog($this->paths, $this->files))->record($actor, 'theme.demo.review', $id);
+            return $id;
+        });
     }
 
     private function verifiedBinding(array $state): array
@@ -321,7 +346,7 @@ final class ThemeDelivery
         });
     }
 
-    private function apply(array $r,string $actor,?string $archive,?array $connect): array
+    private function apply(array $r,string $actor,?string $archive,?array $connect,?string $parent=null): array
     {
         $stage=substr($r['operation'],strlen('theme.package.'));
         $id=self::id($r['delivery_uid']);
@@ -355,12 +380,14 @@ final class ThemeDelivery
         if ($stage==='preflight' || $stage==='install') {
             $package=Package::verify($archive,$r,$this->trust,$base,$this->config->update()['current_version']);
             $before=$current;
-            $review=$service->review($package,$before);
+            $review=$service->review($package,$before,$parent!==null || isset($state['demo_parent']));
             Package::check($review['report']['backup_available'],'backup_failed');
             if ($stage==='preflight') {
                 Package::check(json_decode($r['content_choice'],true)===['mode'=>'inspect']);
                 $service->inspect($package);
                 $state=compact('scope','actor','review')+['manifest'=>$package['manifest'],'slug'=>$package['theme']['slug']];
+                $state['demo_homepage']=$package['starter']['homepage'];
+                if ($parent!==null) $state['demo_parent']=$parent;
                 if ($connect!==null) {
                     $state['connect']=$connect;
                     PressConnect::binding($this->config,$state);

@@ -59,7 +59,7 @@ final class DeliverySite
         return $target;
     }
 
-    public function review(array $package,array $before): array
+    public function review(array $package,array $before,bool $installed=false): array
     {
         $starter=$package['starter'];
         $slug=$package['theme']['slug'];
@@ -69,7 +69,17 @@ final class DeliverySite
         }
         $site_state=!$content?'empty':($content===Package::pins()['seed']?'standard':'populated');
         $paths=$this->config->paths();
-        Package::check(!file_exists($paths->themePath($slug)) && !is_link($paths->themePath($slug)),'conflict');
+        Package::check(!is_link($paths->themePath($slug)), 'conflict');
+        if ($installed) {
+            $expected = [];
+            foreach ($package['files'] as $name => $bytes) {
+                if (str_starts_with($name, 'theme/')) $expected[substr($name, 6)] = hash('sha256', $bytes);
+            }
+            ksort($expected);
+            Package::check($expected && ThemeInstaller::inventory($paths->themePath($slug)) === $expected, 'conflict');
+        } else {
+            Package::check(!file_exists($paths->themePath($slug)), 'conflict');
+        }
         $archive=Package::EXCHANGE_THEMES[$slug]['archive']??'journal';
         $targets=$missing=$conflicts=$mappings=[];
         foreach (['pages','posts'] as $type) foreach ($starter[$type] as $item) {
@@ -103,8 +113,10 @@ final class DeliverySite
         foreach ($starter['media'] as $media) {
             $file=basename($media['file']);
             $url="/assets/images/$slug/$file";
-            if (isset($content[substr($url,1)])) $url="/assets/images/$slug/".substr(hash('sha256',$package['files'][$media['file']]),0,12).'-'.$file;
-            Package::check(!isset($content[substr($url,1)]) && !isset($map[$media['url']]) && !in_array($url,$map,true),'conflict');
+            $hash=hash('sha256',$package['files'][$media['file']]);
+            $occupied=static fn(string $path): bool => isset($content[substr($path,1)]) && (!$installed || $content[substr($path,1)]!==$hash);
+            if ($occupied($url)) $url="/assets/images/$slug/".substr($hash,0,12).'-'.$file;
+            Package::check(!$occupied($url) && !isset($map[$media['url']]) && !in_array($url,$map,true),'conflict');
             $map[$media['url']]=$url;
             $mappings[]=$media['url'].' to '.$url;
         }

@@ -89,6 +89,27 @@ after activating a theme. Studio needs a public HTTPS origin that serves the
 homepage directly with HTTP 200. Localhost and subdirectory URLs require local
 verification.
 
+## Installing and customizing a theme
+
+In **Admin → Themes**, review the pages, posts, collections, media and navigation
+in a Studio delivery. Leave **Import demo content and complete design** unchecked
+to install the theme alone, or select individual examples. Selecting the complete
+demo can change the homepage. Review conflicts and the private preview before
+activation.
+
+Owners can use **Customize → Review demo content** later if the verified package
+is still available. Press keeps existing records on populated sites and creates
+a separate backup for the import. Roll back the import first if you also intend
+to reverse the installation. Press stops if a file it needs to restore has changed.
+
+Use **Customize** to choose, preview, save or reset the theme header and footer.
+The last ten selections are available for restoration. Shared headers and footers
+keep their latest edits. Individual page settings take priority.
+
+On Real Estate 1.2.0, open an imported page in **Pages** and use **Theme sections**
+to edit the collections that supply its content. Publish collection changes
+separately. Additional page blocks stay in the page editor.
+
 ## Local Fonts
 
 In **Settings → Appearance**, upload a WOFF2, WOFF, TTF or OTF font (up to 5 MB,

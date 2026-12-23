@@ -99,12 +99,54 @@ final class PageRegions
         return $values;
     }
 
-    public function replacements(array $page): array
+    private static function themeKey(string $slug): string
+    {
+        $family = DeliveryPackage::EXCHANGE_THEMES[$slug]['slug'] ?? null;
+        return $family === null ? $slug : 'exchange:' . $family;
+    }
+
+    public function themeDefaults(string $slug): array
+    {
+        if (!is_file($this->paths->contentPath('layout/theme-layouts.json'))) return [];
+        return (new WebsiteDocumentStore($this->paths))->read('theme-layouts')[self::themeKey($slug)]['current'] ?? [];
+    }
+
+    public function themeLayout(string $slug): array
+    {
+        $layouts = (new WebsiteDocumentStore($this->paths))->read('theme-layouts');
+        return ['revision' => ContentRevision::for($layouts)] + ($layouts[self::themeKey($slug)] ?? [])
+            + ['current' => $this->selections([]), 'history' => []];
+    }
+
+    /** History restores selections. Shared library entries remain independently editable. */
+    public function saveLayout(string $slug, array $input, string $revision, string $actor): void
+    {
+        $store = new WebsiteDocumentStore($this->paths);
+        $layouts = $store->read('theme-layouts');
+        $key = self::themeKey($slug);
+        $layout = $layouts[$key] ?? ['current' => $this->selections([]), 'history' => []];
+        if (!hash_equals(ContentRevision::for($layouts), $revision)) throw new RuntimeException('Theme settings changed. Reload before saving.');
+        $next = match ($input['action'] ?? '') {
+            'reset' => $this->selections([]),
+            'restore' => $this->selections($layout['history'][$input['version'] ?? '']['selection'] ?? throw new RuntimeException('Version unavailable.')),
+            'save' => $this->selections($input),
+            default => throw new RuntimeException('Unknown theme action.'),
+        };
+        if ($next === $layout['current']) return;
+        $history = [bin2hex(random_bytes(8)) => [
+            'selection' => $layout['current'], 'changed_by' => $actor, 'at' => gmdate('Y-m-d H:i:s'),
+        ]] + $layout['history'];
+        $layouts[$key] = ['current' => $next, 'history' => array_slice($history, 0, 10, true)];
+        $store->commit('theme-layouts', $layouts, $revision);
+    }
+
+    public function replacements(array $page, array $defaults = []): array
     {
         $replacements = [];
         $library = null;
         foreach (self::FIELDS as $kind => $field) {
             $value = $page[$field] ?? 'default';
+            if ($value === 'default') $value = $defaults[$field] ?? 'default';
             if ($value === 'hidden') {
                 $replacements[$kind] = '';
             } elseif (is_string($value) && $value !== 'default') {

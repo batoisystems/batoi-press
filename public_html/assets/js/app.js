@@ -868,7 +868,7 @@ function enhanceSourceEditors(scope = document) {
         const source = host.querySelector('textarea'), frame = host.querySelector('[data-bp-source-preview]');
         let view = 'source', timer;
         const paint = () => {
-            frame.srcdoc = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src https: http: data:; style-src \'self\' \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' + (frame.dataset.bpPreviewHead || '') + '<style>body{font:16px/1.6 system-ui,sans-serif;padding:1rem;overflow-wrap:anywhere}img{max-width:100%;height:auto}body:focus{outline:none}</style></head><body>' + source.value + '</body></html>';
+            frame.srcdoc = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src https: http: data:; style-src \'self\' \'unsafe-inline\'; font-src \'self\'; form-action \'none\'; base-uri \'none\'">' + (frame.dataset.bpPreviewHead || '') + '<style>body{font:16px/1.6 system-ui,sans-serif;padding:1rem;overflow-wrap:anywhere}img{max-width:100%;height:auto}body:focus{outline:none}</style></head><body>' + source.value + '</body></html>';
         };
         frame.addEventListener('load', () => {
             const body = frame.contentDocument?.body;

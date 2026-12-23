@@ -205,6 +205,41 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
     $profile['a_remote_revision']=$event['remote_revision'];
     if ($stage==='preflight') {
         $report=$event['preflight'];
+        if ($scenario==='populated') {
+            // Exercise the owner-facing Exchange route with a real signed stream, without a network call.
+            $connect=new Batoi\Press\Application\PressConnect($c);
+            $pending=['base'=>$binding['base_url'],'state'=>bin2hex(random_bytes(32)),'owner'=>'tester',
+                'studio'=>'https://platform.test/studio','scope'=>['site_uid'=>$binding['installation_id']]+$scope+$req];
+            unset($pending['scope']['artifact_digest']);
+            $stream=tmpfile();
+            fwrite($stream,P::json($pending+['digest'=>$req['artifact_digest'],'expires'=>time()+120,'trust'=>$trust])."\n".$bytes);
+            rewind($stream);
+            $parent=$connect->inspect($pending,$stream);
+            fclose($stream);
+            $path='/admin/themes/delivery';
+            $server=['HTTPS'=>'on','HTTP_HOST'=>'example.test','REQUEST_URI'=>$mount.$path];
+            $get=fn($id)=>$admin->submit(new Request('GET',$path,['delivery'=>$id],[],$server))->content();
+            $submit=fn($id,$step,$extra=[])=>$admin->submit(new Request('POST',$path,[],[
+                'csrf_token'=>$csrf->token(),'delivery'=>$id,'revision'=>$service->revision($step==='rollback'?$service->record($id):null),
+                'step'=>$step,'confirm'=>'yes','mode'=>'theme']+$extra,$server));
+            P::check(str_contains($get($parent),'name="import_demo" value="yes">'),'demo must be opt-in');
+            P::check($submit($parent,'install',['examples'=>['pages:about-us']])->status()===303);
+            P::check($submit($parent,'activation')->status()===303);
+            $originalPage=$f->read($c->paths()->contentPath('pages/about-us/meta.json'));
+            $installedRevision=$service->revision();
+            $start=$submit($parent,'demo',['import_demo'=>'yes']);
+            P::check($start->status()===303,'owner review');
+            parse_str(parse_url($start->headers()['Location'],PHP_URL_QUERY),$query);
+            $child=$query['delivery'];
+            P::check(str_contains($get($child),'name="import_demo" value="yes" checked') && str_contains($get($child),'Keep existing'));
+            P::check($submit($child,'install',['import_demo'=>'yes'])->status()===303 && str_contains($get($child),'Private preview'));
+            P::check($installedRevision===$service->revision());
+            P::check($submit($child,'activation')->status()===303);
+            P::check($originalPage===$f->read($c->paths()->contentPath('pages/about-us/meta.json')) && Config::load($r)->site()['homepage']==='real-estate-home');
+            P::check($submit($child,'rollback')->status()===303 && $service->revision()===$installedRevision);
+            P::check($submit($parent,'rollback')->status()===303 && $service->revision()===$initial);
+            echo "Exchange owner demo merge, conflict retention and both rollbacks verified\n";
+        }
         if ($scenario==='empty') {
             $post=['csrf_token'=>$csrf->token(),'confirm'=>'yes','delivery'=>'sample','step'=>'preflight','revision'=>$initial];
             $submit=fn($params)=>new Request('POST','/admin/themes/delivery',[],$params,[]);
@@ -216,7 +251,7 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
             foreach (['install','preview','activation','rollback'] as $operation) {
                 $post['step']=$operation;
                 $post['revision']=$service->revision();
-                $post+=['mode'=>'sample','homepage'=>'yes','branding'=>'yes','menus'=>'yes'];
+                $post+=['mode'=>'theme','import_demo'=>'yes'];
                 P::check($admin->submit($submit($post))->status()===302,'Admin '.$operation);
                 P::check(session_status()!==PHP_SESSION_ACTIVE,"Session lock retained");
             }
@@ -262,6 +297,34 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
         if ($pop) P::check($managed!=='/assets/images/real-estate-1-2-0/avenor-site-icon.png','existing icon collision');
         if ($only) P::check(count(glob(dirname($live->paths()->contentPath(substr($icon,1))).'/*'))===1,'theme only imported example media');
     }
+    if ($stage==='activation' && $scenario==='theme') {
+        $slug=$live->site()['theme'];
+        $parent=$service->record('sample');
+        $revision=$service->revision();
+        $ownerAdmin=new Batoi\Press\Admin\DeliveryController($live,$csrf,$user);
+        $submit=fn($params)=>new Request('POST','/admin/themes/delivery',[],$params,[]);
+        $post=['csrf_token'=>$csrf->token(),'confirm'=>'yes','delivery'=>'sample','step'=>'demo','revision'=>$revision];
+        rejected(fn()=>$service->startDemo('sample','owner:tester',$initial));
+        P::check($ownerAdmin->submit($submit($post))->status()===303,'start demo');
+        $id=basename(dirname(glob($service->root.'/demo-*/record.json')[0]));
+        P::check(str_contains($ownerAdmin->panel(),'Import demo content and complete design'));
+        $post['delivery']=$id;
+        foreach (['install','preview','activation','rollback'] as $operation) {
+            $post['step']=$operation;
+            $post['revision']=$service->revision();
+            $post+=['mode'=>'theme','import_demo'=>'yes'];
+            P::check($ownerAdmin->submit($submit($post))->status()===302,'Demo '.$operation);
+            if ($operation==='preview') P::check($service->revision()===$revision,'preview changed site');
+            if ($operation==='activation') {
+                $demo=Config::load($r);
+                P::check($demo->site()['homepage']==='real-estate-home' && count(glob($demo->paths()->contentPath('pages/*/meta.json')))===5);
+                P::check(count(glob($demo->paths()->contentPath('collections/*.json')))===15);
+                P::check(S::render($demo,'/')->status()===200);
+            }
+        }
+        P::check($service->revision()===$revision && $service->record('sample')===$parent,'demo rollback');
+        echo "Verified independent demo import and rollback\n";
+    }
     if ($stage==='activation' && in_array($scenario,['switch','switch-connect'],true)) {
         if ($scenario==='switch-connect') {
             // Model the owner-bound record retained after a direct Exchange activation.
@@ -276,16 +339,54 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
         $controller=fn($who)=>new Batoi\Press\Admin\ThemeTemplateController(Config::load($r),$f,$csrf,new Batoi\Press\Core\AuditLog($c->paths(),$f),$who);
         $activate=fn($target)=>new Request('POST','/admin/themes/activate',[],['theme'=>$target,'csrf_token'=>$csrf->token()],[]);
         $action='name="theme" value="'.$slug.'"';
+        $customize=fn($params=[])=>new Request($params?'POST':'GET','/admin/themes/customize',['theme'=>$slug],$params,[]);
+        $owner=$controller($user);
+        $body=$owner->customize($customize())->content();
+        P::check(str_contains($body,'Review demo content') && str_contains($body,'/admin/pages/edit/real-estate-home') && str_contains($body,'estate-brand'),'theme inventory');
+        P::check($controller(['role'=>'editor','username'=>'other'])->customize($customize())->status()===403);
+        P::check($owner->customize($customize(['action'=>'reset']))->status()===400);
+        $pageEditor=(new App($r))->handle(new Request('GET','/admin/pages/edit/real-estate-home',[],[],[]));
+        P::check($pageEditor->status()===200 && str_contains($pageEditor->content(),'estate-slides') && str_contains($pageEditor->content(),'estate-home&amp;action=record'),'homepage sections');
+        $regions=new Batoi\Press\Core\PageRegions($live->paths());
+        $layout=fn()=>$regions->themeLayout($slug);
+        $rev=fn()=>Batoi\Press\Application\ContentRevision::for($regions->library());
+        $header=$regions->save(['kind'=>'header','name'=>'Local','title'=>'Local masthead'],$rev());
+        $footer=$regions->save(['kind'=>'footer','name'=>'Local','description'=>'Local footer'],$rev());
+        $fields=['csrf_token'=>$csrf->token(),'header_variant'=>$header,'footer_variant'=>$footer,'revision'=>$layout()['revision']];
+        $preview=$owner->customize($customize(['action'=>'preview']+$fields));
+        P::check($preview->status()===200 && str_contains($preview->content(),'Local masthead') && str_contains($preview->content(),'Local footer'),'layout preview');
+        P::check(!str_contains(S::render($live,'/')->content(),'Local masthead'),'preview changed live');
+        P::check($owner->customize($customize(['action'=>'save','header_variant'=>$footer]+$fields))->status()===409,'wrong region kind');
+        P::check($owner->customize($customize(['action'=>'save']+$fields))->status()===303,'save layout');
+        P::check($owner->customize($customize(['action'=>'reset']+$fields))->status()===409,'stale layout');
+        P::check(str_contains(S::render($live,'/')->content(),'Local masthead') && str_contains(S::render($live,'/media')->content(),'Local footer'));
+        foreach (['/', '/media'] as $route) {
+            $rendered=S::render($live,$route)->content();
+            P::check(substr_count($rendered,'/assets/uif/uif.iife.js')===1 && substr_count($rendered,'/assets/uif/uif.js')===1,'custom layout lost UIF');
+        }
+        P::check($regions->replacements(['footer_variant'=>'hidden'],$layout()['current'])['footer']==='');
+        $update=fn($options)=>$owner->customize($customize($options+['revision'=>$layout()['revision']]+$fields));
+        P::check($update(['action'=>'reset'])->status()===303 && !str_contains(S::render($live,'/')->content(),'Local masthead'));
+        P::check($update(['action'=>'restore','version'=>array_key_first($layout()['history'])])->status()===303);
+        echo "Verified theme customization, editor links, preview, history and permissions\n";
         $before=S::inventory($c->paths());
         P::check($controller($user)->activate($activate('default'))->status()===302,'Switch to Versatile');
         $owner=$controller($user);
         $page=$owner->themes()->content();
+        $inactivePreview=$owner->preview($slug, 'home');
+        P::check($inactivePreview->status()===200 && str_contains($inactivePreview->content(),'Featured homes'),'inactive Real Estate homepage preview');
         P::check(str_contains($page,$action) && str_contains($page,$slug.' · Installed inactive'),'Missing reactivation action or stale status');
+        P::check(str_contains($page,'name="import_demo"') && str_contains($page,'/admin/themes/customize?theme='.$slug));
+        $withDemo=$owner->activate(new Request('POST','/admin/themes/activate',[],['theme'=>$slug,'import_demo'=>'yes','csrf_token'=>$csrf->token()],[]));
+        P::check($withDemo->status()===303 && str_contains($withDemo->headers()['Location'],'demo=1') && Config::load($r)->site()['theme']==='default','review required before demo activation');
         P::check($controller(['role'=>'admin','username'=>'other'])->activate($activate($slug))->status()!==302);
         if ($scenario==='switch-connect') {
             P::check($controller(['role'=>'owner','username'=>'other'])->activate($activate($slug))->status()===409);
         }
         P::check($owner->activate(new Request('POST','/admin/themes/activate',[],['theme'=>$slug],[]))->status()===400);
+        P::check(!str_contains(S::render(Config::load($r),'/')->content(),'Local masthead'),'layout leaked to Versatile');
+        $inactiveEditor=(new App($r))->handle(new Request('GET','/admin/pages/edit/real-estate-home',[],[],[]));
+        P::check(str_contains($inactiveEditor->content(),'value="estate-home" selected'),'inactive page template lost');
         $inactive=Config::load($r)->site();
         $manifest=$c->paths()->themePath($slug.'/theme.json');
         $original=$f->read($manifest);
@@ -299,6 +400,7 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
         $inactive['theme']=$slug;
         $inactive['favicon']=$icon;
         P::check(Config::load($r)->site()===$inactive,'Reactivation changed site settings');
+        P::check(str_contains(S::render(Config::load($r),'/')->content(),'Local masthead'),'layout lost on reactivation');
         $after=S::inventory($c->paths());
         unset($before['config/site.json'],$after['config/site.json']);
         P::check($before===$after,'Reactivation rewrote delivered files');

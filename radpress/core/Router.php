@@ -611,6 +611,11 @@ final class Router
             return (new \Batoi\Press\Admin\DeliveryController($this->config,$csrf,$user))->submit($request);
         }
 
+        if ($request->path === '/admin/themes/customize') {
+            return (new ThemeTemplateController($this->config, $files, $csrf, $audit, $user))->customize($request)
+                ->withHeader('Cache-Control', 'private, no-store')->withHeader('X-Robots-Tag', 'noindex');
+        }
+
         if ($request->path === '/admin/themes') {
             return (new ThemeTemplateController($this->config, $files, $csrf, $audit, $user))->themes();
         }

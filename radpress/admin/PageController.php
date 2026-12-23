@@ -233,6 +233,7 @@ final class PageController
             'Manage page content, publication state, and search metadata in one workflow.',
             $actions
         );
+        if ($source !== null) $body .= ThemeSections::forPage($this->config, $this->user, $source);
         if ($source !== null) $body .= SocialPublishingController::editor($this->config, $this->csrf, $this->user, 'page', $source, $this->pageUrl($source));
         $body .= '<form method="post" action="/admin/pages/save" class="bp-form bp-admin-editor" rel="noopener" novalidate' . ContentEditor::recoveryAttributes('page',$originalSlug,$recovered) . '>';
         $body .= ContentEditor::recoveryControls('page',$originalSlug,$recovered);
@@ -363,6 +364,10 @@ final class PageController
         $manager = new ThemeManager($this->config->paths());
         $theme = $manager->activeSlug($this->config->site());
         $templates = $manager->pageTemplates($theme);
+        // Editing an imported page while another theme is active must not discard its layout.
+        if (!isset($templates[$selected]) && preg_match('/^[a-z][a-z0-9_-]*$/D', $selected)) {
+            $templates[$selected] = ['label' => $selected . ' (inactive template)'];
+        }
         $selected = isset($templates[$selected]) ? $selected : 'page';
         $options = '';
         foreach ($templates as $key => $template) {

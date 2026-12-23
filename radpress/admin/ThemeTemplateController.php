@@ -14,6 +14,7 @@ use Batoi\Press\Core\Config;
 use Batoi\Press\Core\DeliveryPackage;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\HtmlContent;
+use Batoi\Press\Core\PageRegions;
 use Batoi\Press\Core\Request;
 use Batoi\Press\Core\Response;
 use Batoi\Press\Core\Theme;
@@ -85,7 +86,9 @@ final class ThemeTemplateController
         $notice = $this->csrf->session()->pull('theme_deployment_notice');
         $actions = AdminLayout::buttonLink('View site', '/', 'site', true);
         if (isset($notice['starter'])) $actions = AdminLayout::buttonLink('Manage collections', '/admin/collections', 'database', true) . $actions;
-        if (!$this->managedTheme($active)) {
+        if (isset(DeliveryPackage::EXCHANGE_THEMES[$active])) {
+            $actions = AdminLayout::buttonLink('Customize', '/admin/themes/customize?theme=' . rawurlencode($active), 'edit', true) . $actions;
+        } elseif (!$this->managedTheme($active)) {
             $actions = AdminLayout::buttonLink('Edit active theme', '/admin/theme-templates', 'code', true) . $actions;
         } else {
             $actions = AdminLayout::buttonLink('Template drafts', '/admin/theme-templates', 'code', true) . $actions;
@@ -126,9 +129,12 @@ final class ThemeTemplateController
                 }
             }
             $cards .= '<div class="bp-uif-toolbar">';
+            if ($theme['valid']) {
+                $cards .= AdminLayout::buttonLink('Customize', '/admin/themes/customize?theme=' . rawurlencode($slug), 'edit', true);
+            }
             if ($managed && !is_file($this->config->paths()->themePath($slug.'/'.ThemeInstaller::RECEIPT))) {
                 if ($theme['valid'] && $this->canReactivate($slug)) {
-                    $cards .= $this->activateForm($slug, false);
+                    $cards .= $this->activateForm($slug, false, true);
                 } else {
                     $cards .= '<span>Managed in Theme delivery</span>';
                 }
@@ -264,9 +270,11 @@ final class ThemeTemplateController
             . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true)), $status);
     }
 
-    private function activateForm(string $slug, bool $starter): string
+    private function activateForm(string $slug, bool $starter, bool $delivered = false): string
     {
-        return '<form method="post" action="/admin/themes/activate" class="bp-inline-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '">' . AdminLayout::submitButton($starter ? 'Activate theme only' : 'Activate', 'check') . '</form>';
+        $demo = $delivered ? '<label class="bp-check-option"><input type="checkbox" name="import_demo" value="yes">'
+            . '<span>Import demo content and complete design<small>Review changes before activation</small></span></label>' : '';
+        return '<form method="post" action="/admin/themes/activate" class="bp-inline-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '">' . $demo . AdminLayout::submitButton($starter ? 'Activate theme only' : 'Activate', 'check') . '</form>';
     }
 
     public function activate(Request $request): Response
@@ -289,6 +297,11 @@ final class ThemeTemplateController
         $validation = (new ThemeManager($this->config->paths(), $this->files))->validate($theme);
         if (!($validation['ok'] ?? false)) {
             return Response::html($this->layout('Themes', '<p class="bp-error">Theme cannot be activated: ' . $this->e(implode(' ', (array)$validation['errors'])) . '</p><p>' . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true) . '</p>'), 400);
+        }
+        if ($request->input('import_demo') === 'yes') {
+            // Keep the live theme unchanged until the separate delivery review is approved.
+            if (!$this->managedTheme($theme)) return Response::html('Demo unavailable.', 409);
+            return Response::redirect('/admin/themes/customize?theme=' . rawurlencode($theme) . '&demo=1', 303);
         }
         if (array_key_exists('install_starter', $request->post)) {
             return $this->installStarter($request, $theme);
@@ -397,7 +410,113 @@ final class ThemeTemplateController
         return Response::redirect('/admin/themes');
     }
 
-    public function preview(string $theme, string $layout = 'home'): Response
+    public function customize(Request $request): Response
+    {
+        if (!in_array($this->user['role'] ?? '', ['owner', 'admin'], true)) return Response::html('Access denied.', 403);
+        $slug = $request->input('theme');
+        $paths = $this->config->paths();
+        $manager = new ThemeManager($paths);
+        if (!$this->validExplicitTheme($slug) || !$manager->validate($slug)['ok']) return Response::html('Theme unavailable.', 404);
+        $regions = new PageRegions($paths, $this->config->site());
+        $url = '/admin/themes/customize?theme=' . rawurlencode($slug);
+        if ($request->method === 'POST') {
+            if (!$this->csrf->validate($request->input('csrf_token'))) return Response::html('Invalid request token.', 400);
+            $action = $request->input('action');
+            try {
+                if ($action === 'preview') return $this->preview($slug, 'home', $regions->selections($request->post));
+                $input = ['action' => $action, 'version' => $request->input('version')] + $request->post;
+                $regions->saveLayout($slug, $input, $request->input('revision'), $this->user['username']);
+            } catch (RuntimeException $error) {
+                return Response::html($this->layout('Customize', '<p class="bp-error">Check the selected regions and reload the latest settings.</p>'
+                    . AdminLayout::buttonLink('Reload settings', $url, 'back')), 409);
+            }
+            $this->audit->record($this->user['username'], 'theme.layout.' . $action, $slug);
+            return Response::redirect($url . '&saved=1', 303);
+        }
+        if ($request->method !== 'GET') return Response::html('Method not allowed.', 405);
+
+        $layout = $regions->themeLayout($slug);
+        $library = $regions->library();
+        $body = AdminLayout::pageHeader('Customize ' . $this->themeName($slug),
+            $slug === $this->activeTheme() ? 'Active theme. Saved changes take effect immediately.' : 'Installed theme. Changes take effect when activated.',
+            AdminLayout::buttonLink('All themes', '/admin/themes', 'back', true));
+        if ($request->input('saved') === '1') $body .= '<p class="bp-notice" role="status">Theme settings saved.</p>';
+        $demoPanel = '';
+        if ($this->user['role'] === 'owner' && $this->managedTheme($slug) && is_dir($paths->dataPath('integrations/theme-delivery'))) {
+            $service = new ThemeDelivery($this->config, []);
+            $parent = $service->installedDelivery($slug, $this->user['username']);
+            if ($parent !== null) {
+                $demo = '<form method="post" action="/admin/themes/delivery" class="bp-form">' . $this->csrf->field()
+                    . '<input type="hidden" name="step" value="demo"><input type="hidden" name="confirm" value="yes">'
+                    . '<input type="hidden" name="delivery" value="' . $this->e($parent) . '">'
+                    . '<input type="hidden" name="revision" value="' . $this->e($service->revision()) . '">'
+                    . ($request->input('demo') === '1' ? '<input type="hidden" name="import_demo" value="yes">' : '')
+                    . AdminLayout::submitButton('Review demo content', 'site') . '</form>';
+                if ($request->input('demo') === '1') {
+                    return Response::html($this->layout('Review demo', $body . AdminLayout::section('Import demo content and complete design', $demo,
+                        'Press will verify the installed package and list existing content to keep. Your current theme stays active until you approve the private preview.')));
+                }
+                $demoPanel = AdminLayout::section('Demo content', $demo,
+                    'Check the installed package for missing content. You can preview the design before activating it.');
+            }
+        }
+        $open = '<form class="bp-form bp-compact-form" method="post" action="' . $this->e($url) . '">' . $this->csrf->field()
+            . '<input type="hidden" name="revision" value="' . $this->e($layout['revision']) . '">';
+        $form = $open . '<div class="bp-form-grid">';
+        $labels = [];
+        foreach (PageRegions::FIELDS as $kind => $field) {
+            $value = $layout['current'][$field];
+            $labels[$field] = ['default' => 'Theme original', 'hidden' => 'Hidden'];
+            foreach ($library[$kind] ?? [] as $id => $entry) $labels[$field][$id] = $entry['name'];
+            $form .= '<div class="bp-theme-region"><label>' . ucfirst($kind) . '<select name="' . $field . '">';
+            foreach ($labels[$field] as $id => $label) {
+                $form .= '<option value="' . $this->e($id) . '"' . ($value === $id ? ' selected' : '') . '>' . $this->e($label) . '</option>';
+            }
+            $form .= '</select></label><div class="bp-uif-toolbar">';
+            $edit = '/admin/pages/regions?kind=' . $kind;
+            if (isset($library[$kind][$value])) $form .= AdminLayout::buttonLink('Edit shared ' . $kind, $edit . '&id=' . rawurlencode($value), 'edit', true);
+            $form .= AdminLayout::buttonLink('Create ' . $kind, $edit, 'plus', true) . '</div></div>';
+        }
+        $form .= '</div><div class="bp-uif-toolbar">'
+            . AdminLayout::submitButton('Preview homepage', 'site', 'name="action" value="preview" formtarget="_blank" class="bp-button-secondary"')
+            . AdminLayout::submitButton('Save layout', 'check', 'name="action" value="save"')
+            . AdminLayout::submitButton('Reset to originals', 'back', 'name="action" value="reset" class="bp-button-secondary"') . '</div></form>';
+        $body .= AdminLayout::section('Header and footer', $form,
+            'Page overrides take priority. Editing a shared header or footer changes every page using it. Create a new one for this theme only.');
+        if ($layout['history']) {
+            $history = '<details><summary>Previous selections</summary>';
+            foreach ($layout['history'] as $id => $version) {
+                $names = [];
+                foreach ($version['selection'] as $field => $value) $names[] = $labels[$field][$value] ?? 'Unavailable';
+                $history .= $open . '<input type="hidden" name="version" value="' . $this->e((string)$id) . '">'
+                    . $this->e(implode(' / ', $names) . ' · replaced ' . $version['at'] . ' UTC by ' . $version['changed_by'])
+                    . AdminLayout::submitButton('Restore selections', 'back', 'name="action" value="restore"') . '</form>';
+            }
+            $body .= $history . '</details>';
+        }
+
+        $links = AdminLayout::buttonLink('Site identity and logo', '/admin/settings', 'edit', true)
+            . AdminLayout::buttonLink('Navigation', '/admin/menus' . (ThemeSections::isRealEstate($slug) ? '?location=estate' : ''), 'edit', true)
+            . AdminLayout::buttonLink('Collections', '/admin/collections', 'database', true);
+        if (ThemeSections::isRealEstate($slug) && is_file($paths->contentPath('collections/estate-brand.json'))) {
+            $links .= AdminLayout::buttonLink('Real Estate branding, header and footer', '/admin/collections?id=estate-brand', 'edit', true);
+        }
+        $body .= AdminLayout::section('Branding and navigation', '<div class="bp-uif-toolbar">' . $links . '</div>', 'Site identity is shared across themes.');
+        $pages = new PageRepository($paths, $this->files, new HtmlContent($paths, $this->config->site()));
+        $templates = $manager->pageTemplates($slug);
+        $links = '';
+        foreach ($pages->metadata() as $page) {
+            $template = $page['template'] ?? 'page';
+            if ($template === 'page' || !isset($templates[$template])) continue;
+            $links .= AdminLayout::buttonLink($page['title'], '/admin/pages/edit/' . rawurlencode($page['slug']), 'edit', true);
+        }
+        $body .= AdminLayout::section('Pages and sections', '<div class="bp-uif-toolbar">' . $links . AdminLayout::buttonLink('All pages', '/admin/pages', 'site', true) . '</div>',
+            'Open a page to edit its template, sections and additional blocks.');
+        $body .= $demoPanel;
+        return Response::html($this->layout('Customize', $body));
+    }
+
+    public function preview(string $theme, string $layout = 'home', ?array $defaults = null): Response
     {
         if ($blocked = $this->authorize()) {
             return $blocked;
@@ -406,7 +525,12 @@ final class ThemeTemplateController
         $requestedTheme = $this->sanitizeSlug($theme);
         if ($this->managedTheme($requestedTheme)) {
             try {
-                (new ThemeDeployment($this->config, $this->files))->checkStaged($requestedTheme);
+                if (!is_file($this->config->paths()->themePath($requestedTheme . '/' . ThemeInstaller::RECEIPT))) {
+                    $service = new ThemeDelivery($this->config, []);
+                    if (!$service->canReactivate($requestedTheme, $this->user['username'])) throw new RuntimeException('Unverified delivery.');
+                } else {
+                    (new ThemeDeployment($this->config, $this->files))->checkStaged($requestedTheme);
+                }
             } catch (RuntimeException | \JsonException $exception) {
                 return Response::html($this->layout('Theme Preview', '<p class="bp-error">Unable to verify this staged theme for preview.</p>'), 409);
             }
@@ -420,7 +544,11 @@ final class ThemeTemplateController
         $posts = new PostRepository($this->config->paths(), $files, $html);
         $previewTargets = ['home', 'page', 'landing', 'shop', 'product', 'cart', 'checkout', 'account', 'contact', 'post', 'blog', 'archive', '404'];
         $layout = in_array($layout, $previewTargets, true) ? $layout : 'home';
-        $page = $layout === 'home' ? $pages->findBySlug('home') : ($pages->allPublished()[0] ?? null);
+        $page = $layout === 'home' ? $pages->findBySlug(\Batoi\Press\Core\Router::homepageSlug($site)) : ($pages->allPublished()[0] ?? null);
+        if ($layout === 'home' && $theme !== $this->activeTheme() && ThemeSections::isRealEstate($theme)) {
+            $demoHome = $pages->findBySlug('real-estate-home');
+            if (($demoHome['template'] ?? '') === 'estate-home') $page = $demoHome;
+        }
         $post = $posts->allPublished()[0] ?? null;
         $pageTargets = ['home', 'page', 'landing', 'shop', 'product', 'cart', 'checkout', 'account', 'contact'];
         if (in_array($layout, $pageTargets, true) && ($layout !== 'home' || !is_array($page))) {
@@ -455,7 +583,7 @@ final class ThemeTemplateController
             $data = ['posts' => $posts->allPublished(), 'title' => 'Archive'];
         }
 
-        $response = (new Theme($this->config->paths(), $site))->render($renderLayout, $data, $layout === '404' ? 404 : 200, ['preview_banner' => $previewBanner]);
+        $response = (new Theme($this->config->paths(), $site))->render($renderLayout, $data, $layout === '404' ? 404 : 200, ['preview_banner' => $previewBanner, 'region_defaults' => $defaults]);
 
         $body = $response->content();
         $body = str_replace('</head>', '<style>' . $this->previewCss() . '</style></head>', $body);

@@ -215,6 +215,16 @@ try {
     assertTemplate(str_contains($body, 'Default header') && str_contains($body, 'Event information') && !str_contains($body, 'Default footer'), 'Preview uses the same renderer and independent region selections');
     $home = $app->handle(new \Batoi\Press\Core\Request('GET', '/', [], [], []))->content();
     assertTemplate(str_contains($home, 'Default header') && str_contains($home, 'Default footer'), 'Other pages preserve site defaults');
+    $settings = static fn(): array => $regions->themeLayout('demo');
+    $regions->saveLayout('demo', ['action'=>'save', 'header_variant'=>'hidden', 'footer_variant'=>$footer], $settings()['revision'], 'owner');
+    $home = $app->handle(new \Batoi\Press\Core\Request('GET', '/', [], [], []))->content();
+    assertTemplate(!str_contains($home, 'Default header') && str_contains($home, 'Event information'), 'Theme selections apply to pages using defaults');
+    $campaign = $app->handle(new \Batoi\Press\Core\Request('GET', '/campaign', [], [], []))->content();
+    assertTemplate(str_contains($campaign, 'Campaign &lt;2026&gt;') && !str_contains($campaign, 'Event information'), 'Page selections override theme defaults');
+    $regions->saveLayout('demo', ['action'=>'reset'], $settings()['revision'], 'owner');
+    $regions->saveLayout('demo', ['action'=>'restore','version'=>array_key_first($settings()['history'])], $settings()['revision'], 'owner');
+    assertTemplate($regions->themeDefaults('demo')['footer_variant'] === $footer && !$regions->themeDefaults('default'), 'Restored selections stay with one theme');
+    $regions->saveLayout('demo', ['action'=>'reset'], $settings()['revision'], 'owner');
     $manifest['content_data_attributes'] = ['data-theme-campaign-color' => ['elements' => ['nav'], 'type' => 'enum', 'values' => ['blue']]];
     $files->writeJson($paths->themePath('demo/theme.json'), $manifest);
     $regions = new \Batoi\Press\Core\PageRegions($paths);

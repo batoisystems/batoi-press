@@ -68,7 +68,9 @@ final class Theme
         $branding = (new BrandAssetManager($this->paths))->branding($site);
         $localizedAssets = (bool)($options['localized_assets'] ?? true);
         $regions = new PageRegions($this->paths, $site);
-        $regionMarkup = $status === 200 ? $regions->replacements((array)($data['page'] ?? [])) : [];
+        $regionMarkup = $status === 200 ? $regions->replacements(
+            (array)($data['page'] ?? []), $options['region_defaults'] ?? $regions->themeDefaults($slug)
+        ) : [];
         $missingRegions = [];
         $previousDates = $GLOBALS['bp_date_settings'] ?? null;
         $GLOBALS['bp_date_settings'] = $site;
@@ -165,7 +167,9 @@ final class Theme
             $html = $markup . substr($html, $end);
             $head .= '<link rel="icon" href="' . $asset($branding['favicon_url'] ?? BrandAssetManager::DEFAULT_FAVICON) . '">';
         }
+        // A custom header can remove the navbar that originally requested UIF.
         if (str_contains($html, 'data-bp-widget-uif') || str_contains($content, 'data-uif="tabs"')
+            || ($regionMarkup !== [] && str_contains($html, 'data-uif='))
             || str_contains($content, 'data-bp-uif-content-target')) {
             if (!str_contains($html . $head, '/assets/uif/uif.css')) $head .= '<link rel="stylesheet" href="' . $asset('/assets/uif/uif.css') . '">';
             if (!str_contains($html . $head . $body, '/assets/uif/uif.iife.js')) $body .= '<script src="' . $asset('/assets/uif/uif.iife.js') . '" defer></script>';

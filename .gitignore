@@ -4,6 +4,7 @@
 /specs/*
 !/specs/data-collections-implementation-plan.md
 !/specs/public-performance-upgrade.md
+!/specs/theme-management-implementation-plan.md
 /tools/
 !/.github/
 !/.github/workflows/

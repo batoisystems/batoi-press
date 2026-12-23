@@ -98,16 +98,33 @@ final class DeliveryController
         $title=$s['manifest']['meta']['slug'].' '.$s['manifest']['meta']['version'];
         $html=$local ? AdminLayout::pageHeader(ucwords(str_replace('-',' ',$title)),$this->status($s),
             AdminLayout::buttonLink('All themes','/admin/themes','back',true))
-            : '<details><summary>'.$e($s['slug']).' · '.$this->status($s).' · '.($owner?'Admin':'Studio').' · '.$e(substr($id,0,12)).'</summary>';
+            : '<details id="'.$e($id).'"'.(isset($s['demo_parent']) && $next==='install'?' open':'').'><summary>'.$e($s['slug']).' · '.$this->status($s).' · '.($owner?'Admin':'Studio').' · '.$e(substr($id,0,12)).'</summary>';
         if ($revision!==$s['revision']) $html.='<p>Content changed since activation. Rollback keeps unrelated changes and stops if a file it would restore has been edited.</p>';
         if (isset($s['backup'])) $html.='<p>Backup of '.$e($s['previous']).' · '.$e(substr($s['backup'],0,12)).'</p>';
+        if (isset($s['demo_parent'])) $html.='<p>Demo import for the installed theme. Rolling back this import keeps the theme installed.</p>';
         if ($local) $html.='<details><summary>Content, media and compatibility</summary>';
+        foreach (['pages'=>'Pages','posts'=>'Posts','collections'=>'Section collections','menus'=>'Menus'] as $type=>$label) {
+            $items=[];
+            foreach ($report['missing'] as $item) {
+                if (str_starts_with($item,$type.':')) $items[]=substr($item,strlen($type)+1);
+            }
+            if ($items) $html.='<p><strong>'.$label.' available ('.count($items).')</strong> '.$e(implode(', ',$items)).'</p>';
+        }
         foreach (['conflicts'=>'Keep existing','mappings'=>'Media destinations','dependencies'=>'Dependencies','changes'=>'Changes'] as $field=>$label) {
             if ($report[$field]) $html.='<p><strong>'.$label.'</strong> '.$e(implode(', ',$report[$field])).'</p>';
         }
         if ($local) $html.='</details>';
+        if (isset($s['choice'])) {
+            $choice=ThemeDelivery::choice($s['choice']);
+            $selection=$choice['mode']==='sample' ? ['Complete demo'] : $choice['examples'];
+            foreach (['homepage','branding','menus'] as $flag) if ($choice[$flag]) $selection[]=$flag;
+            $html.='<p><strong>Reviewed content</strong> '.$e(implode(', ',$selection) ?: 'Theme only').'</p>';
+        }
         if ($stage==='preview') $html.=AdminLayout::buttonLink('Private preview','/theme-preview/'.$id.(in_array('/',$s['routes'],true)?'/':$s['routes'][0]),'site',true,true);
-        if ($stage==='activation') $html.=AdminLayout::buttonLink('Manage content','/admin/collections','database',true);
+        if ($stage==='activation' && is_dir($this->config->paths()->themePath($s['slug']))) {
+            $html.=AdminLayout::buttonLink('Customize','/admin/themes/customize?theme='.rawurlencode($s['slug']),'edit',true)
+                .AdminLayout::buttonLink('Manage content','/admin/collections','database',true);
+        }
         if ($local) {
             $html.='<p>Site <strong>'.$e($s['connect']['base_url']).'</strong> · '.$e($s['scope']['environment']).'</p>';
             foreach (['activation'=>'Activated','rollback'=>'Rolled back'] as $event=>$label) {
@@ -121,21 +138,26 @@ final class DeliveryController
             $html.='<form class="bp-form" method="post" action="/admin/themes/delivery">'.$this->csrf->field();
             foreach (['delivery'=>$id,'step'=>$next,'revision'=>$revision] as $name=>$value) $html.='<input type="hidden" name="'.$name.'" value="'.$e($value).'">';
             if ($next==='install') {
-                $html.='<label>Content<select name="mode">';
-                if ($report['site_state']!=='populated') $html.='<option value="sample">All sample content and media</option>';
-                $html.='<option value="theme"'.($local?'':' selected').'>Theme only or selected examples</option>';
-                $html.='</select></label>';
-                if ($report['site_state']!=='populated') $html.='<p>All sample content includes the homepage, navigation and branding.</p>';
-                else $html.='<p>Existing content will be kept. You can add missing examples below.</p>';
-                $html.='<details><summary>Choose examples and settings for the theme-only option</summary>';
-                foreach ($report['missing'] as $item) {
-                    if (str_starts_with($item,'menus:') || in_array($item,Package::BRAND_COLLECTIONS,true)) continue;
-                    $html.='<label><input type="checkbox" name="examples[]" value="'.$e($item).'"> '.$e($item).'</label>';
+                $html.='<input type="hidden" name="mode" value="theme">';
+                if ($report['missing']) {
+                    $checked=$this->csrf->session()->get('demo_selection')===$id ? ' checked' : '';
+                    $html.='<label class="bp-check-option"><input type="checkbox" name="import_demo" value="yes"'.$checked.'><span>Import demo content and complete design</span></label>'
+                        .'<p>Include pages, section collections, posts, media, branding and navigation. The new demo homepage becomes the site homepage if available. Existing conflicts listed above are kept.</p>';
+                    $html.='<details><summary>Choose individual examples instead, or leave everything unchecked for the theme only</summary>';
+                    foreach ($report['missing'] as $item) {
+                        if (str_starts_with($item,'menus:') || in_array($item,Package::BRAND_COLLECTIONS,true)) continue;
+                        $html.='<label><input type="checkbox" name="examples[]" value="'.$e($item).'"> '.$e($item).'</label>';
+                    }
+                    foreach (['homepage'=>'Use the sample homepage','menus'=>'Use sample navigation','branding'=>'Apply branding'] as $flag=>$label) {
+                        if ($flag==='homepage' && isset($s['demo_homepage']) && !in_array('pages:'.$s['demo_homepage'],$report['missing'],true)) continue;
+                        if ($flag==='branding' && array_intersect(Package::BRAND_COLLECTIONS,$report['conflicts'])) continue;
+                        if ($flag==='menus' && array_filter($report['conflicts'],static fn($id)=>str_starts_with($id,'menus:'))) continue;
+                        $html.='<label><input type="checkbox" name="'.$flag.'" value="yes"> '.$label.'</label>';
+                    }
+                    $html.='</details>';
+                } else {
+                    $html.='<p>All demo records already exist. Press will keep them and activate only the theme.</p>';
                 }
-                foreach (['homepage'=>'Use the sample homepage','menus'=>'Use sample navigation','branding'=>'Apply branding'] as $flag=>$label) {
-                    $html.='<label><input type="checkbox" name="'.$flag.'" value="yes"> '.$label.'</label>';
-                }
-                $html.='</details>';
             }
             $html.='<label><input type="checkbox" name="confirm" value="yes" required> I confirm this step</label>'.AdminLayout::submitButton(($local && $next==='install'?'Back up and preview':self::LABEL[$next]),'check').'</form>';
         }
@@ -241,13 +263,35 @@ final class DeliveryController
                 $service=new ThemeDelivery($this->config,$this->binding['trust']);
             } else $service=$this->service();
             $step=$post['step'];
+            if ($step==='demo') {
+                Package::check($state && $this->belongs($state));
+                if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+                $newId=$service->startDemo($id,$actor,$post['revision']);
+                if (($post['import_demo']??'')==='yes') $this->csrf->session()->set('demo_selection',$newId);
+                return Response::redirect($local ? PressConnect::PATH.'?delivery='.$newId : '/admin/themes#'.$newId,303);
+            }
             $review=$step==='preflight';
             Package::check($state && $this->belongs($state) && ($review?($state['stage']==='preflight' && str_starts_with($state['actor'],'studio:')):
                 ($state['actor']===$actor && (self::NEXT[$state['stage']]??null)===$step)));
             $choice=$state['choice']??'{"mode":"inspect"}';
             if ($step==='install') {
-                $options=['mode'=>$post['mode'],'examples'=>$post['mode']==='sample'?[]:($post['examples']??[])];
-                foreach (['branding','menus','homepage'] as $flag) $options[$flag]=$post['mode']==='sample' || ($post[$flag]??'')==='yes';
+                $demo=($post['import_demo']??'')==='yes';
+                $mode=$demo?'sample':($post['mode']??'theme');
+                $options=['mode'=>$mode,'examples'=>$mode==='sample'?[]:($post['examples']??[])];
+                foreach (['branding','menus','homepage'] as $flag) $options[$flag]=$mode==='sample' || ($post[$flag]??'')==='yes';
+                $report=$state['review']['report'];
+                if ($demo && $report['site_state']==='populated') {
+                    // Use the existing selective protocol. Never replace an existing record.
+                    $menus=static fn($id)=>str_starts_with($id,'menus:');
+                    $missing=$report['missing'];
+                    $options=[
+                        'mode'=>'theme',
+                        'examples'=>array_values(array_diff($missing,Package::BRAND_COLLECTIONS,array_filter($missing,$menus))),
+                        'branding'=>!array_intersect(Package::BRAND_COLLECTIONS,$report['conflicts']),
+                        'menus'=>!array_filter($report['conflicts'],$menus),
+                        'homepage'=>in_array('pages:'.($state['demo_homepage']??''),$missing,true),
+                    ];
+                }
                 $choice=Package::json($options);
             }
             $r=$state['scope']+['operation'=>'theme.package.'.$step,'delivery_uid'=>$review?'admin-'.bin2hex(random_bytes(12)):$id,
@@ -258,7 +302,7 @@ final class DeliveryController
             if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
             $service->execute($r,$actor,$service->root.'/'.$id.'/package.zip');
             if ($local) {
-                if (in_array($step,['activation','rollback'],true)) {
+                if (!isset($state['demo_parent']) && in_array($step,['activation','rollback'],true)) {
                     (new \Batoi\Press\Application\PressDeliveryHistory($this->config))->notify($service,$id);
                 }
                 if ($step==='install') {
