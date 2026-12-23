@@ -265,6 +265,13 @@ continue to work. Originals remain available, including on hosts with
 read-only media storage. Page-level hero and lazy-loading settings are available
 in the editor.
 
+For offline preparation, call `ImageVariants::generate()` with
+`extendedWebp: true` on the configured instance. This adds 192, 640 and
+800 pixel WebP options where the source is large enough and encoding saves
+space. Ordinary requests retain the standard generation budget. The image
+and its preload share the available widths. Keep the original available
+when only a small thumbnail fits the size budget.
+
 ### Search metadata and crawl files
 
 The configured site URL determines canonical URLs and sitemap entries. Public

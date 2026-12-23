@@ -44,11 +44,29 @@ try {
         mediaPerfCheck(str_contains($media->head($settings), 'imagesrcset='), 'preload selects same responsive representation');
         $duplicate = $media->markup(str_repeat('<img src="/assets/images/hero.png">', 2), [], true, true);
         mediaPerfCheck(substr_count($duplicate, 'srcset=') === 2, 'repeated images keep their responsive sources');
+        mediaPerfCheck(!str_contains($duplicate, ' 192w'), 'automatic image preparation stays bounded');
         $manifest = $paths->dataPath('cache/media-variants-' . hash('sha256', '/assets/images/hero.png') . '.json');
+        $standard = file_get_contents($manifest);
+        (new ImageVariants($paths))->generate('/assets/images/hero.png', true, true);
+        $extended = $media->head($settings);
+        foreach ([192, 640, 800] as $width) {
+            mediaPerfCheck(substr_count($extended, " {$width}w") === 1, "offline WebP width $width is unique");
+        }
+        mediaPerfCheck(str_contains($media->markup('<img src="/assets/images/hero.png">', $settings), ' 800w'), 'preload and hero include the same intermediate candidate');
+        $thumb = $paths->contentPath('assets/images/derived/' . $original . '-192.webp');
+        $files->write($manifest, $standard);
+        $files->write($paths->contentPath('assets/images/card.png'), file_get_contents($imagePath));
+        $files->writeJson($paths->dataPath('cache/media-variants-' . hash('sha256', '/assets/images/card.png') . '.json'),
+            ['sha256'=>$original, 'variants'=>[]]);
+        $card = $media->image('/assets/images/card.png');
+        $set = (new ImageVariants($paths))->srcset($card, false);
+        mediaPerfCheck(is_file($thumb) && str_contains($set, ' 192w') && str_ends_with($set, '/assets/images/card.png 1200w'),
+            'small offline copies alone never force a larger card to upscale its thumbnail');
+        mediaPerfCheck($media->head($settings) === $extended, 'offline copies augment a current standard manifest');
         $files->write($manifest, '{broken');
         mediaPerfCheck(!str_contains($media->head($settings), 'imagesrcset='), 'a damaged variant manifest falls back to the original');
         (new \Batoi\Press\Core\Cache($paths))->clear();
-        mediaPerfCheck(str_contains($media->head($settings), 'imagesrcset='), 'cache clearing preserves existing responsive copies');
+        mediaPerfCheck($media->head($settings) === $extended, 'cache clearing preserves existing responsive copies');
     }
     mediaPerfCheck((new ImageVariants($paths))->generate('/assets/missing.png') === [], 'unsupported input graceful');
     $serverBefore = $_SERVER;

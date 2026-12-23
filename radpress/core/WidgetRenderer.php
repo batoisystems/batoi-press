@@ -213,7 +213,7 @@ final class WidgetRenderer
             $title = self::escape((string)($post['title'] ?? 'Untitled'));
             $image = (string)($post['featured_image'] ?? '');
             $image = $showImage && self::safeUrl($image, true)
-                ? '<img loading="lazy" decoding="async" src="' . self::escape(self::url($image)) . '" alt="' . self::escape((string)($post['featured_image_alt'] ?? '')) . '">'
+                ? '<img loading="lazy" decoding="async" sizes="auto, 100vw" src="' . self::escape(self::url($image)) . '" alt="' . self::escape((string)($post['featured_image_alt'] ?? '')) . '">'
                 : '';
             $link = '<a href="' . $url . '">' . $title . '</a>';
             $summary = (string)($post['subtitle'] ?? '');

@@ -56,6 +56,9 @@ try {
 
     $gallery = \Batoi\Press\Core\WidgetRenderer::render(['type'=>'image_gallery','gallery_images'=>"/media/a.jpg | A & B\njavascript:alert(1) | Bad"], [], []);
     assertWidgets(substr_count($gallery, '<img ') === 1 && str_contains($gallery, 'A &amp; B'), 'gallery should escape alt text and reject executable URLs');
+    $recent = \Batoi\Press\Core\WidgetRenderer::render(['type'=>'recent_posts', 'post_image'=>'1'],
+        [['slug'=>'sample', 'featured_image'=>'/assets/images/photo.jpg']], []);
+    assertWidgets(str_contains($recent, 'loading="lazy" decoding="async" sizes="auto, 100vw"'), 'recent post images use their rendered width');
     $configured = \Batoi\Press\Core\WidgetRenderer::normalizeList([
         ['type' => 'recent_posts', 'title' => 'News cards', 'target' => 'custom', 'post_category' => 'News', 'post_columns' => '2', 'post_layout' => 'cards'],
         ['type' => 'recent_posts', 'title' => 'Recent links'],

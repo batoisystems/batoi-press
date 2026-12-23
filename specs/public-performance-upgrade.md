@@ -2,6 +2,16 @@
 
 ## Task list
 
+### Third performance upgrade · Odia Samaj
+
+- [x] Capture current HTML and timings for seven public routes and verify the 4.17.2 installation, active theme, storage and rollback path.
+- [x] Keep the mobile menu collapsed from first paint. Preserve navigation without JavaScript, keyboard controls, desktop layout and carousel behavior.
+- [x] Correct Recent Post thumbnail sizing. Prepare smaller responsive images offline where they save bytes, keep originals, and defer redundant footer downloads.
+- [x] Reduce blocking CSS requests while preserving the cascade, custom styles and page-specific features. Check public asset reuse and HTML compression without exposing private responses.
+- [x] Verify the changes on a copy at mobile, tablet and desktop sizes. Test slow or unavailable scripts, menus, gallery, carousel, forms and content parity.
+- [x] Back up affected files and deploy only the verified changes to Odia Samaj. Retest cache behavior, transfer sizes, visual stability and PageSpeed. Document rollback and outstanding hosting work.
+- [x] Assess HTTP/2 and CDN options separately. Keep shared hosting, DNS, billing and account limits unchanged.
+
 ### Second performance upgrade · Odia Samaj
 
 - [x] Establish the baseline for first paint, image choices, asset reuse and anonymous versus analytics-only cache behavior. Keep the layout, artwork, navigation, forms and carousel behavior.
@@ -142,6 +152,41 @@ The script comparison excludes the unchanged theme script and external tags. The
 The site account retains original files and configuration outside the web root. Validate the installed version and backup hashes before restoring. The restore, reapplication and final digest check passed on 4.17.1. For later versions use the backup taken by the Press updater. Recheck all six cached routes and Contact after restoration.
 
 Keep the installation-specific sources and timing records in private release storage. Rebuild the base CSS and public script against the matching Press assets and UIF sources when either changes. The deployed bundle used UIF revision `baa78f8bd0b9c14a7e872dc6d57793b6398f639b`.
+
+### Third performance upgrade, 23 December 2026
+
+First applied to [Odia Samaj](https://www.odiasamaj.org/) on Press 4.17.2. The public site keeps its existing sections, menus, artwork and layout. Press 4.17.3 includes the two core changes and the Versatile navigation fix. The Odia Samaj theme and site media stay with the installation.
+
+**Implementation**
+
+- Keep the mobile navigation collapsed while deferred scripts load. Retain the expanded list when scripting is disabled. If a script fails to load, focusing the navigation reveals its links. Apply the same rule to the bundled Versatile theme.
+- Prepare additional WebP widths offline. The normal generation path keeps its three existing widths. Recognize valid offline files alongside existing manifests and after cache clearing. Keep the original available for larger cards when only small copies exist. Check that the hero preload and image select the same sources.
+- Install 56 smaller copies at 192, 640 or 800 pixels, totalling 2,413,082 bytes on disk. Keep original files and full-resolution gallery links. Let lazy Recent Post images use their rendered widths. Reserve up to 82 pixels in the site sidebar, where the former phone grid left zero pixels for the image.
+- Serve the base and theme rules in order through one fingerprinted theme stylesheet. Keep custom and page-specific CSS independent. Rebuild the combined stylesheet if the base rules change. Reuse the byte-identical header logo in the footer and lazy-load both footer images.
+
+**Homepage lab results**
+
+| Metric | Previous mobile | Mobile runs 1 / 2 | Previous desktop | Desktop runs 1 / 2 |
+| --- | ---: | ---: | ---: | ---: |
+| PageSpeed performance | 72 | 96 / 96 | 94 | 94 / 93 |
+| First contentful paint | 1.5 s | 1.4 / 1.4 s | 0.7 s | 0.7 / 0.7 s |
+| Largest contentful paint | 2.6 s | 1.4 / 1.4 s | 1.0 s | 0.9 / 1.1 s |
+| Cumulative layout shift | 0.893 | 0 / 0 | 0.001 | 0.001 / 0.001 |
+| Total blocking time | 20 ms | 90 / 0 ms | 0 ms | 0 / 0 ms |
+
+[First run](https://pagespeed.web.dev/analysis/https-www-odiasamaj-org/wfm875kx0zzjyz3cto4uzp?form_factor=mobile) and [repeat run](https://pagespeed.web.dev/analysis/https-www-odiasamaj-org/6i35dqscuz1xqr59tgmqzh?form_factor=mobile) used Lighthouse. PageSpeed reported no field data. Desktop scores varied by one point. The repeat mobile Speed Index was 5.0 seconds.
+
+**Verification**
+
+- Chrome at 390, 820 and 1,440 pixels showed no horizontal overflow on Home and Blog. The phone header measured 84 pixels before and after initialization. Tested delayed and missing scripts on a copy, then disabled scripting in live Chrome and confirmed navigation remained available. Verified keyboard menu toggling, Next, Previous, desktop rotation and opening and closing a 1,600-pixel gallery original. Contact fields displayed without submitting the form.
+- At 390 pixels and DPR 2 the hero selected 800 pixels (41,880 bytes) instead of 960 (52,242 bytes). The five current Blog sidebar files totalled 28,974 bytes versus 872,121 bytes for the previous full-width desktop choices. These are asset sizes, not total page transfers. The homepage now uses two blocking stylesheets instead of three. The combined file transferred 37,736 bytes compressed with a one-year immutable lifetime.
+- Home, About, Blog, event, gallery, article and Contact returned HTTP 200 with gzip. Repeated reads hit all six eligible pages, including analytics-only Home requests. Contact bypassed reuse. Cookie-bearing asset checks returned private caching. The fresh homepage and its subsequent cache hit both contained the full-size News fallback after the old 60-second entry expired.
+- Link destinations, headings, form definitions, image descriptions and source images matched after accounting for the duplicate logo. The only text differences were 17 month abbreviations expanded on Home and Blog. No editorial or date settings were written.
+- PHP lint and the media performance, widgets, public delivery and smoke suites passed in an isolated checkout. Rehearsed installation, restoration and reapplication on a fixture. Verified all five original and deployed file hashes and linted four deployed PHP files. Keep the private backup outside the web root. Before recovery check the version and current hashes, restore the five files from the matching backup and verify fresh and cached responses. Additional image copies can remain unused.
+
+**Remaining work**
+
+The server negotiated HTTP/1.1. Warm repeat Home responses on a reused connection took about 0.44 seconds to first byte. One Blog hit took 1.19 seconds and one gallery miss took 2.66 seconds. Monitor latency separately. Evaluate HTTP/2 with the host and test a CDN first on fingerprinted public assets. Profile unused styles and third-party scripts before further changes. No shared hosting, DNS, billing, limits or cache exclusions changed.
 
 ### Verification procedure
 
