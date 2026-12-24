@@ -57,7 +57,9 @@ final class ContentBlockEditor
         foreach (['show_image' => 'Featured image', 'show_date' => 'Publication date', 'show_read_more' => 'Read more link'] as $field => $label) {
             $postOptions .= '<label data-bp-block-field="posts">' . $label . ' <select name="block_' . $field . '[]"><option value="0">Hide</option><option value="1"' . (!empty($block[$field]) ? ' selected' : '') . '>Show</option></select></label>';
         }
-        return '<section class="bp-reorder-row bp-block-row" data-bp-block-row><div class="bp-reorder-actions"><button type="button" data-bp-move="up" aria-label="Move block up">↑</button><button type="button" data-bp-move="down" aria-label="Move block down">↓</button><button type="button" data-bp-remove-block aria-label="Remove block">×</button></div>'
+        return '<section class="bp-reorder-row bp-block-row" data-bp-block-row><div class="bp-reorder-actions">' . AdminLayout::iconButton('Move block up', 'up', 'data-bp-move="up"')
+            . AdminLayout::iconButton('Move block down', 'down', 'data-bp-move="down"')
+            . AdminLayout::iconButton('Remove block', 'delete', 'data-bp-remove-block') . '</div>'
             . '<label>Block type <select name="block_type[]" data-bp-block-type>' . $options . '</select></label>'
             . '<label>Heading <input type="text" name="block_title[]" maxlength="160" value="' . $this->e((string)($block['title'] ?? '')) . '"></label>'
             . '<div class="bp-field-wide" data-bp-block-field="html gallery">' . $editor . '</div>'

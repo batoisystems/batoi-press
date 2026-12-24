@@ -57,15 +57,15 @@ $listingImageUrl = static function (string $image): string {
         </div>
         <?php else: ?>
         <div class="bp-post-grid<?php echo $listingLayout !== null ? ' bp-post-category-' . bp_attr($listingLayout) : ''; ?>">
-            <?php foreach ($posts as $item): ?>
+            <?php $cardIndex = 0; foreach ($posts as $item): ?>
                 <article class="bp-post-card">
                     <?php $postUrl = bp_attr($listingPostUrl($item)); ?>
-                    <?php if ($showImage && !empty($item['featured_image'])): ?><a class="bp-post-card-media" href="<?php echo $postUrl; ?>"><img src="<?php echo bp_attr($listingImageUrl((string)$item['featured_image'])); ?>" alt="<?php echo bp_attr((string)($item['featured_image_alt'] ?? '')); ?>"></a><?php endif; ?>
+                    <?php if ($showImage && !empty($item['featured_image'])): ?><a class="bp-post-card-media" aria-label="<?php echo bp_attr((string)($item['title'] ?? 'Untitled')); ?>" href="<?php echo $postUrl; ?>"><img<?php if ($cardIndex++ > 0): ?> loading="lazy"<?php endif; ?> decoding="async" src="<?php echo bp_attr($listingImageUrl((string)$item['featured_image'])); ?>" alt="<?php echo bp_attr((string)($item['featured_image_alt'] ?? '')); ?>"></a><?php endif; ?>
                     <?php if ($showDate): ?><p class="bp-meta"><?php echo bp_esc(bp_date((string)($item['published_at'] ?? ''))); ?></p><?php endif; ?>
                     <?php if ($showAuthor && !empty($item['author'])): ?><p class="bp-meta">By <?php echo bp_esc((string)$item['author']); ?></p><?php endif; ?>
                     <h2><a href="<?php echo $postUrl; ?>"><?php echo bp_esc((string)$item['title']); ?></a></h2>
-                    <p><?php echo bp_esc((string)($item['subtitle'] ?? '')); ?></p>
-                    <a class="bp-text-link" href="<?php echo $postUrl; ?>">Read article <span aria-hidden="true">&rarr;</span></a>
+                    <?php if (!empty($item['subtitle'])): ?><p><?php echo bp_esc((string)$item['subtitle']); ?></p><?php endif; ?>
+                    <a class="bp-text-link" aria-label="Read article <?php echo bp_attr((string)($item['title'] ?? 'Untitled')); ?>" href="<?php echo $postUrl; ?>">Read article <span aria-hidden="true">&rarr;</span></a>
                 </article>
             <?php endforeach; ?>
         </div>

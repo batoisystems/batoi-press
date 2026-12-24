@@ -27,10 +27,11 @@ final class HealthController
         $rows[] = ['name' => 'Verified theme fingerprint Cache-Control', 'status' => 'Application policy', 'help' => AssetResponse::policy($this->config->site(), true)];
         $rows[] = ['name' => 'Private asset requests', 'status' => 'Application policy', 'help' => 'Authorization disables storage. Selected public assets allow brief browser reuse with cookies.'];
         $rows[] = ['name' => 'Compression', 'status' => 'Not verified', 'help' => 'PHP compression setting: ' . ((bool)ini_get('zlib.output_compression') ? 'enabled' : 'disabled') . '. Inspect actual Content-Encoding and Vary headers in the browser; hosting/CDN behavior cannot be established locally.'];
-        $body .= '<div class="bp-table-wrap"><table class="bp-table"><thead><tr><th>Check</th><th>Status</th><th>Action / result</th></tr></thead><tbody>';
+        $body .= '<div class="bp-table-wrap bp-list-wrap"><table class="bp-table"><thead><tr><th scope="col">Check</th><th scope="col">Status</th><th scope="col">Action / result</th></tr></thead><tbody>';
         foreach ($rows as $row) {
             $body .= '<tr>';
-            foreach (['name', 'status', 'help'] as $key) $body .= '<td>' . htmlspecialchars($row[$key], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td>';
+            $body .= '<td>' . View::text($row['name']) . '</td><td data-label="Status">' . View::text($row['status'])
+                . '</td><td>' . View::text($row['help']) . '</td>';
             $body .= '</tr>';
         }
         $body .= '</tbody></table></div><p>Application cache policies above apply to PHP-served public assets. Direct static files and reverse proxies may use different headers; verify those in your browser.</p>';
@@ -68,8 +69,8 @@ final class HealthController
             . '<form method="post" action="/admin/health/refresh" data-bp-health-tick data-assessment="'
             . View::text($summary['assessment_id'] ?? '') . '">' . $csrf->field()
             . AdminLayout::submitButton(!empty($summary['in_progress']) ? 'Continue assessment' : 'Refresh assessment', 'refresh', 'class="bp-button"')
-            . '</form></header><p role="status" data-bp-health-progress></p>'
-            . '<details><summary>Automatic refresh</summary><p>Opening Dashboard or Hosting Health checks for new work. '
+            . '</form></header><p role="status" data-bp-health-progress></p>';
+        $refresh = '<details><summary>Automatic refresh</summary><p>Opening Dashboard or Hosting Health checks for new work. '
             . 'Reports refresh after changes or six hours. For unattended checks, run this command every five minutes from the installation root.</p>'
             . '<code>php radpress/application/cli/refresh-health-report.php --due</code></details>';
         if ($summary['assessment_id'] === null) {
@@ -78,35 +79,42 @@ final class HealthController
                 'assessment_changed' => 'Content or settings changed. Refresh to see current findings.',
                 'assessment_stale' => 'The last assessment expired. Refresh for current findings.',
                 default => 'The current assessment is unavailable. Refresh or review the hosting diagnostics.',
-            }) . '</p></section>';
+            }) . '</p>' . $refresh . '</section>';
         }
         $content = $summary['content'];
         $home = $summary['homepage'];
+        $targets = $content['public_response_targets'] ?? 0;
+        $checked = $content['public_response_evaluated'] ?? null;
         $html .= '<p>Last assessment <time datetime="' . View::text($summary['observed_at']) . '">'
             . View::text(str_replace(['T', 'Z'], [' ', ' UTC'], $summary['observed_at'])) . '</time> · '
             . View::text(ucfirst($summary['state'])) . '</p><dl class="bp-admin-stats">'
             . AdminLayout::statCard('Home page', ucfirst(str_replace('_', ' ', $home['state'])),
                 (($home['render']['method'] ?? '') === 'public_response' ? 'Public response ' : 'Local render ') . $home['render']['state'] . '.')
-            . AdminLayout::statCard('Content coverage', $content['eligible'] === null ? 'Unavailable' : $content['evaluated'] . ' / ' . $content['eligible'],
-                $content['local_render_evaluated'] . ' rendered. ' . match ($content['reason']) {
-                    null => '',
-                    'assessment_budget' => 'More records pending.',
-                    'awaiting_public_response' => 'Waiting for public visits.',
-                    default => ucfirst(str_replace('_', ' ', $content['reason'])) . '.',
-                })
-            . AdminLayout::statCard('Runtime blockers', (string)$summary['runtime']['blocker_count'], 'See hosting diagnostics.')
-            . '</dl></section>';
+            . AdminLayout::statCard('Content coverage', match ($content['eligible']) {
+                null => 'Unavailable',
+                0 => 'No eligible records',
+                default => $content['evaluated'] . ' / ' . $content['eligible'],
+            }, $content['local_render_evaluated'] . ' rendered. ' . match ($content['reason']) {
+                null => '',
+                'assessment_budget' => 'More records pending.',
+                'awaiting_public_response' => 'Waiting for public visits.',
+                default => ucfirst(str_replace('_', ' ', $content['reason'])) . '.',
+            }, coverage: [$content['evaluated'], $content['eligible']]);
+        if ($targets > 0) {
+            $html .= AdminLayout::statCard('Public response checks', $checked === null ? 'Unavailable' : "$checked / $targets", 'Routes checked during public visits.',
+                coverage: [$checked, $targets]);
+        }
+        $html .= AdminLayout::statCard('Runtime blockers', (string)$summary['runtime']['blocker_count'], 'See hosting diagnostics.')
+            . '</dl>';
         if ($summary['in_progress']) {
             $html .= '<p data-bp-health-outdated>Assessment in progress. Keep this page open to continue, or return later to resume.</p>';
         }
-        if (!empty($content['public_response_targets'])) {
-            $html .= '<p>Public response checks cover ' . (int)$content['public_response_evaluated'] . ' of '
-                . (int)$content['public_response_targets'] . ' routes. '
-                . ($content['public_response_evaluated'] < $content['public_response_targets']
-                    ? 'Open missing pages in a signed-out, cookie-free browser, then refresh the assessment. ' : '')
+        if ($targets > 0) {
+            $html .= '<p>' . ($checked < $targets
+                ? 'To complete public response checks, open missing pages in a signed-out, cookie-free browser, then refresh the assessment. ' : '')
                 . 'Press stores structural checks only.</p>';
         }
-        $html .= $this->evidence($summary['reporting']);
+        $html .= $refresh . '</section>' . $this->evidence($summary['reporting']);
         $comparison = $summary['comparison'];
         if ($comparison['state'] === 'complete') {
             $html .= '<p><strong>Since the last complete assessment</strong> · ' . (int)$comparison['new'] . ' new · '
@@ -115,7 +123,7 @@ final class HealthController
         } else {
             $html .= '<p>Changes are compared after two complete assessments outside maintenance.</p>';
         }
-        $html .= '<section class="bp-admin-section"><header><div><h2>Findings</h2><p>'
+        $html .= '<section class="bp-admin-section bp-health-findings"><header><div><h2>Findings</h2><p>'
             . (int)$summary['finding_counts']['error'] . ' errors · ' . (int)$summary['finding_counts']['warning'] . ' warnings · '
             . (int)$summary['finding_counts']['info'] . ' informational</p></div></header>';
         $query = array_intersect_key($request->query, array_flip(['type', 'severity', 'code', 'cursor']));
@@ -132,7 +140,7 @@ final class HealthController
             . self::select('Issue', 'code', $filters['code'], HealthRules::reportCodes())
             . '</div>' . AdminLayout::submitButton('Apply filters', 'filter') . '</form>';
         if ($page['items'] === []) return $html . '<p>No matching findings.</p></section>';
-        $html .= '<div class="bp-table-wrap"><table class="bp-table"><thead><tr><th scope="col">Severity</th><th scope="col">Issue</th><th scope="col">Affected route</th><th scope="col">Action</th></tr></thead><tbody>';
+        $html .= '<div class="bp-table-wrap bp-list-wrap"><table class="bp-table"><thead><tr><th scope="col">Severity</th><th scope="col">Issue</th><th scope="col">Affected route</th><th scope="col">Action</th></tr></thead><tbody>';
         foreach ($page['items'] as $finding) {
             $destination = $finding['admin_path'];
             $label = match (true) {
@@ -143,14 +151,17 @@ final class HealthController
                 str_contains($destination, '/admin/posts/edit/') => 'Edit post',
                 default => 'Review diagnostics',
             };
-            $html .= '<tr><td>' . View::text(ucfirst($finding['severity'])) . '</td><td>'
+            $html .= '<tr><td><span class="bp-status-label" data-severity="' . View::text($finding['severity']) . '">'
+                . View::text(ucfirst($finding['severity'])) . '</span></td><td>'
                 . View::text(str_replace('_', ' ', $finding['code'])) . '<small>'
-                . View::text(str_replace('_', ' ', $finding['evaluation'] ?? $finding['source'])) . '</small></td><td>'
+                . View::text(str_replace('_', ' ', $finding['evaluation'] ?? $finding['source'])) . '</small></td><td data-label="Route">'
                 . View::text($finding['public_path'] ?? 'Installation') . '</td><td>'
                 . AdminLayout::buttonLink($label, $destination, 'edit', true) . '<small>'
                 . View::text($finding['action']) . '</small></td></tr>';
         }
-        $html .= '</tbody></table></div><div class="bp-form-actions">';
+        $html .= '</tbody></table></div>';
+        if (!isset($query['cursor']) && $page['end']) return $html . '</section>';
+        $html .= '<div class="bp-form-actions">';
         if (isset($query['cursor'])) $html .= AdminLayout::buttonLink('First page', '/admin/health?' . http_build_query($filters), 'back', true);
         if (!$page['end']) $html .= AdminLayout::buttonLink('Next page', '/admin/health?' . http_build_query($filters + ['cursor' => $page['next_cursor']]), 'next', true);
         return $html . '</div></section>';
@@ -158,17 +169,24 @@ final class HealthController
 
     private function evidence(array $report): string
     {
-        $seo = $report['seo'];
-        $aeo = $report['aeo'];
-        $analytics = $report['analytics'];
+        $seo = $report['seo'] + ['in_sitemap' => null, 'sitemap_evaluated' => null];
+        $aeo = $report['aeo'] + ['supported_records' => null, 'evaluated' => null];
+        $analytics = $report['analytics'] + ['tag_records' => null, 'evaluated' => null];
+        $setup = match ($analytics['configured'] ?? null) {
+            true => 'Configured',
+            false => $analytics['reason'] === 'invalid_configuration' ? 'Invalid' : 'Disabled',
+            default => 'Unknown',
+        };
         $ratio = static fn ($n, $total): string => $n === null || !$total ? 'Unavailable' : "$n / $total";
-        $html = '<section class="bp-admin-section"><h2>Reporting evidence</h2><dl class="bp-admin-stats">'
+        $html = '<section class="bp-admin-section"><header><h2>Reporting evidence</h2></header><dl class="bp-admin-stats">'
             . AdminLayout::statCard('Local sitemap', $ratio($seo['in_sitemap'], $seo['sitemap_evaluated']),
-                'URLs included · ' . ($seo['noindex'] ?? 'Unknown') . ' marked noindex')
+                'URLs included · ' . ($seo['noindex'] ?? 'Unknown') . ' marked noindex',
+                coverage: [$seo['in_sitemap'], $seo['sitemap_evaluated']])
             . AdminLayout::statCard('Structured data', $ratio($aeo['supported_records'], $aeo['evaluated']),
-                'Records with supported types · ' . ($aeo['incomplete_records'] ?? 'N/A') . ' incomplete')
-            . AdminLayout::statCard('Analytics setup', $analytics['configured'] ? 'Configured' : ($analytics['reason'] === 'invalid_configuration' ? 'Invalid' : 'Disabled'),
-                'Tag observed · ' . $ratio($analytics['tag_records'], $analytics['evaluated']))
+                'Records with supported types · ' . ($aeo['incomplete_records'] ?? 'N/A') . ' incomplete',
+                coverage: [$aeo['supported_records'], $aeo['evaluated']])
+            . AdminLayout::statCard('Analytics tag', $ratio($analytics['tag_records'], $analytics['evaluated']),
+                'Records with tag · ' . $setup, coverage: [$analytics['tag_records'], $analytics['evaluated']])
             . '</dl><p>Local checks and anonymous HTML samples cannot establish search position, AI citations or visits.</p>'
             . '<details><summary>Sources and limitations</summary><dl class="bp-studio-facts">';
         foreach (['seo'=>'SEO', 'aeo'=>'Answer visibility', 'analytics'=>'Analytics', 'security'=>'Security history',

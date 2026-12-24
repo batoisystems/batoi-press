@@ -26,26 +26,46 @@ final class MediaController
     ) {
     }
 
-    public function index(): Response
+    public function index(?Request $request = null): Response
     {
+        $request ??= new Request('GET', '/admin/media', $_GET, [], $_SERVER);
+        $sort = $request->input('sort');
         $filters = [
-            'q' => trim((string)($_GET['q'] ?? '')),
-            'type' => trim((string)($_GET['type'] ?? '')),
-            'sort' => trim((string)($_GET['sort'] ?? 'newest')),
+            'q' => $request->input('q'),
+            'type' => $request->input('type'),
+            'sort' => in_array($sort, ['name', 'size'], true) ? $sort : 'newest',
         ];
-        $body = AdminLayout::pageHeader('Media', 'Organize site assets and versioned frontend libraries without breaking their public paths.');
+        $assets = (new AssetManager($this->config->paths()))->all();
+        $filteredAssets = $this->filterFiles($assets, $filters);
+        $list = new AdminList($request, 'media', $filters, array_column($filteredAssets, 'url'));
+        $rows = '';
+        foreach ($list->items($filteredAssets) as $asset) {
+            $name = (string)$asset['name'];
+            $relative = (string)$asset['relative'];
+            $url = (string)$asset['url'];
+            $snippet = $this->snippet($name, $url);
+            $id = 'bp-media-' . substr(hash('sha256', (string)$asset['storage'] . ':' . $relative), 0, 12);
+            $legacy = (string)$asset['storage'] === 'media' ? ' - Legacy path' : '';
+            $rows .= '<tr><td><strong>' . $this->e($name) . '</strong><small>' . $this->e($relative) . '</small><small>' . $this->e((string)$asset['kind'] . $legacy) . '</small></td>'
+                . '<td data-label="Type">' . $this->e(strtoupper(pathinfo($name, PATHINFO_EXTENSION) ?: 'FILE')) . '</td><td data-label="Size">' . $this->e($this->size((int)$asset['size'])) . '</td>'
+                . '<td data-label="Modified">' . $this->e($this->modified((int)$asset['modified'])) . '</td><td><div class="bp-media-code-stack">'
+                . $this->copyField($id . '-url', 'Public URL', $url) . $this->copyField($id . '-embed', 'Embed snippet', $snippet) . '</div></td>'
+                . '<td><div class="bp-table-actions bp-media-actions">' . AdminLayout::buttonLink('Edit', $this->assetEditorUrl((string)$asset['storage'], $relative), 'edit', true)
+                . AdminLayout::buttonLink('View', $url, 'eye', true) . $this->deleteForm((string)$asset['storage'], $relative, AssetManager::fileStamp($asset['path'])) . '</div></td></tr>';
+        }
+        if ($fragment = $list->fragment($rows)) return $fragment;
+
+        $body = AdminLayout::pageHeader('Media', 'Upload files, copy links and manage site assets.');
         $uploadLimitBytes = AssetManager::effectiveMaxBytes((int)($this->config->security()['uploads']['max_bytes'] ?? 0));
         $uploadLimit = (int)($uploadLimitBytes / 1048576);
         $extensions = AssetManager::effectiveUploadExtensions((array)($this->config->security()['uploads']['allowed_extensions'] ?? []));
-        $body .= '<div class="bp-admin-grid"><section class="bp-admin-section"><header><div><h2>Upload asset</h2><p>Files are classified into typed storage automatically.</p></div></header><form method="post" action="/admin/media/upload" enctype="multipart/form-data" class="bp-form bp-compact-form">';
+        $body .= '<div class="bp-admin-grid"><details class="bp-list-guidance bp-admin-section-wide" id="bp-media-upload"' . ($assets === [] || $request->input('upload') === '1' ? ' open' : '') . '><summary>Upload files</summary><form method="post" action="/admin/media/upload" enctype="multipart/form-data" class="bp-form bp-compact-form">';
         $body .= $this->csrf->field();
         $body .= '<label>Files <input type="file" name="media[]" accept="' . $this->e($this->acceptValue($extensions)) . '" multiple required><span class="bp-field-help">Choose up to 20 files. Maximum size per file: ' . $this->e((string)$uploadLimit) . ' MB.</span></label>';
         $body .= '<label class="bp-check-option"><input type="checkbox" name="generate_variants" value="1"><span>Generate responsive WebP/AVIF copies when supported (originals retained).</span></label>';
-        $body .= AdminLayout::submitButton('Upload Files', 'upload') . '</form></section>';
-        $body .= AdminLayout::section('Storage policy', $this->uploadPolicy($extensions), 'New uploads use typed paths; existing flat media URLs remain compatible.');
+        $body .= AdminLayout::submitButton('Upload Files', 'upload') . '</form>';
+        $body .= '<details class="bp-list-guidance"><summary>Storage policy</summary>' . $this->uploadPolicy($extensions) . '</details></details>';
 
-        $assets = (new AssetManager($this->config->paths()))->all();
-        $filteredAssets = $this->filterFiles($assets, $filters);
         if ($assets === []) {
             $body .= '<section class="bp-empty-state bp-admin-section-wide"><h2>No assets</h2><p>Upload an image, document, multimedia file, stylesheet, or script to begin the asset library.</p></section>';
         } elseif ($filteredAssets === []) {
@@ -53,21 +73,13 @@ final class MediaController
             $body .= '<section class="bp-empty-state bp-admin-section-wide"><h2>No assets match these filters</h2><p>Adjust the search, type, or sort controls to review other files.</p>' . AdminLayout::buttonLink('Reset Filters', '/admin/media', 'back') . '</section>';
         } else {
             $body .= $this->filterForm($filters);
-            $body .= '<section class="bp-admin-section bp-admin-section-wide"><header><div><h2>Assets</h2><p>' . $this->e((string)count($filteredAssets)) . ' of ' . $this->e((string)count($assets)) . ' assets shown. Paths remain stable when copied into content or templates.</p></div></header><div class="bp-table-wrap"><table class="bp-table bp-content-table bp-media-table"><thead><tr><th>Asset</th><th>Type</th><th>Size</th><th>Modified</th><th>Usage</th><th>Actions</th></tr></thead><tbody>';
-            foreach ($filteredAssets as $asset) {
-                $name = (string)$asset['name'];
-                $relative = (string)$asset['relative'];
-                $url = (string)$asset['url'];
-                $snippet = $this->snippet($name, $url);
-                $id = 'bp-media-' . substr(hash('sha256', (string)$asset['storage'] . ':' . $relative), 0, 12);
-                $legacy = (string)$asset['storage'] === 'media' ? ' - Legacy path' : '';
-                $body .= '<tr><td><strong>' . $this->e($name) . '</strong><small>' . $this->e($relative) . '</small><small>' . $this->e((string)$asset['kind'] . $legacy) . '</small></td><td>' . $this->e(strtoupper(pathinfo($name, PATHINFO_EXTENSION) ?: 'FILE')) . '</td><td>' . $this->e($this->size((int)$asset['size'])) . '</td><td>' . $this->e($this->modified((int)$asset['modified'])) . '</td><td><div class="bp-media-code-stack">' . $this->copyField($id . '-url', 'Public URL', $url) . $this->copyField($id . '-embed', 'Embed snippet', $snippet) . '</div></td><td><div class="bp-table-actions bp-media-actions">' . AdminLayout::buttonLink('Edit', $this->assetEditorUrl((string)$asset['storage'], $relative), 'edit', true) . AdminLayout::buttonLink('View', $url, 'site', true) . $this->deleteForm((string)$asset['storage'], $relative) . '</div></td></tr>';
-            }
-            $body .= '</tbody></table></div></section>';
+            $body .= '<section class="bp-admin-section bp-admin-section-wide"><header><div><h2>Assets</h2><p>' . count($filteredAssets) . ' matching files out of ' . count($assets) . '.</p></div></header>'
+                . '<div class="bp-table-wrap bp-list-wrap"><table class="bp-table bp-content-table bp-media-table"><thead><tr><th>Asset</th><th>Type</th><th>Size</th><th>Modified</th><th>Usage</th><th>Actions</th></tr></thead><tbody id="bp-list-rows">'
+                . $rows . '</tbody></table></div>' . $list->pager() . '</section>';
         }
 
         if (in_array(AdminAccess::role($this->user), ['owner', 'admin'], true)) {
-            $body .= $this->librarySection();
+            $body .= '<details class="bp-list-guidance bp-admin-section-wide"><summary>Frontend libraries</summary>' . $this->librarySection() . '</details>';
         }
         $body .= '</div>';
         return Response::html($this->layout('Media', $body));
@@ -175,7 +187,7 @@ final class MediaController
         $body = AdminLayout::pageHeader(
             'Edit Asset',
             'Update this file while preserving its public URL.',
-            AdminLayout::buttonLink('Back to Media', '/admin/media', 'back', true) . AdminLayout::buttonLink('View Asset', $url, 'site', true)
+            AdminLayout::buttonLink('Back to Media', '/admin/media', 'back', true) . AdminLayout::buttonLink('View Asset', $url, 'eye', true)
         );
         $body .= '<div class="bp-admin-editor bp-admin-editor-single"><div class="bp-editor-main">';
         $body .= '<section class="bp-editor-panel"><header><h2>' . $this->e($name) . '</h2><p>Changes are published at the existing path after the previous file is retained privately.</p></header>';
@@ -288,8 +300,12 @@ final class MediaController
 
         $storage = $request->input('storage');
         $relative = $request->input('file');
-        if (!(new AssetManager($this->config->paths()))->delete($storage, $relative)) {
-            return $this->message('Asset was not found or could not be deleted.', true, 404);
+        try {
+            if (!(new AssetManager($this->config->paths()))->delete($storage, $relative, $request->input('file_stamp'))) {
+                return $this->message('Asset was not found or could not be deleted.', true, 404);
+            }
+        } catch (MenuConflictException) {
+            return $this->message('This file has changed. Refresh Media and check the file before deleting it.', true, 409);
         }
 
         $this->audit->record((string)($this->user['username'] ?? 'admin'), 'asset.deleted', $storage . ':' . $relative, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
@@ -398,13 +414,14 @@ final class MediaController
         foreach (['newest' => 'Newest first', 'name' => 'Name A-Z', 'size' => 'Largest first'] as $value => $label) {
             $html .= '<option value="' . $this->e($value) . '"' . ($sort === $value ? ' selected' : '') . '>' . $this->e($label) . '</option>';
         }
-        return $html . '</select></div><div class="bp-filter-actions">' . AdminLayout::submitButton('Apply Filters', 'check') . AdminLayout::buttonLink('Reset', '/admin/media', 'back', true) . '</div></form>';
+        return $html . '</select></div><div class="bp-filter-actions">' . AdminLayout::submitButton('Apply Filters', 'filter') . AdminLayout::buttonLink('Reset', '/admin/media', 'back', true) . '</div></form>';
     }
 
-    private function deleteForm(string $storage, string $relative): string
+    private function deleteForm(string $storage, string $relative, string $stamp): string
     {
         return '<form method="post" action="/admin/media/delete" class="bp-inline-form" data-confirm="Delete ' . $this->e($relative) . '? Existing pages or templates that reference it may stop working.">'
             . $this->csrf->field()
+            . '<input type="hidden" name="file_stamp" value="' . $this->e($stamp) . '">'
             . '<input type="hidden" name="storage" value="' . $this->e($storage) . '">'
             . '<input type="hidden" name="file" value="' . $this->e($relative) . '">'
             . AdminLayout::submitButton('Delete', 'delete', 'class="bp-button bp-button-secondary bp-button-danger"')
@@ -503,7 +520,7 @@ final class MediaController
     {
         $maxBytes = (int)($this->config->security()['uploads']['library_max_bytes'] ?? 26214400);
         $maxMegabytes = max(1, (int)floor($maxBytes / 1048576));
-        $html = '<section class="bp-admin-section bp-admin-section-wide"><header><div><h2>Frontend libraries</h2><p>Install complete versioned packages so relative fonts, images, maps, CSS, and scripts stay together.</p></div></header>';
+        $html = '<section class="bp-admin-section bp-admin-section-wide"><header><div><p>Install complete versioned packages so relative fonts, images, maps, CSS, and scripts stay together.</p></div></header>';
         $html .= '<form method="post" action="/admin/media/libraries/upload" enctype="multipart/form-data" class="bp-form bp-library-upload-form">' . $this->csrf->field();
         $html .= '<label>Library ZIP <input type="file" name="library_zip" accept=".zip" required><span class="bp-field-help">Maximum package size: ' . $this->e((string)$maxMegabytes) . ' MB. The ZIP must contain <code>library.json</code> at its root.</span></label>';
         $html .= AdminLayout::submitButton('Install Library', 'upload') . '</form>';

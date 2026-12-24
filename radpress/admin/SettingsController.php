@@ -120,7 +120,7 @@ final class SettingsController
         foreach (PostCategoryView::ARCHIVE_LAYOUTS as $layout => $label) {
             $options .= '<option value="' . $layout . '"' . ($selected === $layout ? ' selected' : '') . '>' . $label . '</option>';
         }
-        $actions = isset($public[$archive]) ? AdminLayout::buttonLink('View public listing', $archive, 'site', true, newTab: true) : '';
+        $actions = isset($public[$archive]) ? AdminLayout::buttonLink('View public listing', $archive, 'eye', true, newTab: true) : '';
         $body .= AdminLayout::section('Layout for ' . $prefix . ' · ' . $groups[$prefix][$archive], '<form class="bp-form" method="post" action="' . $path . '">'
             . $this->csrf->field() . '<input type="hidden" name="archive" value="' . $this->e($archive) . '">'
             . '<input type="hidden" name="expected_revision" value="' . $this->e(ContentRevision::for($site)) . '">'
@@ -135,7 +135,7 @@ final class SettingsController
         $integrations ??= $this->config->integrations();
         $body = AdminLayout::pageHeader(
             'Settings',
-            'Control site identity, URLs, localization, and active theme configuration.'
+            'Update site identity, appearance, publishing and integrations.'
         );
         if ($error !== '') {
             $body .= '<p class="bp-error">' . $this->e($error) . '</p>';
@@ -143,7 +143,9 @@ final class SettingsController
         $body .= '<form method="post" action="/admin/settings/save" enctype="multipart/form-data" class="bp-form bp-settings-form">';
         $body .= $this->csrf->field();
         $body .= '<input type="hidden" name="expected_revision" value="' . $this->e(\Batoi\Press\Application\ContentRevision::for($this->config->site())) . '">';
-        $body .= AdminLayout::section('Change guidance', $this->changeGuidance(), 'Review these notes before changing site-wide configuration.');
+        $body .= '<div class="bp-settings-tools"><label hidden>Jump to section<select data-bp-settings-jump><option value="">Choose a section</option></select></label>'
+            . AdminLayout::submitButton('Save Settings', 'save') . '</div>';
+        $body .= '<details class="bp-admin-section bp-list-guidance"><summary>Change guidance</summary>' . $this->changeGuidance() . '</details>';
         $body .= $this->section('Identity', 'Public site name and supporting text.', '<div class="bp-form-grid">' . $this->input('Site Name', 'name', (string)($site['name'] ?? '')) . $this->input('Tagline', 'tagline', (string)($site['tagline'] ?? '')) . '</div>');
         $body .= $this->section('Branding', 'Control the public header identity and browser favicon.', $this->brandingField($site));
         $body .= $this->section('Appearance', 'Set public color mode, brand colors, typography, and footer text.', $this->appearanceFields($site));
@@ -158,7 +160,7 @@ final class SettingsController
             '<label for="bp-search-enabled">Public search</label><select id="bp-search-enabled" name="search_enabled" aria-describedby="bp-search-setting-help">'
             . '<option value="0"' . (!$searchEnabled ? ' selected' : '') . '>Off</option><option value="1"' . ($searchEnabled ? ' selected' : '') . '>On</option></select>'
             . '<p class="bp-field-help" id="bp-search-setting-help">Versatile adds a Search link automatically. For other themes, add a link to /search under Menus.</p>'
-            . ($searchEnabled ? '<p>' . AdminLayout::buttonLink('Open website search', \bp_url('/search'), 'site', true, newTab: true) . '</p>' : ''));
+            . ($searchEnabled ? '<p>' . AdminLayout::buttonLink('Open website search', \bp_url('/search'), 'search', true, newTab: true) . '</p>' : ''));
         $body .= $this->section('Localization', 'Choose the timezone and display formats used for site dates and times.', '<div class="bp-form-grid">' . $this->input('Locale', 'locale', (string)($site['locale'] ?? 'en')) . $this->timezoneSelect((string)($site['timezone'] ?? 'UTC')) . '</div>' . $this->dateFormatFields($site));
         $body .= $this->section('Posts', 'Control the public blog listing without changing individual posts.', '<div class="bp-form-grid"><label>Posts per page <input type="number" name="posts_per_page" min="1" max="48" value="' . $this->e((string)max(1, min(48, (int)($site['posts_per_page'] ?? 12)))) . '" required><span class="bp-field-help">The blog adds Previous and Next navigation when more posts are available.</span></label></div>');
         $body .= '<div id="post-category-views">' . $this->section('Post category pages', 'Set the default layout and metadata for public category results.', $this->categoryViewFields($site)) . '</div>';
@@ -676,7 +678,8 @@ final class SettingsController
 
     private function section(string $title, string $description, string $body): string
     {
-        return '<section class="bp-editor-panel"><header><h2>' . $this->e($title) . '</h2><p>' . $this->e($description) . '</p></header>' . $body . '</section>';
+        $id = 'settings-' . strtolower(str_replace(' ', '-', $title));
+        return '<section id="' . $this->e($id) . '" tabindex="-1" class="bp-editor-panel"><header><h2>' . $this->e($title) . '</h2><p>' . $this->e($description) . '</p></header>' . $body . '</section>';
     }
 
     private function changeGuidance(): string

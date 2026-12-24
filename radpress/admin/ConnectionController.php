@@ -196,8 +196,8 @@ final class ConnectionController
             $label = !$active ? 'Inactive' : (($token['policy_allowed'] ?? false) ? 'Allowed' : 'Blocked by policy');
             $html .= '<td><span class="bp-status-badge ' . ($active ? 'is-published' : 'is-draft') . '">' . $label . '</span><small>' . $this->e($identity) . '</small><small>Last used: ' . $this->date((string)($token['last_used_at'] ?? '')) . '</small><small>Effective: ' . $this->e(implode(', ', $token['effective_scopes'] ?? [])) . '</small></td><td>';
             if ($active) {
-                $html .= '<details class="bp-details"><summary>Revoke</summary><form method="post" action="/admin/connections/revoke" class="bp-form bp-compact-form">' . $this->csrf->field() . '<input type="hidden" name="token_id" value="' . $this->e($id) . '"><label>Current password<input type="password" name="current_password" required autocomplete="current-password"></label>' . $this->mfaField() . '<button type="submit" class="bp-button bp-button-danger">Revoke token</button></form></details>';
-                $html .= '<details class="bp-details"><summary>Rotate secret</summary><form method="post" action="/admin/connections/rotate" class="bp-form bp-compact-form">' . $this->csrf->field() . '<input type="hidden" name="token_id" value="' . $this->e($id) . '"><p>The old secret stops working immediately. Scope and expiry remain unchanged.</p><label>Current password<input type="password" name="current_password" required autocomplete="current-password"></label>' . $this->mfaField() . '<button type="submit">Rotate token</button></form></details>';
+                $html .= '<details class="bp-details"><summary>Revoke</summary><form method="post" action="/admin/connections/revoke" class="bp-form bp-compact-form">' . $this->csrf->field() . '<input type="hidden" name="token_id" value="' . $this->e($id) . '"><label>Current password<input type="password" name="current_password" required autocomplete="current-password"></label>' . $this->mfaField() . AdminLayout::submitButton('Revoke token', 'ban', 'class="bp-button bp-button-danger"') . '</form></details>';
+                $html .= '<details class="bp-details"><summary>Rotate secret</summary><form method="post" action="/admin/connections/rotate" class="bp-form bp-compact-form">' . $this->csrf->field() . '<input type="hidden" name="token_id" value="' . $this->e($id) . '"><p>The old secret stops working immediately. Scope and expiry remain unchanged.</p><label>Current password<input type="password" name="current_password" required autocomplete="current-password"></label>' . $this->mfaField() . AdminLayout::submitButton('Rotate token', 'refresh') . '</form></details>';
             } else {
                 $html .= '<span class="bp-muted">No action</span>';
             }
@@ -245,7 +245,7 @@ final class ConnectionController
                 $html .= '<tr><td>' . $this->e((string)($record['name'] ?? 'OAuth connection')) . '<small>' . $this->e((string)$record['id']) . '</small></td><td>' . $this->e((string)($record['username'] ?? '')) . '<small>' . $this->e((string)($record['client_id'] ?? 'Client identity missing')) . '</small></td><td>' . ($effective === null ? 'Blocked or revoked' : 'Allowed') . '<small>' . $this->e(implode(', ', $effective['scopes'] ?? [])) . '</small></td><td>';
                 if ($record['migration_required'] ?? false) $html .= '<p>Re-link with the verified client ID.</p>';
                 if ($record['enabled'] ?? false) {
-                    $html .= '<details><summary>Revoke local access</summary><form method="post" action="/admin/connections/oauth/revoke" class="bp-form">' . $this->csrf->field() . '<input type="hidden" name="binding_id" value="' . $this->e($record['id']) . '"><label>Current password<input type="password" name="current_password" required autocomplete="current-password"></label>' . $this->mfaField() . '<button type="submit">Revoke OAuth access</button></form></details>';
+                    $html .= '<details><summary>Revoke local access</summary><form method="post" action="/admin/connections/oauth/revoke" class="bp-form">' . $this->csrf->field() . '<input type="hidden" name="binding_id" value="' . $this->e($record['id']) . '"><label>Current password<input type="password" name="current_password" required autocomplete="current-password"></label>' . $this->mfaField() . AdminLayout::submitButton('Revoke OAuth access', 'ban') . '</form></details>';
                 }
                 $html .= '</td></tr>';
             }
@@ -259,7 +259,7 @@ final class ConnectionController
             . '<label>Profile<select name="profile"><option value="read">Read only (includes drafts)</option><option value="editor">Draft editor</option><option value="publisher">Publisher with Press review</option></select></label>'
             . '<label>Grant expires after<select name="expires_days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>'
             . '<label>Current password<input type="password" name="current_password" required autocomplete="current-password"></label>' . $this->mfaField()
-            . '<p>Linking replaces any active grant for this subject/client; its previous proposals cannot use the new grant.</p><button type="submit">Link OAuth account</button></form></details></section>';
+            . '<p>Linking replaces any active grant for this subject/client; its previous proposals cannot use the new grant.</p>' . AdminLayout::submitButton('Link OAuth account', 'link') . '</form></details></section>';
         return $html;
     }
 
@@ -319,7 +319,7 @@ final class ConnectionController
             . '<label>Expires after<select name="expires_days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>'
             . '<label>Current password<input type="password" name="current_password" required autocomplete="current-password"><span class="bp-field-help">Required immediately before issuing a credential.</span></label>'
             . $this->mfaField()
-            . '<button type="submit">Issue one-time token</button></form></section>';
+            . AdminLayout::submitButton('Issue one-time token', 'key') . '</form></section>';
     }
 
     private function securityGuide(): string

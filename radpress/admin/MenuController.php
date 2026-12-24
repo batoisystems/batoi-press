@@ -163,7 +163,7 @@ final class MenuController
 
     private function builder(array $items, array $errors): string
     {
-        $html = '<div class="bp-menu-builder-toolbar"><div><strong>Navigation tree</strong><span>' . count($items) . ' of ' . MenuRepository::MAX_ITEMS . ' items</span></div><button class="bp-button bp-button-secondary" type="button" data-bp-add-menu-item>Add custom item</button></div>';
+        $html = '<div class="bp-menu-builder-toolbar"><div><strong>Navigation tree</strong><span>' . count($items) . ' of ' . MenuRepository::MAX_ITEMS . ' items</span></div><button class="bp-button bp-button-secondary" type="button" data-bp-add-menu-item>' . AdminLayout::icon('plus') . 'Add custom item</button></div>';
         $html .= '<div class="bp-menu-builder-list" data-bp-menu-list>';
         foreach ($items as $item) {
             $html .= $this->menuRow($item, $items, $errors[(string)($item['id'] ?? '')] ?? '');
@@ -198,7 +198,14 @@ final class MenuController
 
         $html = '<article class="bp-menu-builder-item bp-reorder-row' . ($error !== '' ? ' has-error' : '') . '" data-bp-menu-item data-item-id="' . $this->e($id) . '" style="--bp-menu-depth:' . $depth . '">';
         $html .= '<input type="hidden" name="item_order[]" value="' . $this->e($id) . '">';
-        $html .= '<header class="bp-menu-item-summary"><button class="bp-menu-drag" type="button" draggable="true" aria-label="Drag to reorder" title="Drag to reorder">⋮⋮</button><div><strong data-bp-menu-summary-label>' . $this->e($label !== '' ? $label : 'New menu item') . '</strong><span><span class="bp-menu-type-badge" data-bp-menu-summary-type>' . $this->e(ucfirst($type)) . '</span><code data-bp-menu-summary-url>' . $this->e((string)($item['url'] ?? '')) . '</code></span></div><div class="bp-reorder-actions"><button type="button" data-bp-menu-action="outdent" aria-label="Move item out one level">←</button><button type="button" data-bp-menu-action="indent" aria-label="Move item under previous item">→</button><button type="button" data-bp-move="up" aria-label="Move item up">↑</button><button type="button" data-bp-move="down" aria-label="Move item down">↓</button><button class="is-danger" type="button" data-bp-menu-action="remove" aria-label="Remove menu item">×</button></div></header>';
+        $html .= '<header class="bp-menu-item-summary">'
+            . AdminLayout::iconButton('Drag to reorder', 'grip', 'class="bp-menu-drag" draggable="true"')
+            . '<div><strong data-bp-menu-summary-label>' . $this->e($label !== '' ? $label : 'New menu item') . '</strong><span><span class="bp-menu-type-badge" data-bp-menu-summary-type>' . $this->e(ucfirst($type)) . '</span><code data-bp-menu-summary-url>' . $this->e((string)($item['url'] ?? '')) . '</code></span></div><div class="bp-reorder-actions">'
+            . AdminLayout::iconButton('Move item out one level', 'back', 'data-bp-menu-action="outdent"')
+            . AdminLayout::iconButton('Move item under previous item', 'next', 'data-bp-menu-action="indent"')
+            . AdminLayout::iconButton('Move item up', 'up', 'data-bp-move="up"')
+            . AdminLayout::iconButton('Move item down', 'down', 'data-bp-move="down"')
+            . AdminLayout::iconButton('Remove menu item', 'delete', 'class="is-danger" data-bp-menu-action="remove"') . '</div></header>';
         if ($error !== '') {
             $html .= '<p class="bp-menu-item-error">' . $this->e($error) . '</p>';
         }

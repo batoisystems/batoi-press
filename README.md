@@ -109,13 +109,15 @@ The installer creates the first owner user in `radpress/config/users.json`. Afte
 
 ## Admin Console
 
-The admin console uses bundled Batoi UIF assets and a persistent business console layout with grouped navigation:
+The dashboard shows published content, drafts and work awaiting review. Use **Find in Admin** or press **Ctrl+K** (**Command+K** on macOS) outside an editing field to find tasks and search content. The sidebar shows the destinations available to your role.
 
-- Overview: dashboard.
-- Publish: pages, posts, media, menus.
-- Site: settings, static export, cache.
-- Governance: users, updates, audit log.
-- Intelligence: Batoi AIF.
+- **Content** groups Pages, Posts, Media, Collections, Forms, Comments and Proposed changes.
+- **Appearance** groups Themes, Menus and Widgets.
+- **Store** groups Products, Orders when enabled, and Commerce.
+- **Site** groups Settings, Plugins, Connections, Social Publishing and Batoi AIF.
+- **Administration** groups Users, Security, Updates, Cache, Hosting Health, Static Export and Audit Log.
+
+Collapse the sidebar for more editing space. Press remembers this preference in your browser for each installation. On a phone, open **Menu** to navigate. Select your initials to access account security or log out.
 
 Pages and posts use structured list screens, publication badges, preview links, and editor panels for content, publishing, and SEO. Pages can select manifest-declared layouts, with bundled templates for standard content, landing pages, contact pages, and presentation-ready shop, product, cart, checkout, and customer-account journeys. Media organizes images, documents, multimedia, custom styles, and scripts into typed paths while preserving existing `/media/` URLs. Owners and admins can install versioned frontend library ZIPs with dependency-preserving manifests, activation controls, and automatic public CSS/JS loading. Menus use stable item IDs, typed links, validated hierarchy, revision checks, drag/drop and button reordering, structural preview, theme-declared primary/footer locations, dropdowns, nested child menus, and responsive mega menus; the legacy `Label|/url` import remains available. Settings are grouped by identity, branding, URL, localization, editor configuration, and theme; branding supports text, logo, and logo-plus-text public header modes. Theme management supports validated manifests, bundled assets, activation, multi-layout preview, upload/upgrade, and constrained template editing. Users show roles, creation dates, account status, filtering, edit flows, password reset, and disable/reactivate controls with owner safeguards.
 

@@ -136,7 +136,7 @@ final class CollectionController
         $body .= '<p class="bp-field-help">Move fields into the order you want in record forms and views. Publish the collection to update its public field order.</p><div data-bp-collection-schema-fields>';
         foreach (array_values($rows) as $index => $row) $body .= $this->fieldRow((string)$index, $row, isset($collection['fields'][$this->scalar($row['key'] ?? '')]));
         $body .= '</div><p class="bp-field-help" role="status" data-bp-collection-order-status></p><template data-bp-collection-schema-template>' . $this->fieldRow('__INDEX__', [], false) . '</template>';
-        $body .= '<div class="bp-form-actions"><button class="bp-button bp-button-secondary" type="button" data-bp-collection-add-field>Add field</button>' . AdminLayout::submitButton('Save collection', 'save') . '</div></form>';
+        $body .= '<div class="bp-form-actions"><button class="bp-button bp-button-secondary" type="button" data-bp-collection-add-field>' . AdminLayout::icon('plus') . 'Add field</button>' . AdminLayout::submitButton('Save collection', 'save') . '</div></form>';
         return $this->page($title, $body, $error !== '' ? 422 : 200);
     }
 
@@ -152,8 +152,8 @@ final class CollectionController
         foreach (['required' => 'Required', 'unique' => 'Unique', 'public' => 'Public'] as $flag => $label) {
             $body .= '<label><input type="checkbox" name="' . $name . '[' . $flag . ']" value="1"' . (!empty($row[$flag]) ? ' checked' : '') . '> ' . $label . '</label>';
         }
-        $body .= '<button type="button" class="bp-button bp-button-secondary" data-bp-collection-move="up" hidden>Move up</button><button type="button" class="bp-button bp-button-secondary" data-bp-collection-move="down" hidden>Move down</button>';
-        if (!$existing) $body .= '<button type="button" class="bp-button bp-button-secondary" data-bp-collection-remove-field>Remove field</button>';
+        $body .= '<button type="button" class="bp-button bp-button-secondary" data-bp-collection-move="up" hidden>' . AdminLayout::icon('up') . 'Move up</button><button type="button" class="bp-button bp-button-secondary" data-bp-collection-move="down" hidden>' . AdminLayout::icon('down') . 'Move down</button>';
+        if (!$existing) $body .= '<button type="button" class="bp-button bp-button-secondary" data-bp-collection-remove-field>' . AdminLayout::icon('delete') . 'Remove field</button>';
         return $body . '</div></fieldset>';
     }
 
@@ -188,7 +188,7 @@ final class CollectionController
             'import_cancelled' => 'Import cancelled.'];
         $message = $messages[$request->input('notice')] ?? '';
         if ($message !== '') $body .= '<p class="bp-notice" role="status">' . self::e($message) . '</p>';
-        $actions = AdminLayout::buttonLink('All collections', self::ROUTE, 'back', true) . AdminLayout::buttonLink('Preview draft', $this->path($id, ['action' => 'preview']), 'site', true);
+        $actions = AdminLayout::buttonLink('All collections', self::ROUTE, 'back', true) . AdminLayout::buttonLink('Preview draft', $this->path($id, ['action' => 'preview']), 'eye', true);
         if ($this->manager) {
             $actions .= AdminLayout::buttonLink('Edit fields', $this->path($id, ['action' => 'schema']), 'edit', true);
         }

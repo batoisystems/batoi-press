@@ -93,6 +93,10 @@ try {
         $edit = $controller->edit('demo/' . $key);
         assertTemplate($edit->status() === 200 && str_contains($edit->content(), '$escape'), 'Missing optional partial must open with documented starter source: ' . $key);
     }
+    foreach ([['username'=>'admin','role'=>'viewer'], ['username'=>'unknown']] as $restricted) {
+        $blocked = new \Batoi\Press\Admin\ThemeTemplateController($config, $files, $csrf, new \Batoi\Press\Core\AuditLog($config->paths(), $files), $restricted);
+        assertTemplate($blocked->themes()->status() === 403 && $blocked->edit('demo/email')->status() === 403, 'Theme management requires a privileged role regardless of account name');
+    }
     $viewer = new \Batoi\Press\Admin\ThemeTemplateController($config, $files, $csrf, new \Batoi\Press\Core\AuditLog($config->paths(), $files), ['username'=>'viewer', 'role'=>'viewer']);
     assertTemplate($viewer->edit('demo/email')->status() === 403 && $viewer->edit('demo/block-posts')->status() === 403, 'Optional templates must retain source-editor permissions');
     $serverBefore = $_SERVER;

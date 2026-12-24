@@ -35,7 +35,10 @@ final class AdminLayout
         $body = function_exists('bp_localize_markup_urls') ? \bp_localize_markup_urls($body) : $body;
         $content = self::isAuthRoute() ? self::authShell($title, $body, $mainClass) : self::adminShell($title, $body, $mainClass);
         $collectionStyle = str_contains($body, 'class="bp-content-block bp-collection"') ? '<link rel="stylesheet" href="' . self::e(self::assetUrl('/assets/css/collections.css')) . '">' : '';
-        return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . self::e($title) . ' | Batoi Press</title><link rel="icon" type="image/svg+xml" href="' . self::e(self::assetUrl('/assets/img/batoi-press/press-color.svg')) . '"><link rel="apple-touch-icon" sizes="180x180" href="' . self::e(self::assetUrl('/assets/img/batoi-press/press-color-tile-180.png')) . '"><link rel="stylesheet" href="' . self::e(self::assetUrl('/assets/uif/uif.css')) . '"><link rel="stylesheet" href="' . self::e(self::assetUrl('/assets/css/style.css')) . '">' . $collectionStyle . '<script src="' . self::e(self::assetUrl('/assets/uif/uif.iife.js')) . '" defer></script><script src="' . self::e(self::assetUrl('/assets/uif/uif.js')) . '" defer></script><script src="' . self::e(self::assetUrl('/assets/js/app.js')) . '" defer></script></head><body class="bp-admin-body">' . $content . '</body></html>';
+        $listScript = str_contains($body, 'data-bp-list-next')
+            ? '<script src="' . self::e(self::assetUrl('/assets/js/admin-lists.js')) . '" defer></script>' : '';
+        $navigation = self::isAuthRoute() ? '' : '<script src="' . self::e(self::assetUrl('/assets/js/admin-navigation.js')) . '" defer></script>';
+        return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . self::e($title) . ' | Batoi Press</title><link rel="icon" type="image/svg+xml" href="' . self::e(self::assetUrl('/assets/img/batoi-press/press-color.svg')) . '"><link rel="apple-touch-icon" sizes="180x180" href="' . self::e(self::assetUrl('/assets/img/batoi-press/press-color-tile-180.png')) . '"><link rel="stylesheet" href="' . self::e(self::assetUrl('/assets/uif/uif.css')) . '"><link rel="stylesheet" href="' . self::e(self::assetUrl('/assets/css/style.css')) . '">' . $collectionStyle . '<script src="' . self::e(self::assetUrl('/assets/uif/uif.iife.js')) . '" defer></script><script src="' . self::e(self::assetUrl('/assets/uif/uif.js')) . '" defer></script><script src="' . self::e(self::assetUrl('/assets/js/app.js')) . '" defer></script>' . $navigation . $listScript . '</head><body class="bp-admin-body">' . $content . '</body></html>';
     }
 
     public static function message(string $title, string $message, bool $error = false): string
@@ -64,6 +67,14 @@ final class AdminLayout
         return '<button type="submit"' . $attributes . '>' . self::buttonIcon($icon) . '<span>' . self::e($label) . '</span></button>';
     }
 
+    /** Use only fixed, developer-authored button attributes. */
+    public static function iconButton(string $label, string $icon, string $attributes): string
+    {
+        $text = self::e($label);
+        return '<button type="button" ' . $attributes . ' aria-label="' . $text . '" title="' . $text . '">'
+            . self::icon($icon) . '</button>';
+    }
+
     private static function assetUrl(string $path): string
     {
         $url = \bp_url($path);
@@ -84,12 +95,32 @@ final class AdminLayout
         return $html . '</header>';
     }
 
-    public static function statCard(string $label, string $value, string $note = '', string $valueId = ''): string
-    {
+    /**
+     * @param array{0:?int,1:?int}|null $coverage Measured count and total, if known.
+     * @param array<string,string> $links Admin paths mapped to action labels.
+     */
+    public static function statCard(
+        string $label, string $value, string $note = '', string $valueId = '',
+        ?array $coverage = null, array $links = []
+    ): string {
         $id = $valueId === '' ? '' : ' id="' . self::e($valueId) . '"';
-        $html = '<div class="bp-admin-stat"><div class="bp-admin-stat-head"><div><dt>' . self::e($label) . '</dt><dd' . $id . '>' . self::e($value) . '</dd></div><span class="bp-admin-stat-icon">' . self::icon(self::iconForLabel($label)) . '</span></div>';
+        $html = '<div class="bp-admin-stat"><dt><span class="bp-admin-stat-icon" aria-hidden="true">'
+            . self::icon(self::iconForLabel($label)) . '</span>' . self::e($label) . '</dt><dd' . $id . '>'
+            . self::e($value) . '</dd>';
+        if (isset($coverage[0], $coverage[1]) && is_int($coverage[0]) && is_int($coverage[1])
+            && $coverage[1] > 0 && $coverage[0] >= 0 && $coverage[0] <= $coverage[1]) {
+            $html .= '<dd class="bp-stat-coverage"><meter aria-label="' . self::e($label) . '" min="0" max="'
+                . $coverage[1] . '" value="' . $coverage[0] . '"></meter></dd>';
+        }
         if ($note !== '') {
-            $html .= '<p>' . self::e($note) . '</p>';
+            $html .= '<dd class="bp-stat-note">' . self::e($note) . '</dd>';
+        }
+        if ($links) {
+            $actions = [];
+            foreach ($links as $path => $text) {
+                $actions[] = '<a href="' . self::e($path) . '" aria-label="' . self::e($label . ' · ' . $text) . '">' . self::e($text) . '</a>';
+            }
+            $html .= '<dd class="bp-workflow-links">' . implode(' · ', $actions) . '</dd>';
         }
         return $html . '</div>';
     }
@@ -107,9 +138,68 @@ final class AdminLayout
     private static function adminShell(string $title, string $body, string $mainClass): string
     {
         $siteName = self::siteName();
-        $logout = self::$csrf !== null ? '<form method="post" action="' . self::e(\bp_url('/admin/logout')) . '" class="bp-topbar-logout">' . self::$csrf->field() . self::submitButton('Log Out', 'logout', 'class="bp-button bp-button-secondary bp-button-danger"') . '</form>' : '';
         $updates = AdminAccess::canSeeNav(self::$user, '/admin/updates') ? self::buttonLink('Updates', \bp_url('/admin/updates'), 'refresh', true) : '';
-        return '<a class="bp-skip-link" href="#bp-admin-content">Skip to content</a><div class="bp-admin-shell"><aside class="bp-admin-sidebar" id="bp-admin-navigation"><button type="button" class="bp-button bp-button-secondary" data-bp-admin-nav-close hidden>Close menu</button><div class="bp-admin-brand">' . self::brandMark() . '<div><span>' . self::e($siteName) . '</span><small>CMS Console</small></div></div>' . self::navigation() . '</aside><div class="bp-admin-workspace"><header class="bp-admin-topbar"><button type="button" class="bp-admin-nav-toggle bp-button bp-button-secondary" data-bp-admin-nav-toggle aria-controls="bp-admin-navigation" aria-expanded="false" hidden>Menu</button><div class="bp-admin-topbar-title"><span>Batoi Press</span><strong>' . self::e($siteName) . '</strong></div><nav aria-label="Admin actions">' . self::buttonLink('View site', \bp_url('/'), 'site', true, newTab: true) . $updates . $logout . '</nav></header><main id="bp-admin-content" tabindex="-1" class="' . self::e($mainClass) . '">' . $body . '</main></div></div>';
+        $finder = '<button type="button" class="bp-admin-command" data-bp-find-open aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" hidden>'
+            . self::icon('search') . 'Find in Admin<kbd>Ctrl K</kbd></button>';
+        return '<a class="bp-skip-link" href="#bp-admin-content">Skip to content</a>'
+            . '<div class="bp-admin-shell"><aside class="bp-admin-sidebar" id="bp-admin-navigation">'
+            . '<div class="bp-sidebar-head"><a class="bp-admin-brand" href="' . self::e(\bp_url('/admin')) . '">'
+            . self::brandMark() . '<div><span>Batoi Press</span><small>' . self::e($siteName === 'Batoi Press' ? 'Admin console' : $siteName) . '</small></div></a>'
+            . '<button type="button" class="bp-shell-control" data-bp-admin-nav-close aria-label="Close menu" hidden>' . self::icon('close') . '</button></div>'
+            . self::navigation() . '</aside>'
+            . '<div data-bp-nav-backdrop aria-hidden="true" hidden></div>'
+            . '<div class="bp-admin-workspace"><header class="bp-admin-topbar">'
+            . '<button type="button" class="bp-shell-control" data-bp-admin-nav-toggle aria-label="Menu" aria-controls="bp-admin-navigation" aria-expanded="false" hidden>' . self::icon('menu') . '</button>'
+            . '<button type="button" class="bp-shell-control" data-bp-sidebar-toggle aria-controls="bp-admin-navigation" aria-expanded="true" aria-label="Collapse sidebar" hidden>'
+            . self::icon('sidebar-collapse') . self::icon('sidebar-expand') . '</button>'
+            . $finder . '<nav aria-label="Admin actions">' . self::buttonLink('View site', \bp_url('/'), 'external-link', true, newTab: true)
+            . $updates . self::accountMenu() . '</nav></header><main id="bp-admin-content" tabindex="-1" class="' . self::e($mainClass) . '">'
+            . $body . '</main></div></div>' . self::finder();
+    }
+
+    private static function accountMenu(): string
+    {
+        $name = trim((string)(self::$user['username'] ?? '')) ?: 'Account';
+        $role = ucfirst(AdminAccess::role(self::$user));
+        $identity = '<span class="bp-account-name">' . self::e($name) . '<small>' . self::e($role) . '</small></span>';
+        $security = AdminAccess::canSeeNav(self::$user, '/admin/security')
+            ? self::buttonLink('Account security', \bp_url('/admin/security'), 'shield', true) : '';
+        $logout = self::$csrf === null ? '' : '<form method="post" action="' . self::e(\bp_url('/admin/logout')) . '" class="bp-topbar-logout">'
+            . self::$csrf->field() . self::submitButton('Log Out', 'logout', 'class="bp-button bp-button-secondary bp-button-danger"') . '</form>';
+        return '<details class="bp-account" data-bp-account><summary aria-label="Account for ' . self::e($name . ', ' . $role) . '">'
+            . '<span class="bp-account-avatar" aria-hidden="true">' . self::e(self::initials($name)) . '</span>'
+            . $identity . self::icon('chevron-down') . '</summary><div class="bp-account-panel">'
+            . $identity . $security . $logout . '</div></details>';
+    }
+
+    private static function finder(): string
+    {
+        $html = '<dialog class="bp-finder" aria-label="Find in Admin"><div class="bp-finder-head">'
+            . self::icon('search') . '<input type="search" maxlength="150" autocomplete="off" aria-label="Find a task or search content" placeholder="Find a task or search content" autofocus>'
+            . '<button type="button" class="bp-button bp-button-secondary" data-bp-find-close>Close</button></div>'
+            . '<div class="bp-finder-results"><nav aria-label="Tasks">';
+        $tasks = [
+            '/admin/pages/new' => ['Create Page', 'file-plus'], '/admin/posts/new' => ['Create Post', 'edit'],
+            '/admin/media?upload=1' => ['Upload Media', 'upload'], '/admin/posts/archive-layouts' => ['Post archive layouts', 'archive'],
+            '/admin/themes/customize?theme=' . rawurlencode((string)(self::$site['theme'] ?? 'default')) => ['Customize active theme', 'paintbrush'],
+            '/admin/settings#settings-appearance' => ['Appearance and fonts', 'settings'],
+            '/admin/settings#settings-branding' => ['Logo and favicon', 'image'],
+            '/admin/settings#settings-localization' => ['Date, time and language', 'clock'],
+            '/admin/settings#settings-mail-and-integrations' => ['Mail and integrations', 'mail'],
+        ];
+        foreach ($tasks as $href => [$label, $icon]) {
+            if (AdminAccess::canSeeNav(self::$user, (string)parse_url($href, PHP_URL_PATH))) {
+                $html .= '<a href="' . self::e(\bp_url($href)) . '">' . self::icon($icon) . self::e($label) . '</a>';
+            }
+        }
+        $html .= '</nav><nav data-bp-find-sections aria-label="Admin sections"></nav><nav aria-label="Search content">';
+        foreach (['pages' => 'Pages', 'posts' => 'Posts', 'media' => 'Media'] as $id => $name) {
+            $href = '/admin/' . $id;
+            if (AdminAccess::canSeeNav(self::$user, $href)) {
+                $html .= '<a hidden data-bp-find-content="' . $name . '" href="' . self::e(\bp_url($href)) . '"></a>';
+            }
+        }
+        return $html . '</nav></div><p role="status"></p></dialog>';
     }
 
     private static function authShell(string $title, string $body, string $mainClass): string
@@ -127,15 +217,16 @@ final class AdminLayout
         $html = '<nav class="bp-admin-sidebar-nav" aria-label="Admin navigation">';
         foreach (self::navGroups() as $group => $items) {
             $links = '';
-            foreach ($items as $item) {
-                if (!AdminAccess::canSeeNav(self::$user, (string)$item['href'])) {
+            foreach ($items as $href => [$label, $icon]) {
+                if (!AdminAccess::canSeeNav(self::$user, $href)) {
                     continue;
                 }
-                $active = self::isActive((string)$item['href']) ? ' aria-current="page" class="is-active"' : '';
-                $links .= '<a href="' . self::e(\bp_url((string)$item['href'])) . '"' . $active . '><span class="bp-nav-icon">' . self::icon((string)$item['icon']) . '</span><span class="bp-nav-label">' . self::e((string)$item['label']) . '</span></a>';
+                $active = self::isActive($href) ? ' aria-current="page" class="is-active"' : '';
+                $links .= '<a href="' . self::e(\bp_url($href)) . '"' . $active . '><span class="bp-nav-icon">'
+                    . self::icon($icon) . '</span><span class="bp-nav-label">' . self::e($label) . '</span></a>';
             }
             if ($links !== '') {
-                $html .= '<section><h2>' . self::e($group) . '</h2>' . $links . '</section>';
+                $html .= $group === '' ? $links : '<section><h2>' . self::e($group) . '</h2>' . $links . '</section>';
             }
         }
         return $html . '</nav>';
@@ -143,45 +234,44 @@ final class AdminLayout
 
     private static function navGroups(): array
     {
-        $groups = [
-            'Overview' => [
-                ['label' => 'Dashboard', 'href' => '/admin', 'icon' => 'dashboard'],
+        $commerce = ['/admin/products' => ['Products', 'package']];
+        if (self::$commerce) $commerce['/admin/orders'] = ['Orders', 'cart'];
+        $commerce['/admin/commerce'] = ['Commerce', 'store'];
+
+        return [
+            '' => ['/admin' => ['Dashboard', 'layout-dashboard']],
+            'Content' => [
+                '/admin/pages' => ['Pages', 'web-page'],
+                '/admin/posts' => ['Posts', 'edit'],
+                '/admin/media' => ['Media', 'media-library'],
+                '/admin/collections' => ['Collections', 'collection'],
+                '/admin/forms' => ['Forms', 'form-template'],
+                '/admin/comments' => ['Comments', 'message-square'],
+                '/admin/proposals' => ['Proposed changes', 'review-changes'],
             ],
-            'Publish' => [
-                ['label' => 'Pages', 'href' => '/admin/pages', 'icon' => 'file'],
-                ['label' => 'Proposed changes', 'href' => '/admin/proposals', 'icon' => 'edit'],
-                ['label' => 'Posts', 'href' => '/admin/posts', 'icon' => 'edit'],
-                ['label' => 'Products', 'href' => '/admin/products', 'icon' => 'database'],
-                ['label' => 'Collections', 'href' => '/admin/collections', 'icon' => 'database'],
-                ['label' => 'Media', 'href' => '/admin/media', 'icon' => 'image'],
-                ['label' => 'Menus', 'href' => '/admin/menus', 'icon' => 'menu'],
-                ['label' => 'Widgets', 'href' => '/admin/widgets', 'icon' => 'dashboard'],
-                ['label' => 'Forms', 'href' => '/admin/forms', 'icon' => 'file'],
-                ['label' => 'Comments', 'href' => '/admin/comments', 'icon' => 'file'],
+            'Appearance' => [
+                '/admin/themes' => ['Themes', 'paintbrush'],
+                '/admin/menus' => ['Menus', 'list'],
+                '/admin/widgets' => ['Widgets', 'grid'],
             ],
+            'Store' => $commerce,
             'Site' => [
-                ['label' => 'Settings', 'href' => '/admin/settings', 'icon' => 'settings'],
-                ['label' => 'Commerce', 'href' => '/admin/commerce', 'icon' => 'database'],
-                ['label' => 'Themes', 'href' => '/admin/themes', 'icon' => 'code'],
-                ['label' => 'Plugins', 'href' => '/admin/plugins', 'icon' => 'code'],
-                ['label' => 'Static Export', 'href' => '/admin/export-static', 'icon' => 'download'],
-                ['label' => 'Cache', 'href' => '/admin/cache', 'icon' => 'database'],
-                ['label' => 'Hosting Health', 'href' => '/admin/health', 'icon' => 'shield'],
+                '/admin/settings' => ['Settings', 'settings'],
+                '/admin/plugins' => ['Plugins', 'puzzle'],
+                '/admin/connections' => ['Connections', 'link'],
+                '/admin/social-publishing' => ['Social Publishing', 'share-2'],
+                '/admin/aif' => ['Batoi AIF', 'spark'],
             ],
-            'Governance' => [
-                ['label' => 'Security', 'href' => '/admin/security', 'icon' => 'shield'],
-                ['label' => 'Users', 'href' => '/admin/users', 'icon' => 'users'],
-                ['label' => 'Connections', 'href' => '/admin/connections', 'icon' => 'link'],
-                ['label' => 'Social Publishing', 'href' => '/admin/social-publishing', 'icon' => 'link'],
-                ['label' => 'Updates', 'href' => '/admin/updates', 'icon' => 'refresh'],
-                ['label' => 'Audit Log', 'href' => '/admin/audit', 'icon' => 'shield'],
-            ],
-            'Intelligence' => [
-                ['label' => 'Batoi AIF', 'href' => '/admin/aif', 'icon' => 'spark'],
+            'Administration' => [
+                '/admin/users' => ['Users', 'users'],
+                '/admin/security' => ['Security', 'shield'],
+                '/admin/updates' => ['Updates', 'refresh'],
+                '/admin/cache' => ['Cache', 'cache'],
+                '/admin/health' => ['Hosting Health', 'activity'],
+                '/admin/export-static' => ['Static Export', 'document-export'],
+                '/admin/audit' => ['Audit Log', 'audit-log'],
             ],
         ];
-        if (self::$commerce) array_splice($groups['Publish'], 4, 0, [['label'=>'Orders','href'=>'/admin/orders','icon'=>'file']]);
-        return $groups;
     }
 
     private static function isActive(string $href): bool
@@ -232,22 +322,38 @@ final class AdminLayout
 
     private static function initials(string $label): string
     {
-        $words = preg_split('/\s+/', trim($label)) ?: [];
-        $letters = '';
-        foreach ($words as $word) {
-            if ($word !== '') {
-                $letters .= strtoupper(substr($word, 0, 1));
-            }
-            if (strlen($letters) >= 2) {
-                break;
-            }
-        }
-        return $letters !== '' ? $letters : 'BP';
+        preg_match_all('/(?:^|[\s._@-])([\p{L}\p{N}])/u', $label, $matches);
+        $initials = implode('', array_slice($matches[1], 0, 2));
+        return $initials !== '' ? strtoupper($initials) : 'BP';
     }
 
     public static function icon(string $name): string
     {
+        if ($name === 'arrow-right') $name = 'next';
+        // UIF mounts these decorative icons alongside visible text. Critical controls
+        // and dynamically loaded table rows use the inline SVGs below.
+        if (in_array($name, [
+            'layout-dashboard', 'web-page', 'media-library', 'collection', 'form-template', 'message-square',
+            'review-changes', 'paintbrush', 'list', 'grid', 'package', 'cart', 'store', 'puzzle', 'share-2',
+            'key', 'power', 'ban', 'history', 'panel-top', 'send', 'clock', 'timer', 'folder', 'server',
+            'check-circle', 'briefcase', 'git-branch', 'map', 'file-archive', 'clipboard-check',
+            'cache', 'activity', 'document-export', 'audit-log', 'file-plus', 'archive', 'mail', 'draft',
+        ], true)) {
+            return '<span class="bp-uif-icon" data-uif-icon="' . self::e($name) . '" aria-hidden="true"></span>';
+        }
         $paths = [
+            'up' => '<path d="M12 20V4m-7 7 7-7 7 7"></path>',
+            'down' => '<path d="M12 4v16m-7-7 7 7 7-7"></path>',
+            'grip' => '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" stroke-width="3"></path>',
+            'sidebar-collapse' => '<rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16m8-11-3 3 3 3"></path>',
+            'sidebar-expand' => '<rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16m5-11 3 3-3 3"></path>',
+            'close' => '<path d="M6 6l12 12M6 18 18 6"></path>',
+            'chevron-down' => '<path d="m6 9 6 6 6-6"></path>',
+            'external-link' => '<path d="M14 4h6v6m0-6L10 14M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"></path>',
+            'eye' => '<path d="M2 12q10-16 20 0-10 16-20 0z"></path><circle cx="12" cy="12" r="3"></circle>',
+            'filter' => '<path d="M3 5h18l-7 8v6l-4 2v-8z"></path>',
+            'next' => '<path d="M5 12h14M12 5l7 7-7 7"></path>',
+            'search' => '<circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path>',
             'dashboard' => '<rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect>',
             'file' => '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path><path d="M8 13h8"></path><path d="M8 17h5"></path>',
             'edit' => '<path d="M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16z"></path><path d="M13.5 6.5l4 4"></path>',
@@ -285,13 +391,40 @@ final class AdminLayout
 
     private static function iconForLabel(string $label): string
     {
-        $key = strtolower($label);
-        return match (true) {
-            str_contains($key, 'site') => 'site',
-            str_contains($key, 'page'), str_contains($key, 'config') => 'file',
-            str_contains($key, 'post') => 'edit',
-            str_contains($key, 'version'), str_contains($key, 'cache') => 'refresh',
-            str_contains($key, 'user'), str_contains($key, 'signed') => 'users',
+        return match (strtolower($label)) {
+            'home page', 'published pages' => 'web-page',
+            'published posts', 'my published posts' => 'edit',
+            'drafts' => 'draft',
+            'awaiting review' => 'review-changes',
+            'items' => 'list',
+            'parents' => 'git-branch',
+            'mega menus' => 'grid',
+            'revision', 'retention minimum' => 'history',
+            'unexpired tokens', 'two-factor authentication' => 'key',
+            'revoked or expired', 'non-success outcomes' => 'ban',
+            'oauth provider' => 'link',
+            'write tools' => 'settings',
+            'enabled' => 'power',
+            'provider' => 'server',
+            'available' => 'check-circle',
+            'workspace required' => 'briefcase',
+            'idle timeout' => 'timer',
+            'absolute timeout' => 'clock',
+            'csp mode', 'runtime blockers' => 'shield',
+            'current version', 'latest version' => 'refresh',
+            'stable manifest', 'stable manifest version' => 'file',
+            'cache entries' => 'cache',
+            'directory status' => 'folder',
+            'storage path', 'export storage' => 'database',
+            'content coverage' => 'clipboard-check',
+            'public response checks' => 'activity',
+            'local sitemap' => 'map',
+            'structured data' => 'code',
+            'media files' => 'media-library',
+            'zip support', 'package' => 'file-archive',
+            'size' => 'database',
+            'matching events' => 'audit-log',
+            'actors' => 'users',
             default => 'chart',
         };
     }

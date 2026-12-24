@@ -174,6 +174,14 @@ try {
     }
     $healthUi = $controller->index(new Request('GET', '/admin/health', ['code' => 'h1_missing'], [], []), $csrf);
     healthCheck(str_contains($healthUi->content(), 'Refresh assessment') && str_contains($healthUi->content(), 'Edit page'), 'health UI filters and actions');
+    healthCheck(substr_count($healthUi->content(), '<meter ') === 4
+        && str_contains($healthUi->content(), '109 / 109') && str_contains($healthUi->content(), '0 / 109')
+        && preg_match('/<meter\b(?=[^>]*\bmax="109")(?=[^>]*\bvalue="0")/', $healthUi->content()),
+        'Content and evidence meters distinguish an observed zero from missing data and retain exact counts');
+    healthCheck(str_contains($healthUi->content(), 'data-severity="' . $byKey[$homeKey]['severity'] . '"')
+        && !str_contains($healthUi->content(), '<div class="bp-form-actions"></div>'), 'A single findings page shows severity without empty pagination');
+    $unfiltered = $controller->index(new Request('GET', '/admin/health', [], [], []), $csrf);
+    healthCheck(str_contains($unfiltered->content(), 'Next page'), 'A long findings list remains pageable');
     $public = $files->readJson($root . '/radpress/content/pages/home/meta.json');
     $editor = HealthEditor::fields($config, 'page', $public);
     healthCheck(str_contains($editor['body'], 'Local public rendering') && str_contains($editor['seo'], 'Saved fields'), 'editor source labels and preview');
@@ -200,6 +208,9 @@ try {
     $maintenance = $reports()->refresh();
     healthCheck($maintenance['homepage']['state'] === 'maintenance' && $maintenance['content']['eligible'] === 0
         && $api('GET', HealthReports::SUMMARY, $token)->status() === 200 && $api('GET', '/blog')->status() === 503, 'maintenance split preserves monitoring');
+    $maintenanceUi = (new HealthController($load(), $admin))->index(new Request('GET', '/admin/health', [], [], []), $csrf)->content();
+    healthCheck(str_contains($maintenanceUi, 'No eligible records') && !str_contains($maintenanceUi, '<meter'),
+        'No coverage is implied when maintenance leaves no eligible records');
     $site['maintenance_enabled'] = false;
     $files->writeJson($settings, $site);
     rename($root . '/radpress/data/cache', $root . '/radpress/data/cache-offline');
@@ -209,6 +220,10 @@ try {
     healthCheck($partial['state'] === 'partial' && $partial['content']['local_render_evaluated'] === 0
         && $partial['storage']['cache']['state'] === 'unavailable' && $partial['content']['eligible'] > 200
         && $partial['content']['evaluated'] === 200 && $partial['content']['coverage'] < 1, 'modified PHP is skipped and unavailable storage explicit');
+    $partialUi = (new HealthController($load(), $admin))->index(new Request('GET', '/admin/health', [], [], []), $csrf)->content();
+    healthCheck(str_contains($partialUi, 'Public response checks') && str_contains($partialUi, '0 / ' . $partial['content']['public_response_targets'])
+        && str_contains($partialUi, '200 / ' . $partial['content']['eligible']),
+        'Pending public responses remain separate from saved content coverage');
     $snapshot = $root . '/radpress/data/integrations/studio-health/latest.json';
     $stale = $files->readJson($snapshot);
     $stale['summary']['expires_at'] = '2000-01-01T00:00:00Z';

@@ -5,6 +5,8 @@ namespace Batoi\Press\Admin;
 
 use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
+use Batoi\Press\Content\PublicationState;
+use Batoi\Press\Security\AdminAccess;
 use Batoi\Press\Core\Cache;
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\Paths;
@@ -24,59 +26,83 @@ final class DashboardController
 
     public function index(): Response
     {
-        $cache = (new Cache($this->config->paths()))->status();
+        $paths = $this->config->paths();
         $site = $this->config->site();
         $update = $this->config->update();
-        $paths = $this->config->paths();
-        $allPages = $this->pages->metadata();
-        $allPosts = $this->posts->metadata();
-        $pages = array_values(array_filter($allPages, [\Batoi\Press\Content\PublicationState::class, 'isPublic']));
-        $posts = array_values(array_filter($allPosts, [\Batoi\Press\Content\PublicationState::class, 'isPublic']));
-        if (!\Batoi\Press\Security\AdminAccess::canAccess($this->user, '/admin/pages')) $allPages = $pages;
-        $allPosts = \Batoi\Press\Security\AdminAccess::role($this->user) === 'viewer' ? $posts : \Batoi\Press\Security\AdminAccess::filterManageablePosts($this->user, $allPosts);
+        $pages = $this->pages->metadata();
+        $posts = $this->posts->metadata();
+        $role = AdminAccess::role($this->user);
+        $canPages = AdminAccess::canAccess($this->user, '/admin/pages');
+        $canPosts = AdminAccess::canAccess($this->user, '/admin/posts');
+        if (!$canPages) $pages = array_filter($pages, [PublicationState::class, 'isPublic']);
+        $posts = $canPosts ? AdminAccess::filterManageablePosts($this->user, $posts) : array_filter($posts, [PublicationState::class, 'isPublic']);
+        $visible = static fn(array $row): bool => ($row['status'] ?? '') !== 'trashed';
+        $pages = array_filter($pages, $visible);
+        $posts = array_filter($posts, $visible);
 
-        $actions = (\Batoi\Press\Security\AdminAccess::canAccess($this->user,'/admin/pages/new') ? AdminLayout::buttonLink('Create Page', '/admin/pages/new', 'plus') : '') . (\Batoi\Press\Security\AdminAccess::canAccess($this->user,'/admin/posts/new') ? AdminLayout::buttonLink('Create Post', '/admin/posts/new', 'edit', true) : '');
-        $body = AdminLayout::pageHeader(
-            'Dashboard',
-            'Manage publishing, site operations, users, updates, and governed Batoi AIF readiness.',
-            $actions
-        );
+        $actions = '';
+        if ($canPages) $actions .= AdminLayout::buttonLink('Create Page', '/admin/pages/new', 'file-plus');
+        if ($canPosts) $actions .= AdminLayout::buttonLink('Create Post', '/admin/posts/new', 'edit', $canPages);
+        if (AdminAccess::canAccess($this->user, '/admin/media/upload', 'POST')) {
+            $actions .= AdminLayout::buttonLink('Upload Media', '/admin/media?upload=1', 'upload', true);
+        }
+        $body = AdminLayout::pageHeader('Dashboard',
+            $canPosts ? 'Review recent content and manage publishing.' : 'Review recent content and publishing activity.', $actions);
 
-        if (\Batoi\Press\Security\AdminAccess::canAccess($this->user, '/admin/health/refresh', 'POST')) {
+        $canOperate = AdminAccess::canAccess($this->user, '/admin/health/refresh', 'POST');
+        if ($canOperate) {
             $body .= '<form hidden data-bp-health-tick method="post" action="/admin/health/refresh">' . $this->csrf->field() . '</form>';
         }
-        $body .= '<dl class="bp-admin-stats">';
-        $body .= AdminLayout::statCard('Site', (string)($site['name'] ?? 'Batoi Press'), (string)($site['base_url'] ?? 'No base URL configured'));
-        $body .= AdminLayout::statCard('Pages', (string)count($pages), 'Published pages');
-        $body .= AdminLayout::statCard('Posts', (string)count($posts), 'Published posts');
-        $body .= AdminLayout::statCard('Version', (string)($update['current_version'] ?? '0.1.0'), (string)($update['channel'] ?? 'stable') . ' channel');
+        $counts = [];
+        foreach (['published', 'draft', 'in_review'] as $status) {
+            $counts[$status] = ['pages' => $this->countStatus($pages, $status), 'posts' => $this->countStatus($posts, $status)];
+        }
+        $body .= '<dl class="bp-admin-stats bp-dashboard-stats">';
+        $body .= AdminLayout::statCard('Published pages', (string)$counts['published']['pages'],
+            links: $canPages ? ['/admin/pages' => 'Manage pages'] : []);
+        $body .= AdminLayout::statCard($role === 'author' ? 'My published posts' : 'Published posts', (string)$counts['published']['posts'],
+            links: $canPosts ? ['/admin/posts' => 'Manage posts'] : []);
+        if ($canPosts) {
+            foreach (['draft' => 'Drafts', 'in_review' => 'Awaiting review'] as $status => $label) {
+                $links = [];
+                foreach ($counts[$status] as $type => $count) {
+                    if ($type === 'pages' && !$canPages) continue;
+                    $links['/admin/' . $type . '?status=' . $status] = $count . ' ' . ($count === 1 ? rtrim($type, 's') : $type);
+                }
+                $body .= AdminLayout::statCard($label, (string)array_sum($counts[$status]), links: $links);
+            }
+        }
         $body .= '</dl>';
 
-        $reviewPages = array_values(array_filter($allPages, static fn(array $row): bool => ($row['status'] ?? '') === 'in_review'));
-        $reviewPosts = array_values(array_filter($allPosts, static fn(array $row): bool => ($row['status'] ?? '') === 'in_review'));
-        if ($reviewPages !== [] || $reviewPosts !== []) {
-            $body .= AdminLayout::section('Awaiting review', '<div class="bp-dashboard-columns">' . $this->contentPanel('Pages to review', $reviewPages, '/admin/pages/edit/') . $this->contentPanel('Posts to review', $reviewPosts, '/admin/posts/edit/') . '</div>', 'Review current drafts before publishing.');
+        $home = (string)($site['homepage'] ?? 'home');
+        $links = '';
+        if ($canPages && in_array($home, array_column($pages, 'slug'), true)) {
+            $links .= AdminLayout::buttonLink('Edit homepage', '/admin/pages/edit/' . rawurlencode($home), 'edit', true);
         }
+        foreach (['/admin/menus'=>['Menus','list'], '/admin/widgets'=>['Widgets','grid'],
+            '/admin/themes/customize?theme=' . rawurlencode((string)($site['theme'] ?? 'default'))=>['Customize theme','paintbrush'],
+            '/admin/settings'=>['Settings','settings'], '/admin/security'=>['Account security','shield']] as $href=>[$label,$icon]) {
+            if (AdminAccess::canAccess($this->user, (string)parse_url($href, PHP_URL_PATH))) {
+                $links .= AdminLayout::buttonLink($label, $href, $icon, true);
+            }
+        }
+        $body .= '<nav class="bp-dashboard-links" aria-label="Quick actions">' . $links . '</nav>';
 
-        $recent = '<div class="bp-dashboard-columns">';
-        $recent .= $this->contentPanel('Recent Pages', $allPages, '/admin/pages/edit/');
-        $recent .= $this->contentPanel('Recent Posts', $allPosts, '/admin/posts/edit/');
-        $recent .= '</div>';
-        $body .= AdminLayout::section('Recent Content', $recent, 'Latest editable content records.');
+        $review = static fn(array $row): bool => ($row['status'] ?? '') === 'in_review';
+        $panels = '';
+        foreach (['pages' => array_filter($pages, $review), 'posts' => array_filter($posts, $review)] as $type => $records) {
+            if ($records) $panels .= $this->contentPanel(ucfirst($type) . ' awaiting review', $records, $type, true, true);
+        }
+        if ($panels !== '') $body .= '<div class="bp-dashboard-columns">' . $panels . '</div>';
+        $body .= '<div class="bp-dashboard-columns">'
+            . $this->contentPanel('Recent pages', $pages, 'pages', $canPages)
+            . $this->contentPanel($role === 'author' ? 'My recent posts' : 'Recent posts', $posts, 'posts', $canPosts)
+            . '</div>';
 
-        $body .= '<div class="bp-dashboard-columns">';
-        $body .= $this->contentMixChart($allPages, $allPosts);
-        $body .= $this->operationsPanel($cache, $paths);
-        $body .= '</div>';
-
-        $quickActions = '<div class="bp-admin-action-grid">';
-        $quickActions .= $this->actionCard('Create Page', 'Add or edit site pages with SEO metadata.', '/admin/pages/new', 'file');
-        $quickActions .= $this->actionCard('Create Post', 'Publish news, articles, and dated updates.', '/admin/posts/new', 'edit');
-        $quickActions .= $this->actionCard('Upload Media', 'Add images and downloadable assets.', '/admin/media', 'image');
-        $quickActions .= $this->actionCard('Check Updates', 'Review stable release availability.', '/admin/updates', 'refresh');
-        $quickActions .= '</div>';
-        $body .= AdminLayout::section('Quick Actions', $quickActions, 'Common publishing and operations tasks.');
-
+        if ($canOperate) {
+            $body .= '<div class="bp-dashboard-columns">' . $this->contentMixChart($counts)
+                . $this->operationsPanel((new Cache($paths))->status(), $paths, $update) . '</div>';
+        }
         $body .= '<details class="bp-admin-section"><summary>Publishing and operations guide</summary>';
         $workflow = '<div class="bp-workflow-grid">';
         $workflow .= $this->workflowStep('1', 'Draft', 'Create pages or posts and keep them in draft until ready.', 'complete');
@@ -94,21 +120,7 @@ final class DashboardController
         $body .= AdminLayout::section('Operating Guide', $guidance, 'Recommended admin-console rhythm for publishing and site operations.');
         $body .= '</details>';
 
-        $operations = '<dl class="bp-admin-stats bp-admin-stats-compact">';
-        $operations .= AdminLayout::statCard('Cache files', (string)(int)$cache['files'], ((bool)$cache['writable'] ? 'Writable' : 'Not writable'));
-        $operations .= AdminLayout::statCard('Config', is_writable($paths->configPath()) ? 'Writable' : 'Locked', 'Configuration directory');
-        $operations .= AdminLayout::statCard('Content', is_writable($paths->contentPath()) ? 'Writable' : 'Locked', 'Content directory');
-        $operations .= AdminLayout::statCard('Signed in', (string)($this->user['username'] ?? 'admin'), (string)($this->user['role'] ?? 'admin'));
-        $operations .= '</dl>';
-        $body .= AdminLayout::section('Operational Status', $operations, 'Runtime readiness at a glance.');
-
-        return Response::html(AdminLayout::render('Admin', $body));
-    }
-
-    private function actionCard(string $title, string $description, string $href, string $icon): string
-    {
-        if (!\Batoi\Press\Security\AdminAccess::canSeeNav($this->user,$href)) return '';
-        return '<a class="bp-admin-action-card" href="' . $this->e($href) . '"><em>' . AdminLayout::icon($icon) . '</em><strong>' . $this->e($title) . '</strong><span>' . $this->e($description) . '</span></a>';
+        return Response::html(AdminLayout::render('Dashboard', $body, 'bp-admin bp-uif-surface bp-dashboard'));
     }
 
     private function workflowStep(string $number, string $title, string $description, string $state): string
@@ -121,19 +133,23 @@ final class DashboardController
         return '<article><span>' . AdminLayout::icon($icon) . '</span><div><strong>' . $this->e($title) . '</strong><p>' . $this->e($description) . '</p></div></article>';
     }
 
-    private function contentPanel(string $title, array $items, string $editPrefix): string
+    private function contentPanel(string $title, array $items, string $type, bool $canEdit, bool $review = false): string
     {
-        $html = '<section class="bp-mini-panel"><header><h3>' . $this->e($title) . '</h3></header>';
-        if ($items === []) {
-            return $html . '<p class="bp-muted">No content yet.</p></section>';
-        }
+        $base = '/admin/' . $type;
+        $all = $canEdit ? '<a href="' . $base . ($review ? '?status=in_review' : '') . '">View all ' . $type . '</a>' : '';
+        $html = '<section class="bp-admin-section bp-recent"><header><h2>' . $this->e($title) . '</h2>' . $all . '</header>';
+        if (!$items) return $html . '<p class="bp-muted">No ' . $type . ' yet.</p></section>';
 
-        usort($items, static fn (array $a, array $b): int => strcmp((string)($b['updated_at'] ?? ''), (string)($a['updated_at'] ?? '')));
+        usort($items, static fn(array $a, array $b): int => strcmp((string)($b['updated_at'] ?? ''), (string)($a['updated_at'] ?? '')));
         $html .= '<ul class="bp-content-mini-list">';
         foreach (array_slice($items, 0, 4) as $item) {
             $slug = (string)($item['slug'] ?? '');
-            $link = \Batoi\Press\Security\AdminAccess::canAccess($this->user,$editPrefix . $slug) ? '<a href="' . $this->e($editPrefix . rawurlencode($slug)) . '">Edit</a>' : '';
-            $html .= '<li><div><strong>' . $this->e((string)($item['title'] ?? 'Untitled')) . '</strong><span>' . $this->e((string)($item['status'] ?? 'draft')) . ' · ' . $this->e($this->formatDate((string)($item['updated_at'] ?? ''))) . '</span></div>' . $link . '</li>';
+            $name = $this->e((string)($item['title'] ?? 'Untitled'));
+            $status = PublicationState::normalize($item['status'] ?? 'draft');
+            $label = PublicationState::isPublic($item) ? 'Published' : ($status === 'published' ? 'Off site' : PublicationState::label($status));
+            $link = $canEdit ? '<a href="' . $base . '/edit/' . rawurlencode($slug) . '">' . $name . '</a>' : $name;
+            $html .= '<li><div><strong>' . $link . '</strong><span>' . $this->e($label) . ' · '
+                . $this->e($this->formatDate((string)($item['updated_at'] ?? ''))) . '</span></div></li>';
         }
         return $html . '</ul></section>';
     }
@@ -143,59 +159,57 @@ final class DashboardController
         return $value !== '' ? \Batoi\Press\Core\DateFormat::display($value, $this->config->site()) : 'Not saved';
     }
 
-    private function contentMixChart(array $pages, array $posts): string
+    private function contentMixChart(array $counts): string
     {
-        $publishedPages = $this->countStatus($pages, 'published');
-        $draftPages = max(0, count($pages) - $publishedPages);
-        $publishedPosts = $this->countStatus($posts, 'published');
-        $draftPosts = max(0, count($posts) - $publishedPosts);
-        $max = max(1, $publishedPages, $draftPages, $publishedPosts, $draftPosts);
-        $bars = [
-            ['label' => 'Pages live', 'axis' => 'Pages', 'value' => $publishedPages, 'color' => 'var(--bp-accent)'],
-            ['label' => 'Pages draft', 'axis' => 'Draft', 'value' => $draftPages, 'color' => 'var(--bp-amber)'],
-            ['label' => 'Posts live', 'axis' => 'Posts', 'value' => $publishedPosts, 'color' => 'var(--bp-success)'],
-            ['label' => 'Posts draft', 'axis' => 'Draft', 'value' => $draftPosts, 'color' => 'var(--bp-danger)'],
+        $html = '<section class="bp-admin-section bp-chart-card"><header><h2>Published content and drafts</h2></header>';
+        $max = max(max($counts['published']), max($counts['draft']));
+        if (!$max) {
+            return $html . '<p class="bp-muted">No published content or drafts yet.</p></section>';
+        }
+
+        // Keep exact counts available to keyboard and screen reader users and without JavaScript.
+        $data = [];
+        $table = '<table class="bp-chart-counts" aria-label="Published content and drafts"><thead><tr><th scope="col">Content</th>'
+            . '<th scope="col">Published</th><th scope="col">Drafts</th></tr></thead><tbody>';
+        foreach (['pages' => 'Pages', 'posts' => 'Posts'] as $type => $label) {
+            $published = $counts['published'][$type];
+            $drafts = $counts['draft'][$type];
+            $data[] = ['label' => $label, 'values' => ['Published' => $published, 'Drafts' => $drafts]];
+            $table .= '<tr><th scope="row">' . $label . '</th><td>' . $published . '</td><td>' . $drafts . '</td></tr>';
+        }
+        $options = [
+            'label' => 'Published content and drafts by type', 'description' => 'Exact counts follow the chart.',
+            'height' => 164, 'palette' => ['#0e68b0', '#00b696'], 'legend' => false, 'grid' => true,
+            // UIF uses four intervals. Keep every tick on a whole record.
+            'min' => 0, 'max' => 4 * (int)ceil($max / 4),
         ];
-
-        $svg = '<svg class="uif-chart-svg bp-dashboard-chart" viewBox="0 0 420 170" role="img" aria-labelledby="contentMixTitle contentMixDesc"><title id="contentMixTitle">Content publication mix</title><desc id="contentMixDesc">Published and draft content counts for pages and posts.</desc><line class="uif-chart-grid" x1="40" y1="130" x2="390" y2="130"></line>';
-        $x = 60;
-        foreach ($bars as $bar) {
-            $height = (int)round((((int)$bar['value']) / $max) * 92);
-            $y = 130 - $height;
-            $svg .= '<rect class="uif-chart-mark" x="' . $x . '" y="' . $y . '" width="46" height="' . $height . '" rx="5" style="fill:' . $this->e((string)$bar['color']) . '"></rect>';
-            $svg .= '<text x="' . ($x + 23) . '" y="' . max(18, $y - 8) . '" text-anchor="middle">' . $this->e((string)$bar['value']) . '</text>';
-            $svg .= '<text x="' . ($x + 23) . '" y="152" text-anchor="middle">' . $this->e((string)$bar['axis']) . '</text>';
-            $x += 82;
-        }
-        $svg .= '</svg>';
-
-        $legend = '<div class="uif-chart-legend bp-chart-legend">';
-        foreach ($bars as $bar) {
-            $legend .= '<span><i style="background:' . $this->e((string)$bar['color']) . '"></i>' . $this->e((string)$bar['label']) . '</span>';
-        }
-        $legend .= '</div>';
-
-        return '<section class="bp-admin-section bp-chart-card"><header><div><h2>Content Mix</h2><p>Published and draft inventory by content type.</p></div></header>' . $svg . $legend . '</section>';
+        return $html . '<div class="bp-dashboard-chart" data-uif="chart" data-uif-chart="grouped-bar" data-uif-options="'
+            . $this->e(json_encode($options, JSON_THROW_ON_ERROR)) . '" data-uif-data="'
+            . $this->e(json_encode($data, JSON_THROW_ON_ERROR)) . '"></div>' . $table . '</tbody></table></section>';
     }
 
-    private function operationsPanel(array $cache, Paths $paths): string
+    private function operationsPanel(array $cache, Paths $paths, array $update): string
     {
+        $files = (int)$cache['files'];
         $items = [
-            ['label' => 'Cache', 'value' => ((int)$cache['files']) . ' files', 'state' => ((bool)$cache['writable']) ? 'Ready' : 'Check'],
-            ['label' => 'Config', 'value' => is_writable($paths->configPath()) ? 'Writable' : 'Locked', 'state' => 'Config'],
-            ['label' => 'Content', 'value' => is_writable($paths->contentPath()) ? 'Writable' : 'Locked', 'state' => 'Content'],
+            ['refresh', 'Batoi Press', '/admin/updates', 'Version ' . ($update['current_version'] ?? ''), ucfirst((string)($update['channel'] ?? '')), null],
+            ['database', 'Cache', '/admin/cache', $files === 1 ? '1 file' : $files . ' files', $cache['writable'] ? 'Ready' : 'Check access', $cache['writable']],
+            ['settings', 'Configuration', '/admin/settings', 'Site settings', null, is_writable($paths->configPath())],
+            ['file', 'Content', '/admin/health', 'Pages, posts and media', null, is_writable($paths->contentPath())],
         ];
-
-        $html = '<section class="bp-admin-section"><header><div><h2>Runtime Readiness</h2><p>Operational signals that affect publishing and updates.</p></div></header><div class="bp-readiness-list">';
-        foreach ($items as $item) {
-            $html .= '<div><span>' . AdminLayout::icon('shield') . '</span><div><strong>' . $this->e($item['label']) . '</strong><small>' . $this->e($item['value']) . '</small></div><em>' . $this->e($item['state']) . '</em></div>';
+        $html = '<section class="bp-admin-section bp-readiness"><header><h2>Site status</h2><a href="/admin/health">Hosting health</a></header><ul class="bp-readiness-list">';
+        foreach ($items as [$icon, $label, $path, $detail, $state, $writable]) {
+            $class = $writable === null ? '' : ($writable ? ' class="is-ready"' : ' class="needs-attention"');
+            $html .= '<li><span class="bp-admin-stat-icon">' . AdminLayout::icon($icon) . '</span><div><a href="' . $path . '">'
+                . $label . '</a><small>' . $this->e($detail) . '</small></div><em' . $class . '>'
+                . $this->e($state ?? ($writable ? 'Writable' : 'Locked')) . '</em></li>';
         }
-        return $html . '</div></section>';
+        return $html . '</ul></section>';
     }
 
     private function countStatus(array $items, string $status): int
     {
-        return count(array_filter($items, static fn (array $item): bool => $status === 'published' ? \Batoi\Press\Content\PublicationState::isPublic($item) : ($item['status'] ?? '') === $status));
+        return count(array_filter($items, static fn (array $item): bool => $status === 'published' ? PublicationState::isPublic($item) : ($item['status'] ?? '') === $status));
     }
 
     private function e(string $value): string

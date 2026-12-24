@@ -5,6 +5,15 @@ $seoTitle = $page['seo_title'] ?? $post['seo_title'] ?? '';
 $pageTitle = $seoTitle !== '' ? $seoTitle : (isset($title) && $title !== '' ? $title . ' | ' . ($site['name'] ?? 'Batoi Press') : ($site['name'] ?? 'Batoi Press'));
 $description = $page['seo_description'] ?? $post['seo_description'] ?? $site['tagline'] ?? '';
 $canonical = $canonicalUrl;
+$language = str_replace('_', '-', (string)($site['locale'] ?? 'en'));
+if (!preg_match('/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/iD', $language)) $language = 'en';
+// Older installations validated menu links only when saving.
+$menuUrl = static function (string $url): string {
+    if (is_callable([\Batoi\Press\Content\MenuRepository::class, 'safeUrl'])) {
+        return \Batoi\Press\Content\MenuRepository::safeUrl($url) ? $url : '';
+    }
+    return preg_match('~^(?:/(?!/)|https?://|#[a-z]|mailto:|tel:)~i', $url) && !preg_match('/[\x00-\x1f\x7f\\\\]/', $url) ? $url : '';
+};
 $bodyClass = 'bp-public-body bp-theme-versatile';
 if (isset($page)) {
     $bodyClass .= ' bp-template-' . preg_replace('/[^a-z0-9_-]/', '', strtolower((string)($page['template'] ?? 'page')));
@@ -31,13 +40,13 @@ $fontStylesheet = (string)($site['font_stylesheet_url'] ?? '');
 $fontStylesheet = filter_var($fontStylesheet, FILTER_VALIDATE_URL) && str_starts_with(strtolower($fontStylesheet), 'https://') ? $fontStylesheet : '';
 ?>
 <!doctype html>
-<html lang="en" data-bp-color-mode="<?php echo bp_attr($appearanceMode); ?>" style="--bt-blue:<?php echo bp_attr($primaryColor); ?>;--bt-green:<?php echo bp_attr($accentColor); ?>;--bt-font-family:'<?php echo bp_attr($fontFamily); ?>',sans-serif">
+<html lang="<?php echo bp_attr($language); ?>" data-bp-color-mode="<?php echo bp_attr($appearanceMode); ?>" style="--bt-blue:<?php echo bp_attr($primaryColor); ?>;--bt-green:<?php echo bp_attr($accentColor); ?>;--bt-font-family:'<?php echo bp_attr($fontFamily); ?>',sans-serif">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?php echo bp_esc((string)$pageTitle); ?></title>
     <meta name="description" content="<?php echo bp_attr((string)$description); ?>">
-    <meta name="theme-color" content="#0e68b0">
+    <meta name="theme-color" content="<?php echo bp_attr($primaryColor); ?>">
     <style><?php echo \Batoi\Press\Core\Appearance::css($site); ?></style>
     <?php echo \Batoi\Press\Core\SocialMetadata::render($page ?? $post ?? [], $site, (string)$pageTitle, (string)$description, $canonical, isset($post)); ?>
     <?php if ($canonical !== ''): ?><link rel="canonical" href="<?php echo bp_attr($canonical); ?>"><?php endif; ?>

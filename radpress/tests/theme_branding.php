@@ -171,6 +171,26 @@ try {
         assertTheme(str_contains($preview, $marker), 'preview should render the intended ' . $previewTarget . ' layout');
         assertTheme(str_contains($preview, 'custom-preview-body'), 'preview should preserve custom body classes');
     }
+    // A theme-specific home with no shared content should still give a useful, non-persistent Versatile preview.
+    $files->writeJson($paths->themePath('default/theme.json'), array_replace($manifest, ['slug'=>'default', 'assets'=>['styles'=>[], 'scripts'=>[]]]));
+    foreach (['base', 'page', 'post', 'blog', 'archive', '404'] as $layout) {
+        $files->write($paths->themePath("default/layouts/$layout.php"), $layout === 'page'
+            ? '<?php echo $page["body"] . implode(",", array_column($latestPosts ?? [], "slug"));'
+            : file_get_contents($paths->themePath("demo/layouts/$layout.php")));
+    }
+    $files->writeJson($paths->contentPath('pages/home/meta.json'), ['slug'=>'home','title'=>'Home','template'=>'other-home',
+        'blocks'=>[['type'=>'html','body'=>'']], 'status'=>'published']);
+    $files->write($paths->contentPath('pages/home/body.html'), '');
+    foreach (['draft','published'] as $status) {
+        $files->writeJson($paths->contentPath("posts/$status-entry/meta.json"), ['slug'=>"$status-entry",'title'=>$status,'status'=>$status]);
+        $files->write($paths->contentPath("posts/$status-entry/body.html"), '<p>Example</p>');
+    }
+    $preview = $controller->preview('default')->content();
+    assertTheme(str_contains($preview, 'Sample homepage') && str_contains($preview, 'published-entry')
+        && !str_contains($preview, 'draft-entry'), 'Empty homepage previews must identify sample content and show only published posts');
+    assertTheme(file_get_contents($paths->contentPath('pages/home/body.html')) === '' && $files->readJson($config->paths()->configPath('site.json'))['theme'] === 'demo',
+        'Preview must not edit the homepage or change the active theme');
+    assertTheme(!str_contains($controller->preview('demo')->content(), 'Sample homepage'), 'Retain active theme homepage preview');
     $installer = new ThemeInstaller($config->paths(), $files);
 
     $packageOne = $root . '/package-1.0.0.zip';

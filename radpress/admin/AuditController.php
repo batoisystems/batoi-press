@@ -143,7 +143,7 @@ final class AuditController
         $form .= '<label>From <input type="date" name="from" value="' . $this->e((string)$filters['from']) . '"></label>';
         $form .= '<label>To <input type="date" name="to" value="' . $this->e((string)$filters['to']) . '"></label>';
         $form .= '<label>Per page <select name="per_page">' . $perPageOptions . '</select></label>';
-        $form .= '</div><div class="bp-form-actions">' . AdminLayout::buttonLink('Reset', '/admin/audit', 'back', true) . AdminLayout::submitButton('Apply Filters', 'check') . '</div></form>';
+        $form .= '</div><div class="bp-form-actions">' . AdminLayout::buttonLink('Reset', '/admin/audit', 'back', true) . AdminLayout::submitButton('Apply Filters', 'filter') . '</div></form>';
 
         return AdminLayout::section('Search and filters', $form, 'Filter by actor, action, outcome, date range, text, or request details.');
     }
@@ -169,7 +169,7 @@ final class AuditController
         $end = min($total, $page * $perPage);
         $base = '/admin/audit?' . $this->query($filters + ['per_page' => (string)$perPage]);
         $prev = $page > 1 ? AdminLayout::buttonLink('Previous', $base . '&page=' . ($page - 1), 'back', true) : '';
-        $next = $page < $pages ? AdminLayout::buttonLink('Next', $base . '&page=' . ($page + 1), 'site', true) : '';
+        $next = $page < $pages ? AdminLayout::buttonLink('Next', $base . '&page=' . ($page + 1), 'next', true) : '';
 
         return '<div class="bp-pagination"><span>Showing ' . $start . '-' . $end . ' of ' . $total . ' events. Page ' . $page . ' of ' . $pages . '.</span><div>' . $prev . $next . '</div></div>';
     }

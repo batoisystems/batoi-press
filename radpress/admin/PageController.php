@@ -33,29 +33,41 @@ final class PageController
     ) {
     }
 
-    public function index(): Response
+    public function index(?Request $request = null): Response
     {
-        $pages = $this->pages->all();
-        $filters = [
-            'q' => trim((string)($_GET['q'] ?? '')),
-            'status' => trim((string)($_GET['status'] ?? '')),
-        ];
-        $filteredPages = $this->filterPages($pages, $filters);
-        if ($filters['status'] === '') $filteredPages = array_values(array_filter($filteredPages, static fn(array $row): bool => ($row['status'] ?? '') !== 'trashed'));
+        $request ??= new Request('GET', '/admin/pages', $_GET, [], $_SERVER);
+        $filters = ['q' => $request->input('q'), 'status' => $request->input('status')];
+        $pages = $this->pages->metadata();
+        $catalog = array_column($pages, null, 'slug');
+        $matches = $this->filterPages($pages, $filters['q']);
+        $filteredPages = AdminList::byStatus($matches, $filters['status']);
+        $visible = array_fill_keys(array_column($filteredPages, 'slug'), true);
+        $ordered = array_filter(PageRepository::hierarchy($pages), static fn(array $entry): bool => isset($visible[$entry['page']['slug']]));
+        $list = new AdminList($request, 'pages', $filters, array_column(array_column($ordered, 'page'), 'slug'));
+        $rows = '';
+        foreach ($list->items($ordered) as ['page' => $meta, 'depth' => $depth]) {
+            $page = $this->pages->findBySlug((string)$meta['slug']);
+            if ($page === null || !AdminList::unchanged($meta, $page)) return $list->changed();
+            $url = $this->pageUrl($page, $catalog);
+            $title = $this->e((string)($page['title'] ?? 'Untitled'));
+            $parent = !empty($page['parent_slug']) ? 'Child of ' . $this->e((string)$page['parent_slug']) : 'Page';
+            $rows .= '<tr><td><div class="bp-page-hierarchy-title" style="--bp-depth:' . min(6, $depth) . '"><strong>' . $title . '</strong><small>' . $parent . '</small></div></td>'
+                . '<td>' . $this->statusBadge((string)($page['status'] ?? 'draft')) . '</td><td data-label="Route"><code>' . $this->e($url) . '</code></td>'
+                . '<td data-label="Updated">' . $this->formatDate((string)($page['updated_at'] ?? '')) . '</td>'
+                . '<td><div class="bp-table-actions">' . AdminList::actions('pages', $page, $url, $this->csrf) . '</div></td></tr>';
+        }
+        if ($fragment = $list->fragment($rows)) return $fragment;
+
         $body = AdminLayout::pageHeader(
             'Pages',
             'Create and maintain evergreen site pages with clear publication status.',
-            AdminLayout::buttonLink('Create Page', '/admin/pages/new', 'plus') . $this->regionLibraryLink()
+            AdminLayout::buttonLink('Create Page', '/admin/pages/new', 'file-plus') . $this->regionLibraryLink()
         );
-        $body .= $this->toolbar($pages, $filters);
-        $body .= AdminLayout::section(
-            'Page standards',
-            $this->pageStandards(),
-            'Use pages for durable site information such as home, about, service, policy, and landing pages.'
-        );
+        $body .= $this->toolbar($matches, $filters);
+        $body .= '<details class="bp-list-guidance"><summary>Page standards</summary>' . $this->pageStandards() . '</details>';
 
         if ($pages === []) {
-            $body .= '<section class="bp-empty-state"><h2>No pages yet</h2><p>Create the first page for this site. Pages are stored as HTML content with JSON metadata.</p>' . AdminLayout::buttonLink('Create Page', '/admin/pages/new', 'plus') . '</section>';
+            $body .= '<section class="bp-empty-state"><h2>No pages yet</h2><p>Create the first page for this site. Pages are stored as HTML content with JSON metadata.</p>' . AdminLayout::buttonLink('Create Page', '/admin/pages/new', 'file-plus') . '</section>';
             return Response::html($this->layout('Pages', $body));
         }
 
@@ -64,15 +76,8 @@ final class PageController
             return Response::html($this->layout('Pages', $body));
         }
 
-        $body .= '<div class="bp-table-wrap"><table class="bp-table bp-content-table"><thead><tr><th>Title</th><th>Status</th><th>Route</th><th>Updated</th><th>Actions</th></tr></thead><tbody>';
-        $visible = array_fill_keys(array_column($filteredPages, 'slug'), true);
-        foreach (PageRepository::hierarchy($pages) as ['page' => $page, 'depth' => $depth]) {
-            if (!isset($visible[$page['slug']])) continue;
-            $slug = (string)($page['slug'] ?? '');
-            $title = (string)($page['title'] ?? 'Untitled');
-            $body .= '<tr><td><div class="bp-page-hierarchy-title" style="--bp-depth:' . min(6, $depth) . '"><strong>' . $this->e($title) . '</strong><small>' . (!empty($page['parent_slug']) ? 'Child of ' . $this->e((string)$page['parent_slug']) : 'Page') . '</small></div></td><td>' . $this->statusBadge((string)($page['status'] ?? 'draft')) . '</td><td><code>' . $this->e($this->pageUrl($page)) . '</code></td><td>' . $this->formatDate((string)($page['updated_at'] ?? '')) . '</td><td><div class="bp-table-actions">' . AdminLayout::buttonLink('View', $this->pageUrl($page), 'site') . AdminLayout::buttonLink('Edit', '/admin/pages/edit/' . rawurlencode($slug), 'edit') . AdminLayout::buttonLink('Add child', '/admin/pages/new?parent=' . rawurlencode($slug), 'plus') . $this->duplicateAction($page) . $this->trashAction($page) . '</div></td></tr>';
-        }
-        $body .= '</tbody></table></div>';
+        $body .= '<div class="bp-table-wrap bp-list-wrap"><table class="bp-table bp-content-table"><thead><tr><th>Title</th><th>Status</th><th>Route</th><th>Updated</th><th>Actions</th></tr></thead><tbody id="bp-list-rows">';
+        $body .= $rows . '</tbody></table></div>' . $list->pager();
         return Response::html($this->layout('Pages', $body));
     }
 
@@ -80,25 +85,9 @@ final class PageController
     {
         $page = $slug ? $this->pages->findBySlug($slug) : null;
         if ($slug !== null && $page === null) return Response::html(AdminLayout::message('Page not found', 'Check the address or return to Pages.', true), 404);
-        if (($page['status'] ?? '') === 'trashed') return Response::html($this->layout('Trash', AdminLayout::pageHeader('Page in Trash', 'Restore this page as a draft before editing.') . $this->trashAction($page)));
+        if (($page['status'] ?? '') === 'trashed') return Response::html($this->layout('Trash', AdminLayout::pageHeader('Page in Trash', 'Restore this page as a draft before editing.') . AdminList::actions('pages', $page, '', $this->csrf)));
         try { return Response::html($this->layout($slug ? 'Edit Page' : 'Create Page', $this->form($page))); }
         catch (\Batoi\Press\Application\ContentMutationException $error) { return Response::html($this->layout('Recovery unavailable','<p class="bp-error">' . $this->e($error->getMessage()) . '</p>' . AdminLayout::buttonLink('Review recovery','/admin/editor-recovery/list?' . http_build_query(['type'=>'page','identifier'=>$slug ?? '','format'=>'html']),'edit',true)),$error->httpStatus()); }
-    }
-
-    private function trashAction(array $record): string
-    {
-        $restore = ($record['status'] ?? '') === 'trashed';
-        return '<form method="post" action="/admin/pages/trash" class="bp-inline-form">' . $this->csrf->field()
-            . '<input type="hidden" name="slug" value="' . $this->e((string)$record['slug']) . '"><input type="hidden" name="expected_revision" value="' . $this->e(ContentRevision::for($record)) . '">'
-            . '<input type="hidden" name="decision" value="' . ($restore ? 'restore' : 'trash') . '"><button type="submit" class="bp-button bp-button-secondary" title="' . ($restore ? 'Restore privately as a draft' : 'Remove from the website; content stays recoverable in Trash') . '">' . AdminLayout::icon($restore ? 'refresh' : 'delete') . '<span>' . ($restore ? 'Restore draft' : 'Move to Trash') . '</span></button></form>';
-    }
-
-    private function duplicateAction(array $record): string
-    {
-        if (($record['status'] ?? '') === 'trashed') return '';
-        return '<form method="post" action="/admin/pages/duplicate" class="bp-inline-form">' . $this->csrf->field()
-            . '<input type="hidden" name="slug" value="' . $this->e((string)$record['slug']) . '"><input type="hidden" name="expected_revision" value="' . $this->e(ContentRevision::for($record)) . '">'
-            . AdminLayout::submitButton('Duplicate', 'copy', 'class="bp-button"') . '</form>';
     }
 
     public function duplicate(Request $request): Response
@@ -225,7 +214,7 @@ final class PageController
         }
         $actions = AdminLayout::buttonLink('Back to pages', '/admin/pages', 'back', true);
         if ($isEdit) {
-            $actions = AdminLayout::buttonLink('View page', $this->pageUrl($source), 'site', true) . AdminLayout::buttonLink('Add child page', '/admin/pages/new?parent=' . rawurlencode($originalSlug), 'plus', true) . $actions;
+            $actions = AdminLayout::buttonLink('View page', $this->pageUrl($source), 'eye', true) . AdminLayout::buttonLink('Add child page', '/admin/pages/new?parent=' . rawurlencode($originalSlug), 'plus', true) . $actions;
         }
 
         $body = AdminLayout::pageHeader(
@@ -285,7 +274,7 @@ final class PageController
         $seo .= '</details>';
 
         $body .= '<div class="bp-editor-main">' . $this->editorPanel('Content', $content, 'Write the visible page content.') . '</div><aside class="bp-editor-side">' . AifEditorPanel::render($this->config, 'page') . $this->editorPanel('Publishing', $publishing, 'Control draft or live availability.') . $this->editorPanel('Header and footer', $this->regionFields($page ?? []), 'Choose which regions to show on this page.') . $this->editorPanel('SEO', $seo, 'Optional metadata for discovery.') . $this->editorPanel('Pre-publish checklist', $this->pageChecklist(), 'Review before publishing or changing a live page.') . '</aside>';
-        $previewButton = AdminLayout::submitButton('Preview page (opens in a new tab)', 'site', 'class="bp-button bp-button-secondary" formaction="' . $this->e(\bp_url('/admin/pages/preview')) . '" formtarget="_blank" data-bp-page-preview');
+        $previewButton = AdminLayout::submitButton('Preview page (opens in a new tab)', 'eye', 'class="bp-button bp-button-secondary" formaction="' . $this->e(\bp_url('/admin/pages/preview')) . '" formtarget="_blank" data-bp-page-preview');
         $body .= '<div class="bp-form-actions">' . AdminLayout::buttonLink('Cancel', '/admin/pages', 'back', true) . AdminLayout::submitButton($source !== null && \Batoi\Press\Content\PublicationState::isPublic($source) ? 'Save and publish changes' : 'Save Page', 'save') . $previewButton . '</div></form>';
         return $body;
     }
@@ -311,7 +300,7 @@ final class PageController
     private function regionLibraryLink(): string
     {
         return in_array($this->user['role'] ?? '', ['owner', 'admin'], true)
-            ? AdminLayout::buttonLink('Manage headers and footers', '/admin/pages/regions', 'edit', true) : '';
+            ? AdminLayout::buttonLink('Manage headers and footers', '/admin/pages/regions', 'panel-top', true) : '';
     }
 
     private function input(string $label, string $name, string $value, bool $required = true, string $attributes = ''): string
@@ -403,29 +392,21 @@ final class PageController
 
     private function toolbar(array $pages, array $filters): string
     {
-        $published = count(array_filter($pages, static fn (array $page): bool => PublicationState::isPublic($page)));
-        $draft = count(array_filter($pages, static fn (array $page): bool => ($page['status'] ?? 'draft') === 'draft'));
-        $status = (string)($filters['status'] ?? '');
-        $html = '<div class="bp-admin-toolbar"><div class="bp-admin-tabs" aria-label="Page status summary"><span class="bp-admin-tab is-active">All ' . count($pages) . '</span><span class="bp-admin-tab">Published ' . $published . '</span><span class="bp-admin-tab">Draft ' . $draft . '</span></div></div>';
+        $status = $filters['status'];
+        $html = AdminList::statusLinks('pages', $pages, $filters);
         $html .= '<form method="get" action="/admin/pages" class="bp-filter-form bp-filter-form-compact"><div class="bp-filter-field bp-filter-field-search"><label for="bp-page-filter-q">Search</label><input id="bp-page-filter-q" type="search" name="q" value="' . $this->e((string)($filters['q'] ?? '')) . '" placeholder="Title, slug, or SEO text"></div>';
         $html .= '<div class="bp-filter-field"><label for="bp-page-filter-status">Status</label><select id="bp-page-filter-status" name="status"><option value="">All statuses</option>';
         foreach (PublicationState::STATUSES as $value) {
             $label = PublicationState::label($value);
             $html .= '<option value="' . $this->e($value) . '"' . ($status === $value ? ' selected' : '') . '>' . $this->e($label) . '</option>';
         }
-        return $html . '</select></div><div class="bp-filter-actions">' . AdminLayout::submitButton('Apply Filters', 'check') . AdminLayout::buttonLink('Reset', '/admin/pages', 'back', true) . '</div></form>';
+        return $html . '</select></div><div class="bp-filter-actions">' . AdminLayout::submitButton('Apply Filters', 'filter') . AdminLayout::buttonLink('Reset', '/admin/pages', 'back', true) . '</div></form>';
     }
 
-    private function filterPages(array $pages, array $filters): array
+    private function filterPages(array $pages, string $query): array
     {
-        $q = strtolower((string)($filters['q'] ?? ''));
-        $status = (string)($filters['status'] ?? '');
-
-        return array_values(array_filter($pages, static function (array $page) use ($q, $status): bool {
-            $pageStatus = (string)($page['status'] ?? 'draft');
-            if ($status !== '' && $pageStatus !== $status) {
-                return false;
-            }
+        $q = strtolower($query);
+        return array_values(array_filter($pages, static function (array $page) use ($q): bool {
             if ($q === '') {
                 return true;
             }
@@ -493,12 +474,12 @@ final class PageController
         return $this->e(\Batoi\Press\Core\DateFormat::display($value, $this->config->site(), 'datetime'));
     }
 
-    private function pageUrl(array $page): string
+    private function pageUrl(array $page, ?array $catalog = null): string
     {
         $slug = (string)($page['slug'] ?? '');
         return $slug !== '' && $slug === Slug::normalize((string)($this->config->site()['homepage'] ?? 'home'))
             ? '/'
-            : $this->pages->publicPath($page);
+            : ($catalog === null ? $this->pages->publicPath($page) : $this->pages->pathFromCatalog($page, $catalog));
     }
 
     private function editorPanel(string $title, string $body, string $description): string

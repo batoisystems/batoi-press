@@ -6,8 +6,8 @@ use Batoi\Press\Core\Config;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\BrandAssetManager;
 
-$pressRoot = dirname(__DIR__, 4);
-$menu = (new MenuRepository(Config::load($pressRoot)->paths(), new FileStore()))->load();
+$headerPaths = $themePaths ?? Config::load(dirname(__DIR__, 4))->paths();
+$menu = (new MenuRepository($headerPaths, new FileStore()))->load();
 $menuItems = array_values(array_filter((array)($menu['items'] ?? []), static function (mixed $item): bool {
     if (!is_array($item) || ($item['enabled'] ?? true) !== true) {
         return false;
@@ -28,11 +28,12 @@ $menuChildren = ['' => []];
 foreach ($menuItems as $item) {
     $id = (string)($item['id'] ?? '');
     if ($id !== '') {
+        $item['url'] = $menuUrl((string)($item['url'] ?? ''));
         $menuById[$id] = $item;
     }
 }
-foreach ($menuItems as $item) {
-    $id = (string)($item['id'] ?? '');
+foreach ($menuById as $item) {
+    $id = (string)$item['id'];
     $parentId = (string)($item['parent_id'] ?? '');
     if ($parentId === $id || ($parentId !== '' && !isset($menuById[$parentId]))) {
         $parentId = '';
@@ -91,7 +92,7 @@ $renderMenu = function (string $parent = '', int $depth = 0, array $trail = [], 
             continue;
         }
         $url = (string)($item['url'] ?? '');
-        $children = !empty($menuChildren[$id]);
+        $children = $depth + 1 < MenuRepository::MAX_DEPTH && !empty($menuChildren[$id]);
         $current = $url !== '' && bp_is_current_url($url);
         $currentBranch = $branchIsCurrent($id);
         $presentation = $depth === 0 && in_array(($item['presentation'] ?? 'link'), ['dropdown', 'mega'], true)
@@ -105,20 +106,18 @@ $renderMenu = function (string $parent = '', int $depth = 0, array $trail = [], 
             . ($presentation !== 'link' ? ' is-' . $presentation : '')
             . ($mega ? ' bp-mega-column-' . $column : '');
         echo '<li class="' . bp_attr($classes) . '" data-bp-menu-item>';
+        $label = (string)($item['label'] ?? 'Untitled');
+        echo '<div class="bp-menu-item-control">';
         if ($type === 'heading' || $url === '') {
-            echo '<div class="bp-menu-item-control"><span class="bp-menu-heading">' . bp_esc((string)($item['label'] ?? 'Untitled')) . '</span>';
-            if ($children) {
-                echo '<button class="bp-submenu-toggle" type="button" aria-expanded="false" aria-controls="' . bp_attr($submenuId) . '" aria-label="Show submenu for ' . bp_attr((string)($item['label'] ?? 'item')) . '"><span aria-hidden="true"></span></button>';
-            }
-            echo '</div>';
+            echo '<span class="bp-menu-heading">' . bp_esc($label) . '</span>';
         } else {
-            $target = (string)($item['target'] ?? '_self') === '_blank' ? '_blank' : '_self';
-            echo '<div class="bp-menu-item-control"><a class="' . ($current ? 'is-active' : '') . '"' . ($current ? ' aria-current="page"' : '') . ' href="' . bp_attr(bp_url($url)) . '"' . ($target === '_blank' ? ' target="_blank" rel="noopener noreferrer"' : '') . '>' . bp_esc((string)($item['label'] ?? 'Untitled')) . '</a>';
-            if ($children) {
-                echo '<button class="bp-submenu-toggle" type="button" aria-expanded="false" aria-controls="' . bp_attr($submenuId) . '" aria-label="Show submenu for ' . bp_attr((string)($item['label'] ?? 'item')) . '"><span aria-hidden="true"></span></button>';
-            }
-            echo '</div>';
+            $external = ($item['target'] ?? '_self') === '_blank';
+            echo '<a class="' . ($current ? 'is-active' : '') . '"' . ($current ? ' aria-current="page"' : '') . ' href="' . bp_attr(bp_url($url)) . '"' . ($external ? ' target="_blank" rel="noopener noreferrer"' : '') . '>' . bp_esc($label) . '</a>';
         }
+        if ($children) {
+            echo '<button class="bp-submenu-toggle" type="button" aria-expanded="false" aria-controls="' . bp_attr($submenuId) . '" aria-label="' . bp_attr($label) . ' submenu"><span aria-hidden="true"></span></button>';
+        }
+        echo '</div>';
         $description = trim((string)($item['description'] ?? ''));
         if ($description !== '') {
             echo '<small class="bp-menu-description">' . bp_esc($description) . '</small>';
@@ -146,7 +145,7 @@ $renderMenu = function (string $parent = '', int $depth = 0, array $trail = [], 
         $brandDisplay = (string)($branding['display'] ?? 'text');
         $brandName = (string)($branding['site_name'] ?? ($site['name'] ?? 'Batoi Press'));
         $brandLogo = (string)($branding['logo_url'] ?? '');
-        $darkBrandLogo = (new BrandAssetManager(Config::load($pressRoot)->paths()))->resolveUrl((string)($site['brand_logo_dark'] ?? ''));
+        $darkBrandLogo = (new BrandAssetManager($headerPaths))->resolveUrl((string)($site['brand_logo_dark'] ?? ''));
         ?>
         <a class="bp-brand bp-brand-mode-<?php echo bp_attr($brandDisplay); ?>" href="<?php echo bp_attr(bp_url('/')); ?>" aria-label="<?php echo bp_attr($brandName); ?>">
             <?php if ($brandLogo !== '' && in_array($brandDisplay, ['logo', 'logo_with_text'], true)): ?>

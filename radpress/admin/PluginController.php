@@ -52,13 +52,19 @@ final class PluginController
         $rows = '<div class="bp-table-wrap"><table class="bp-table"><thead><tr><th scope="col">Plugin</th><th scope="col">Access and requirements</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead><tbody>';
         foreach ($plugins->all() as $plugin) {
             $id = AdminLayout::e($plugin['id']);
+            $disable = $plugin['enabled'] || $plugin['kind'] === 'invalid';
             $compatibility = '';
             foreach ($plugin['compatibility'] ?? [] as $runtime => $range) $compatibility .= '<p>' . AdminLayout::e(strtoupper($runtime) . ': >= ' . $range['min'] . ' and < ' . $range['max_exclusive']) . '</p>';
-            $rows .= '<tr><td><strong>' . AdminLayout::e($plugin['name']) . '</strong><p>' . AdminLayout::e($plugin['description']) . '</p><small>' . $id . ' · ' . AdminLayout::e($plugin['version']) . ' · ' . AdminLayout::e($plugin['kind']) . '</small></td><td>' . AdminLayout::e(implode(', ', $plugin['capabilities'])) . $compatibility . '<p>Missing: ' . AdminLayout::e(implode(', ', $plugin['missing']) ?: 'None') . '</p></td><td><span class="bp-status-label">' . ($plugin['kind'] === 'invalid' ? 'Needs attention' : ($plugin['enabled'] ? 'Enabled' : 'Disabled')) . '</span></td><td><form method="post">' . $this->csrf->field() . '<input type="hidden" name="plugin" value="' . $id . '"><button class="bp-button" type="submit" name="action" value="' . ($plugin['enabled'] || $plugin['kind'] === 'invalid' ? 'disable' : 'enable') . '">' . ($plugin['enabled'] || $plugin['kind'] === 'invalid' ? 'Disable' : 'Enable') . '</button>';
-            if ($plugin['kind'] !== 'bundled') $rows .= '<button class="bp-button bp-button-secondary" type="submit" name="action" value="rollback">Restore prior version</button><details><summary>Uninstall package</summary><p>Data is retained. Enter ' . $id . ' to confirm.</p><input name="confirm" aria-label="Confirm plugin ID"><button name="action" value="uninstall">Uninstall</button></details>';
+            $rows .= '<tr><td><strong>' . AdminLayout::e($plugin['name']) . '</strong><p>' . AdminLayout::e($plugin['description']) . '</p><small>' . $id . ' · ' . AdminLayout::e($plugin['version']) . ' · ' . AdminLayout::e($plugin['kind']) . '</small></td><td>' . AdminLayout::e(implode(', ', $plugin['capabilities'])) . $compatibility . '<p>Missing: ' . AdminLayout::e(implode(', ', $plugin['missing']) ?: 'None') . '</p></td><td><span class="bp-status-label">' . ($plugin['kind'] === 'invalid' ? 'Needs attention' : ($plugin['enabled'] ? 'Enabled' : 'Disabled')) . '</span></td><td><form method="post">' . $this->csrf->field() . '<input type="hidden" name="plugin" value="' . $id . '">'
+                . AdminLayout::submitButton($disable ? 'Disable' : 'Enable', 'power', 'class="bp-button" name="action" value="' . ($disable ? 'disable' : 'enable') . '"');
+            if ($plugin['kind'] !== 'bundled') {
+                $rows .= AdminLayout::submitButton('Restore prior version', 'history', 'class="bp-button bp-button-secondary" name="action" value="rollback"')
+                    . '<details><summary>Uninstall package</summary><p>Data is retained. Enter ' . $id . ' to confirm.</p><input name="confirm" aria-label="Confirm plugin ID">'
+                    . AdminLayout::submitButton('Uninstall', 'delete', 'class="bp-button bp-button-secondary bp-button-danger" name="action" value="uninstall"') . '</details>';
+            }
             $rows .= '</form>';
-            if (($plugin['settings_schema'] ?? []) !== []) $rows .= '<a class="bp-button bp-button-secondary" href="/admin/plugins?configure=' . $id . '">Configure</a>';
-            if ($plugin['enabled'] && in_array('admin.routes',$plugin['capabilities'],true)) $rows .= AdminLayout::buttonLink('Open extension','/admin/extensions/' . $plugin['id'] . '/index','view',true);
+            if (($plugin['settings_schema'] ?? []) !== []) $rows .= AdminLayout::buttonLink('Configure', '/admin/plugins?configure=' . rawurlencode($plugin['id']), 'settings', true);
+            if ($plugin['enabled'] && in_array('admin.routes',$plugin['capabilities'],true)) $rows .= AdminLayout::buttonLink('Open extension','/admin/extensions/' . $plugin['id'] . '/index','eye',true);
             $rows .= '</td></tr>';
         }
         $html .= AdminLayout::section('Installed plugins', $rows . '</tbody></table></div>');
@@ -83,11 +89,11 @@ final class PluginController
                     }
                     $form .= '</label>';
                 }
-                $html .= AdminLayout::section('Configure ' . $plugin['name'], $form . '<button type="submit">Save settings</button></form>');
+                $html .= AdminLayout::section('Configure ' . $plugin['name'], $form . AdminLayout::submitButton('Save settings', 'save') . '</form>');
             } catch (\RuntimeException $error) { $html .= '<p class="bp-error" role="alert">' . AdminLayout::e($error->getMessage()) . '</p>'; $status = 422; }
         }
-        $html .= AdminLayout::section('Install or upgrade', '<form method="post" enctype="multipart/form-data" class="bp-form">' . $this->csrf->field() . '<input type="hidden" name="action" value="install"><label>Signed plugin ZIP<input type="file" name="package" accept=".zip" required></label><p class="bp-field-help">Packages must be signed by a key in the private plugin-keys.json trust store. Installation leaves the plugin disabled for review. Native PHP has application privileges; declarations are not a sandbox.</p><button type="submit">Inspect and install</button></form>');
-        $html .= AdminLayout::section('Webhook connection', '<form method="post" class="bp-form">' . $this->csrf->field() . '<input type="hidden" name="action" value="webhook"><label>Connection ID<input name="id" pattern="[a-z][a-z0-9-]{0,63}" required></label><label>HTTPS destination<input type="url" name="url" required></label><label>Signing secret<input type="password" name="secret" minlength="32" autocomplete="new-password"><span class="bp-field-help">At least 32 characters; leave blank to preserve an existing secret. Values are encrypted and never displayed.</span></label><label><input type="checkbox" name="enabled" value="1"> Enable connection</label><button type="submit">Save connection</button></form>');
+        $html .= AdminLayout::section('Install or upgrade', '<form method="post" enctype="multipart/form-data" class="bp-form">' . $this->csrf->field() . '<input type="hidden" name="action" value="install"><label>Signed plugin ZIP<input type="file" name="package" accept=".zip" required></label><p class="bp-field-help">Packages must be signed by a key in the private plugin-keys.json trust store. Installation leaves the plugin disabled for review. Native PHP has application privileges; declarations are not a sandbox.</p>' . AdminLayout::submitButton('Inspect and install', 'upload') . '</form>');
+        $html .= AdminLayout::section('Webhook connection', '<form method="post" class="bp-form">' . $this->csrf->field() . '<input type="hidden" name="action" value="webhook"><label>Connection ID<input name="id" pattern="[a-z][a-z0-9-]{0,63}" required></label><label>HTTPS destination<input type="url" name="url" required></label><label>Signing secret<input type="password" name="secret" minlength="32" autocomplete="new-password"><span class="bp-field-help">At least 32 characters; leave blank to preserve an existing secret. Values are encrypted and never displayed.</span></label><label><input type="checkbox" name="enabled" value="1"> Enable connection</label>' . AdminLayout::submitButton('Save connection', 'save') . '</form>');
         return Response::html(AdminLayout::render('Plugins', $html), $status);
     }
 

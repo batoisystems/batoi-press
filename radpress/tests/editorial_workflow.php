@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use Batoi\Press\Admin\AdminLayout;
 use Batoi\Press\Application\SiteReadService;
 use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
@@ -24,6 +25,17 @@ try {
     $config = Config::load($root);
     $pages = new PageRepository($config->paths(), $files, new HtmlContent());
     $posts = new PostRepository($config->paths(), $files, new HtmlContent());
+
+    $csrf = new \Batoi\Press\Security\Csrf(new \Batoi\Press\Security\Session('editorial_dashboard_fixture', $config->paths()->dataPath('sessions')));
+    AdminLayout::setCsrf($csrf);
+    $dashboard = static function (string $role) use ($config, $pages, $posts, $csrf): string {
+        $user = ['username' => $role, 'role' => $role];
+        AdminLayout::setUser($user);
+        return (new \Batoi\Press\Admin\DashboardController($config, $pages, $posts, $csrf, $user))->index()->content();
+    };
+    $empty = $dashboard('owner');
+    assertEditorial(str_contains($empty, 'No published content or drafts yet.') && !str_contains($empty, 'data-uif-chart='),
+        'Do not graph an empty inventory');
 
     $review = $pages->save([
         'title' => 'Reviewed Page', 'slug' => 'reviewed', 'status' => 'in_review', 'reviewer' => 'editor',
@@ -58,11 +70,45 @@ try {
     $tagCounts = array_column((array)$taxonomies['tags'], 'count', 'slug');
     assertEditorial(($tagCounts['launch'] ?? 0) === 2 && ($tagCounts['product'] ?? 0) === 1, 'shared tags should aggregate consistently');
 
-    $csrf=new \Batoi\Press\Security\Csrf(new \Batoi\Press\Security\Session('editorial_dashboard_fixture',$config->paths()->dataPath('sessions')));
-    $viewer=(new \Batoi\Press\Admin\DashboardController($config,$pages,$posts,$csrf,['username'=>'viewer','role'=>'viewer']))->index()->content();
+    $viewer = $dashboard('viewer');
     assertEditorial(!str_contains($viewer,'Reviewed Page') && !str_contains($viewer,'Future Post') && !str_contains($viewer,'Create Page') && !str_contains($viewer,'/admin/posts/edit/'),'Viewer dashboard exposed private records or unauthorized actions');
-    $author=(new \Batoi\Press\Admin\DashboardController($config,$pages,$posts,$csrf,['username'=>'author','role'=>'author']))->index()->content();
+    assertEditorial(!str_contains($viewer, 'data-bp-find-content=') && !str_contains($viewer, 'Customize active theme'), 'Viewer finder lists restricted destinations');
+    $author = $dashboard('author');
     assertEditorial(!str_contains($author,'Future Post') && !str_contains($author,'Check Updates'),'Author dashboard exposed another author draft or owner operation');
+    assertEditorial(str_contains($author, 'data-bp-find-content="Posts"') && !str_contains($author, 'data-bp-find-content="Pages"')
+        && !str_contains($author, 'Reviewed Page'), 'Author shortcuts and review queue must be scoped');
+    $editor = $dashboard('editor');
+    assertEditorial(str_contains($editor, 'Reviewed Page') && str_contains($editor, '/admin/pages?status=in_review')
+        && str_contains($editor, 'data-bp-find-content="Pages"') && !str_contains($editor, 'settings-appearance'), 'Editor needs editorial queues only');
+    $owner = $dashboard('owner');
+    assertEditorial(str_contains($owner, 'settings-appearance') && str_contains($owner, 'data-bp-find-open')
+        && str_contains($owner, 'admin-navigation.js'), 'Owner finder must include settings links');
+    assertEditorial(str_contains($owner, 'data-bp-sidebar-toggle') && str_contains($owner, 'data-bp-admin-nav-close')
+        && str_contains($owner, 'data-uif-icon="paintbrush"') && str_contains($owner, 'data-uif-icon="web-page"'),
+        'Admin navigation needs responsive controls and distinct destination icons');
+    assertEditorial(!str_contains($viewer, 'data-uif-icon="paintbrush"') && !str_contains($viewer, '/admin/updates')
+        && !str_contains($viewer, '<h2>Appearance</h2>'), 'Navigation must hide unavailable actions and empty groups');
+    AdminLayout::setUser(['username' => '李 王 <test>', 'role' => 'author']);
+    $account = AdminLayout::render('Account', '');
+    assertEditorial(str_contains($account, '李王</span>') && str_contains($account, '李 王 &lt;test&gt;')
+        && str_contains($account, 'data-bp-account') && str_contains($account, '/admin/security')
+        && str_contains($account, 'method="post" action="' . bp_url('/admin/logout') . '"') && str_contains($account, $csrf->field()),
+        'Account disclosure needs escaped names, Unicode initials and protected logout');
+    foreach ([$viewer, $author, $editor] as $restricted) {
+        assertEditorial(!str_contains($restricted, 'data-uif-chart=') && !str_contains($restricted, 'bp-readiness-list'),
+            'The operations dashboard must stay restricted');
+    }
+    assertEditorial(str_contains($owner, 'data-uif-chart="grouped-bar"')
+        && preg_match('/data-uif-options="([^"]+)" data-uif-data="([^"]+)"/', $owner, $attributes) === 1,
+        'Expected a UIF chart with escaped options and data');
+    $options = json_decode(html_entity_decode($attributes[1]), true, flags: JSON_THROW_ON_ERROR);
+    $data = json_decode(html_entity_decode($attributes[2]), true, flags: JSON_THROW_ON_ERROR);
+    assertEditorial($options['min'] === 0 && $options['max'] === 4 && $data === [
+        ['label' => 'Pages', 'values' => ['Published' => 0, 'Drafts' => 0]],
+        ['label' => 'Posts', 'values' => ['Published' => 1, 'Drafts' => 0]],
+    ], 'Chart must count currently public content and exclude drafts in review');
+    assertEditorial(str_contains($owner, '<th scope="row">Posts</th><td>1</td><td>0</td>'),
+        'Exact chart counts must be available without JavaScript');
     echo "Editorial workflow checks passed\n";
 } finally {
     removeEditorialFixture($root);

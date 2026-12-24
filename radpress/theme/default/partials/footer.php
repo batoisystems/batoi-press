@@ -27,7 +27,7 @@ foreach ($footerItems as $item) {
     if ($parent !== '' && !isset($footerIds[$parent])) $parent = '';
     $footerChildren[$parent][] = $item;
 }
-$renderFooterMenu = function (string $parent = '', int $depth = 0, array $trail = []) use (&$renderFooterMenu, $footerChildren): void {
+$renderFooterMenu = function (string $parent = '', int $depth = 0, array $trail = []) use (&$renderFooterMenu, $footerChildren, $menuUrl): void {
     if ($depth >= MenuRepository::MAX_DEPTH || empty($footerChildren[$parent])) return;
     echo '<ul' . ($depth === 0 ? ' class="bp-footer-menu"' : '') . '>';
     foreach ($footerChildren[$parent] as $item) {
@@ -36,7 +36,7 @@ $renderFooterMenu = function (string $parent = '', int $depth = 0, array $trail 
         $type = (string)($item['type'] ?? 'link');
         if ($type === 'separator') continue;
         $label = (string)($item['label'] ?? 'Untitled');
-        $url = (string)($item['url'] ?? '');
+        $url = $menuUrl((string)($item['url'] ?? ''));
         echo '<li>';
         if ($type === 'heading' || $url === '') {
             echo '<span class="bp-footer-menu-heading">' . bp_esc($label) . '</span>';

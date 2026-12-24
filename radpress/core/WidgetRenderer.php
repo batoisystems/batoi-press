@@ -8,10 +8,11 @@ use RuntimeException;
 
 final class WidgetRenderer
 {
+    public const LIMIT = 50;
     public const TYPES = ['html' => 'Custom HTML', 'recent_posts' => 'Recent Posts', 'tag_cloud' => 'Tag Cloud', 'image_gallery' => 'Image Gallery', 'activity_calendar' => 'Activity Calendar', 'subscribe' => 'Subscribe', 'collection' => 'Collection', 'countdown' => 'Countdown Timer'];
     public const TARGETS = ['all_sidebars', 'left_sidebar', 'right_sidebar', 'custom'];
     public const OPTIONS = [
-        'recent_posts' => ['post_category', 'post_layout', 'post_columns', 'post_limit', 'post_order', 'post_slider', 'post_image'],
+        'recent_posts' => ['post_category', 'post_layout', 'post_columns', 'post_limit', 'post_order', 'post_slider', 'post_image', 'post_date'],
         'image_gallery' => ['gallery_layout', 'gallery_limit', 'gallery_order', 'gallery_lightbox', 'gallery_autoplay', 'gallery_interval'],
         'collection' => CollectionView::BLOCK_FIELDS,
         'countdown' => ['countdown_at'],
@@ -20,7 +21,7 @@ final class WidgetRenderer
     /** Shared editor/machine normalization; strict mode rejects rather than discards unsupported input. */
     public static function normalizeList(array $rows, bool $strict = false): array
     {
-        if ($strict && (!array_is_list($rows) || count($rows) > 50)) throw new RuntimeException('Supply at most 50 ordered widgets.');
+        if ($strict && (!array_is_list($rows) || count($rows) > self::LIMIT)) throw new RuntimeException('Supply at most 50 ordered widgets.');
         $widgets = [];
         $titles = [];
         $html = new HtmlContent();
@@ -72,7 +73,7 @@ final class WidgetRenderer
             $widgets[] = $widget + self::normalizeOptions($type, $row);
         }
         if (!array_filter($widgets, static fn (array $widget): bool => $widget['type'] === 'recent_posts')) array_unshift($widgets, ['type' => 'recent_posts', 'title' => 'Recent posts', 'target' => 'all_sidebars']);
-        if ($strict && count($widgets) > 50) throw new RuntimeException('The widget limit includes the required Recent Posts widget.');
+        if (count($widgets) > self::LIMIT) throw new RuntimeException('The 50 widget limit includes the built-in Recent Posts widget.');
         return $widgets;
     }
 
@@ -95,6 +96,7 @@ final class WidgetRenderer
                 'post_order' => $select('post_order', ['newest', 'oldest'], 'newest'),
                 'post_slider' => $flag('post_slider'),
                 'post_image' => $flag('post_image'),
+                'post_date' => $flag('post_date'),
             ];
         }
         if ($type === 'image_gallery' && $chosen !== []) {
@@ -145,7 +147,7 @@ final class WidgetRenderer
     {
         $e = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $type = $widget['type'] ?? 'html';
-        if ($type === 'recent_posts') return self::postList($widget, $posts, $urls);
+        if ($type === 'recent_posts') return self::postList($widget, $posts, $urls, $site);
         if ($type === 'image_gallery' && !empty($widget['gallery_images'])) return self::gallery($widget);
         if ($type === 'collection' && $paths !== null) return (new CollectionView($paths, $site))->render($widget);
         if ($type === 'countdown' && !empty($widget['countdown_at'])) {
@@ -195,7 +197,7 @@ final class WidgetRenderer
         return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
-    private static function postList(array $widget, array $posts, array $urls): string
+    private static function postList(array $widget, array $posts, array $urls, array $site): string
     {
         $category = (string)($widget['post_category'] ?? '');
         if ($category !== '') $posts = array_values(array_filter($posts, static fn(array $post): bool => (string)($post['category'] ?? '') === $category));
@@ -203,6 +205,7 @@ final class WidgetRenderer
         $posts = array_slice($posts, 0, max(1, min(24, (int)($widget['post_limit'] ?? 5))));
         $layout = (string)($widget['post_layout'] ?? 'links');
         $showImage = ($widget['post_image'] ?? '0') === '1';
+        $showDate = ($widget['post_date'] ?? '0') === '1';
         $columns = max(1, min(4, (int)($widget['post_columns'] ?? 1)));
         $slider = ($widget['post_slider'] ?? '0') === '1' && count($posts) > $columns;
         $simple = $layout === 'links' && !$slider && !$showImage && $columns === 1;
@@ -216,9 +219,15 @@ final class WidgetRenderer
                 ? '<img loading="lazy" decoding="async" sizes="auto, 100vw" src="' . self::escape(self::url($image)) . '" alt="' . self::escape((string)($post['featured_image_alt'] ?? '')) . '">'
                 : '';
             $link = '<a href="' . $url . '">' . $title . '</a>';
+            $date = '';
+            if ($showDate && !empty($post['published_at'])) {
+                $published = (string)$post['published_at'];
+                $date = ' <time class="bp-widget-post-date" datetime="' . self::escape($published) . '">'
+                    . self::escape(DateFormat::display($published, $site)) . '</time>';
+            }
             $summary = (string)($post['subtitle'] ?? '');
-            $items[] = $simple ? '<li>' . $link . '</li>' : '<article class="bp-widget-post bp-widget-post-' . (in_array($layout, ['cards', 'block'], true) ? $layout : 'links') . '"'
-                . ($slider ? ' data-uif-role="slide"' : '') . '>' . $image . '<h3>' . $link . '</h3>'
+            $items[] = $simple ? '<li>' . $link . $date . '</li>' : '<article class="bp-widget-post bp-widget-post-' . (in_array($layout, ['cards', 'block'], true) ? $layout : 'links') . '"'
+                . ($slider ? ' data-uif-role="slide"' : '') . '>' . $image . '<h3>' . $link . '</h3>' . $date
                 . ($layout !== 'links' && $summary !== '' ? '<p>' . self::escape($summary) . '</p>' : '') . '</article>';
         }
         if ($items === []) return '<p>No published posts in this selection.</p>';

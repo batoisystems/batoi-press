@@ -167,6 +167,12 @@ final class MenuRepository
     {
         if ((int)($document['schema_version'] ?? 0) >= self::SCHEMA_VERSION) {
             $items = array_values(array_filter((array)($document['items'] ?? []), 'is_array'));
+            // Imported menus may not have passed through normalizeForSave.
+            foreach ($items as $i => $item) {
+                if (isset($item['url']) && (!is_string($item['url']) || !self::safeUrl($item['url']))) {
+                    $items[$i]['url'] = '';
+                }
+            }
             return [
                 'schema_version' => self::SCHEMA_VERSION,
                 'id' => $this->validMenuId((string)($document['id'] ?? '')) ?: 'menu_' . $name,
@@ -190,7 +196,7 @@ final class MenuRepository
         foreach ($legacyItems as $index => $legacy) {
             $label = $this->bounded(trim((string)($legacy['label'] ?? '')), 120);
             $url = trim((string)($legacy['url'] ?? ''));
-            if ($label === '' || !$this->safeUrl($url)) {
+            if ($label === '' || !self::safeUrl($url)) {
                 continue;
             }
             $id = 'mi_' . substr(hash('sha256', $name . '|' . $index . '|' . $url), 0, 16);
@@ -275,7 +281,7 @@ final class MenuRepository
             if ($type !== 'separator' && $label === '') {
                 $errors[$id] = 'Enter a menu label.';
             }
-            if (!in_array($type, ['heading', 'separator'], true) && !$this->safeUrl($url)) {
+            if (!in_array($type, ['heading', 'separator'], true) && !self::safeUrl($url)) {
                 $errors[$id] = 'Enter a safe internal, HTTP(S), mail, telephone, or fragment URL.';
             }
             if (in_array($type, ['heading', 'separator'], true)) {
@@ -412,7 +418,7 @@ final class MenuRepository
         return $this->paths->contentPath('menus/' . $name . '.json');
     }
 
-    private function safeUrl(string $url): bool
+    public static function safeUrl(string $url): bool
     {
         if ($url === '') {
             return false;

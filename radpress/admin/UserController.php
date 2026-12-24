@@ -423,7 +423,7 @@ final class UserController
         foreach (['active' => 'Active', 'disabled' => 'Disabled'] as $value => $label) {
             $html .= '<option value="' . $this->e($value) . '"' . ($status === $value ? ' selected' : '') . '>' . $this->e($label) . '</option>';
         }
-        return $html . '</select></div><div class="bp-filter-actions">' . AdminLayout::submitButton('Apply Filters', 'check') . AdminLayout::buttonLink('Reset', '/admin/users', 'back', true) . '</div></form>';
+        return $html . '</select></div><div class="bp-filter-actions">' . AdminLayout::submitButton('Apply Filters', 'filter') . AdminLayout::buttonLink('Reset', '/admin/users', 'back', true) . '</div></form>';
     }
 
     private function accessGovernance(): string

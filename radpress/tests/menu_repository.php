@@ -92,6 +92,16 @@ try {
     ]]], 'owner', 1);
     assertMenu(json_encode($unicode) !== false, 'bounded multilingual labels should remain valid UTF-8');
 
+    $import = $paths->contentPath('menus/footer.json');
+    $files->writeJson($import, ['schema_version'=>2, 'items'=>[
+        ['label'=>'Broken', 'url'=>'javascript:void(0)'], ['label'=>'Invalid', 'url'=>[]],
+        ['label'=>'Contact', 'url'=>'mailto:team@example.org'], ['label'=>'About', 'url'=>'/about'],
+    ]]);
+    $before = file_get_contents($import);
+    assertMenu(array_column($repository->load('footer')['items'], 'url') === ['', '', 'mailto:team@example.org', '/about'],
+        'Loaded menu items must follow the same URL rules as saved items');
+    assertMenu(file_get_contents($import) === $before, 'Loading a menu must not rewrite its source');
+
     echo "Menu repository checks passed\n";
 } finally {
     removeMenuFixture($root);

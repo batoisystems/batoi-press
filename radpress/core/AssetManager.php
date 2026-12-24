@@ -178,12 +178,20 @@ final class AssetManager
         return in_array(strtolower(pathinfo($relative, PATHINFO_EXTENSION)), self::EDITABLE_TEXT_EXTENSIONS, true);
     }
 
-    public function delete(string $storage, string $relative): bool
+    /** Press replaces files by rename. Detect a stale row without reading every asset's bytes. */
+    public static function fileStamp(string $path): string
     {
-        return $this->withMutationLock(fn (): bool => $this->deleteUnlocked($storage, $relative));
+        $stat = @stat($path);
+        if (!$stat) return '';
+        return hash('sha256', implode('|', [basename($path), $stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime']]));
     }
 
-    private function deleteUnlocked(string $storage, string $relative): bool
+    public function delete(string $storage, string $relative, ?string $expectedStamp = null): bool
+    {
+        return $this->withMutationLock(fn (): bool => $this->deleteUnlocked($storage, $relative, $expectedStamp));
+    }
+
+    private function deleteUnlocked(string $storage, string $relative, ?string $expectedStamp): bool
     {
         if ($storage === 'media') {
             $name = basename($relative);
@@ -201,6 +209,12 @@ final class AssetManager
             return false;
         }
 
+        if ($expectedStamp !== null) {
+            clearstatcache(true, $file);
+            if ($expectedStamp === '' || !hash_equals(self::fileStamp($file), $expectedStamp)) {
+                throw new \Batoi\Press\Content\MenuConflictException('Asset changed since the list was loaded.');
+            }
+        }
         return is_file($file) && unlink($file);
     }
 

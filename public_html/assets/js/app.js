@@ -1535,40 +1535,40 @@ document.addEventListener('DOMContentLoaded', () => {
         editor.setAttribute('aria-readonly', 'false');
     });
 
-    document.querySelectorAll('[data-copy-target]').forEach((button) => {
-        button.addEventListener('click', async () => {
-            const targetId = button.getAttribute('data-copy-target');
-            const target = targetId ? document.getElementById(targetId) : null;
-            if (!(target instanceof HTMLInputElement)) {
-                return;
-            }
+    // Appended list rows must retain the same copy and confirmation behavior.
+    document.addEventListener('click', async event => {
+        const button = event.target.closest('button[data-copy-target]');
+        if (!button) return;
+        const target = document.getElementById(button.dataset.copyTarget);
+        if (!(target instanceof HTMLInputElement) || !target.readOnly) return;
 
-            try {
-                await navigator.clipboard.writeText(target.value);
-            } catch (_error) {
-                target.select();
-                document.execCommand('copy');
-            }
+        let copied = false;
+        try {
+            await navigator.clipboard.writeText(target.value);
+            copied = true;
+        } catch {
+            target.select();
+            try { copied = document.execCommand('copy'); } catch { /* Leave the text selected. */ }
+        }
 
-            const label = button.querySelector('span');
-            if (label) {
-                const original = label.textContent;
-                label.textContent = 'Copied';
-                window.setTimeout(() => {
-                    label.textContent = original;
-                }, 1600);
-            }
-        });
+        const label = button.querySelector('span');
+        if (label && !label.hasAttribute('data-bp-original')) {
+            label.dataset.bpOriginal = label.textContent;
+            label.textContent = copied ? 'Copied' : 'Copy manually';
+            window.setTimeout(() => {
+                label.textContent = label.dataset.bpOriginal;
+                delete label.dataset.bpOriginal;
+            }, 1600);
+        }
     });
 
-    document.querySelectorAll('form[data-confirm]').forEach((form) => {
-        form.addEventListener('submit', (event) => {
-            const message = form.getAttribute('data-confirm');
-            if (message && !window.confirm(message)) {
-                event.preventDefault();
-            }
-        });
-    });
+    document.addEventListener('submit', event => {
+        const message = event.target.dataset.confirm;
+        if (message && !window.confirm(message)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }, true);
 
     document.querySelectorAll('[data-bp-template-draft]').forEach((editor) => {
         const source = editor.querySelector('textarea[name="source"]');
@@ -1748,10 +1748,54 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!toggle || !sidebar) return;
     const small = window.matchMedia('(max-width: 720px)');
     const close = document.querySelector('[data-bp-admin-nav-close]');
-    const firstLink = () => sidebar.querySelector('a[aria-current]') ?? sidebar.querySelector('a');
+    const desktop = document.querySelector('[data-bp-sidebar-toggle]');
+    const backdrop = document.querySelector('[data-bp-nav-backdrop]');
+    const workspace = document.querySelector('.bp-admin-workspace');
+    const account = document.querySelector('[data-bp-account]');
+    const nav = sidebar.querySelector('.bp-admin-sidebar-nav');
+    const current = nav?.querySelector('a[aria-current]');
+    // Dashboard links include the installation path, even on nested admin routes.
+    const storageKey = 'bp-sidebar-collapsed:' + sidebar.querySelector('a.bp-admin-brand, .bp-admin-sidebar-nav a')?.pathname;
+    let collapsed = false;
+    const revealCurrent = () => {
+        if (!current || !nav.clientHeight) return;
+        const bounds = nav.getBoundingClientRect();
+        const item = current.getBoundingClientRect();
+        const inset = Math.min(12, bounds.height / 4);
+        if (item.top < bounds.top + inset) nav.scrollTop += item.top - bounds.top - inset;
+        else if (item.bottom > bounds.bottom - inset) nav.scrollTop += item.bottom - bounds.bottom + inset;
+    };
+    const syncDesktop = () => {
+        if (!desktop) return;
+        desktop.hidden = small.matches;
+        document.body.classList.toggle('bp-sidebar-collapsed', !small.matches && collapsed);
+        desktop.setAttribute('aria-expanded', String(!collapsed));
+        desktop.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+        desktop.setAttribute('aria-label', desktop.title);
+        if (!small.matches && !collapsed) revealCurrent();
+    };
+    desktop?.addEventListener('click', () => {
+        collapsed = !collapsed;
+        syncDesktop();
+        try { localStorage.setItem(storageKey, String(collapsed)); } catch { /* Storage is optional. */ }
+    });
+
     const setOpen = (open) => {
         document.body.classList.toggle('bp-admin-nav-open', open);
         toggle.setAttribute('aria-expanded', String(open));
+        if (workspace) workspace.inert = open;
+        if (backdrop) backdrop.hidden = !open;
+        if (open) {
+            sidebar.setAttribute('role', 'dialog');
+            sidebar.setAttribute('aria-label', 'Menu');
+            sidebar.setAttribute('aria-modal', 'true');
+            (close ?? current)?.focus({preventScroll: true});
+            revealCurrent();
+        } else {
+            sidebar.removeAttribute('role');
+            sidebar.removeAttribute('aria-label');
+            sidebar.removeAttribute('aria-modal');
+        }
     };
     const dismiss = () => {
         setOpen(false);
@@ -1759,24 +1803,54 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     const sync = () => {
         const focused = document.activeElement;
+        const wasOpen = toggle.getAttribute('aria-expanded') === 'true';
         toggle.hidden = !small.matches;
         if (close) close.hidden = !small.matches;
         setOpen(false);
-        if (small.matches && sidebar.contains(focused)) toggle.focus();
-        if (!small.matches && (focused === toggle || focused === close)) firstLink()?.focus();
+        syncDesktop();
+        if (small.matches && (sidebar.contains(focused) || focused === desktop)) toggle.focus();
+        if (!small.matches && (wasOpen || focused === toggle || focused === close || (collapsed && sidebar.contains(focused)))) {
+            (desktop ?? current)?.focus({preventScroll: true});
+        }
     };
     close?.addEventListener('click', dismiss);
+    backdrop?.addEventListener('click', dismiss);
     document.body.classList.add('bp-admin-nav-ready');
-    toggle.addEventListener('click', () => {
-        const open = toggle.getAttribute('aria-expanded') === 'false';
-        setOpen(open);
-        if (open) (firstLink() ?? close)?.focus();
-    });
+    toggle.addEventListener('click', () => setOpen(true));
+    const closeAccountOutside = event => {
+        if (account?.open && !account.contains(event.target)) account.open = false;
+    };
+    document.addEventListener('focusin', closeAccountOutside);
+    document.addEventListener('click', closeAccountOutside);
     document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && document.body.classList.contains('bp-admin-nav-open')) dismiss();
-    });
+        const open = toggle.getAttribute('aria-expanded') === 'true';
+        if (event.key === 'Escape' && (open || account?.open)) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (open) dismiss();
+            else {
+                account.open = false;
+                account.querySelector('summary')?.focus();
+            }
+        } else if (open && event.key === 'Tab') {
+            const links = sidebar.querySelectorAll('a[href], button:not([hidden]):not(:disabled)');
+            const first = links[0], last = links[links.length - 1];
+            if (event.shiftKey ? event.target === first : event.target === last) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus();
+            }
+        }
+    }, true);
+    const restore = () => {
+        try { collapsed = localStorage.getItem(storageKey) === 'true'; } catch { /* Keep the in-memory preference. */ }
+        sync();
+    };
     small.addEventListener('change', sync);
-    sync();
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) restore();
+        else revealCurrent();
+    });
+    restore();
 });
 
 // Field IDs are authored explicitly; adding a row never changes existing submission keys.
@@ -1812,18 +1886,77 @@ document.querySelectorAll('[data-bp-color-field]').forEach(field => {
     });
 });
 
-document.querySelectorAll('[data-bp-widget-row]').forEach(row => {
-    const type = row.querySelector('select[name="widget_type[]"]');
-    const refresh = () => {
-        row.querySelectorAll('[data-bp-widget-fields]').forEach(group => {
-            group.hidden = !group.dataset.bpWidgetFields.split(' ').includes(type.value);
-            group.querySelectorAll('[name^="widget_settings["]').forEach(field => { field.disabled = group.hidden; });
-        });
-        if (type.value === 'collection') refreshCollectionBlock(row);
+document.querySelectorAll('[data-bp-widget-limit]').forEach(list => {
+    const blank = list.querySelector('[data-bp-widget-empty]') || list.querySelector('template')?.content.firstElementChild;
+    if (!blank) return;
+    blank.remove();
+    list.querySelector('template')?.remove();
+    const buttons = document.querySelectorAll('[data-bp-add-widget]');
+    const status = list.parentElement.querySelector('[data-bp-widget-count]');
+    const limit = Number(list.dataset.bpWidgetLimit);
+    let nextId = list.childElementCount;
+    const update = () => {
+        const count = list.childElementCount;
+        const recent = list.querySelectorAll('select[name="widget_type[]"] option[value="recent_posts"]:checked');
+        const required = recent.length === 1 ? recent[0].closest('[data-bp-widget-row]') : null;
+        buttons.forEach(button => { button.hidden = count >= limit; });
+        status.textContent = count + ' of ' + limit + ' widgets. Keep at least one Recent Posts widget.';
+        for (const row of list.children) {
+            row.querySelector('[data-bp-remove-widget]').hidden = row === required;
+        }
     };
-    type.addEventListener('change', refresh);
-    row.querySelector('[data-bp-collection]')?.addEventListener('change', () => refreshCollectionBlock(row, true));
-    refresh();
+    const bind = row => {
+        const editor = row.querySelector('.bp-editor-main');
+        const type = row.querySelector('select[name="widget_type[]"]');
+        const target = row.querySelector('select[name="widget_target[]"]');
+        const title = row.querySelector('input[name="widget_title[]"]');
+        const label = row.querySelector('[data-bp-widget-label]');
+        title.required = true;
+        row.addEventListener('invalid', () => { row.open = true; }, true);
+        const describe = () => {
+            label.textContent = title.value.trim() || type.selectedOptions[0].textContent;
+            row.querySelector('[data-bp-widget-target]').textContent = target.selectedOptions[0].textContent;
+        };
+        const refresh = () => {
+            row.querySelector('textarea[name="widget_body[]"]').required = type.value === 'html';
+            row.querySelectorAll('[data-bp-widget-fields]').forEach(group => {
+                group.hidden = !group.dataset.bpWidgetFields.split(' ').includes(type.value);
+                group.querySelectorAll('[name^="widget_settings["]').forEach(field => { field.disabled = group.hidden; });
+            });
+            if (type.value === 'collection') refreshCollectionBlock(editor);
+            describe();
+        };
+        type.addEventListener('change', () => { refresh(); update(); });
+        title.addEventListener('input', describe);
+        target.addEventListener('change', describe);
+        row.querySelector('[data-bp-collection]')?.addEventListener('change', () => refreshCollectionBlock(editor, true));
+        row.querySelector('[data-bp-remove-widget]').addEventListener('click', () => {
+            if (!window.confirm('Remove “' + label.textContent + '” when you save the library?')) return;
+            const next = row.nextElementSibling || row.previousElementSibling;
+            row.remove();
+            update();
+            (next?.querySelector('summary') || buttons[0]).focus();
+        });
+        refresh();
+    };
+    list.querySelectorAll('[data-bp-widget-row]').forEach(bind);
+    buttons.forEach(button => button.addEventListener('click', () => {
+        if (list.childElementCount >= limit) return;
+        const row = blank.cloneNode(true);
+        const id = nextId++;
+        row.removeAttribute('data-bp-widget-empty');
+        row.querySelector('[name="widget_row_id[]"]').value = id;
+        row.querySelectorAll('[name^="widget_settings["]').forEach(field => {
+            field.name = field.name.replace(/^widget_settings\[\d+\]/, 'widget_settings[' + id + ']');
+        });
+        row.open = true;
+        list.append(row);
+        bind(row);
+        enhanceGalleryLists(row);
+        update();
+        row.querySelector('select').focus();
+    }));
+    update();
 });
 
 // Only the authenticated Dashboard and Hosting Health include this CSRF-protected form.

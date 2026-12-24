@@ -22,20 +22,20 @@ final class ProductController
         $pages = max(1, (int)ceil($total / 25));
         $page = max(1, min($pages, (int)$request->input('page', '1')));
         $body = AdminLayout::pageHeader('Products', 'Manage catalogue details, exact prices and available stock.', AdminLayout::buttonLink('Create Product', '/admin/products/new', 'plus'));
-        $body .= '<form method="get" action="/admin/products" class="bp-filter-form bp-form"><label>Search products <input type="search" name="q" maxlength="160" value="' . self::e($q) . '" placeholder="Title, SKU or category"></label><label>Status <select name="status"><option value="">All statuses</option><option value="draft"' . ($status === 'draft' ? ' selected' : '') . '>Draft</option><option value="published"' . ($status === 'published' ? ' selected' : '') . '>Published</option></select></label><button type="submit" class="bp-button">Filter</button>' . AdminLayout::buttonLink('Reset', '/admin/products', 'refresh', true) . '</form>';
+        $body .= '<form method="get" action="/admin/products" class="bp-filter-form bp-form"><label>Search products <input type="search" name="q" maxlength="160" value="' . self::e($q) . '" placeholder="Title, SKU or category"></label><label>Status <select name="status"><option value="">All statuses</option><option value="draft"' . ($status === 'draft' ? ' selected' : '') . '>Draft</option><option value="published"' . ($status === 'published' ? ' selected' : '') . '>Published</option></select></label>' . AdminLayout::submitButton('Filter', 'filter', 'class="bp-button"') . '' . AdminLayout::buttonLink('Reset', '/admin/products', 'refresh', true) . '</form>';
         $body .= '<p class="bp-muted" role="status">' . $total . ' matching product' . ($total === 1 ? '' : 's') . ' · Page ' . $page . ' of ' . $pages . '</p>';
         if ($items === []) $body .= '<section class="bp-empty-state"><h2>No matching products</h2><p>Create a product or adjust your search and filters.</p></section>';
         else {
             $body .= '<div class="bp-table-wrap"><table class="bp-table bp-content-table"><caption class="uif-sr-only">Product catalogue</caption><thead><tr><th scope="col">Product</th><th scope="col">Status</th><th scope="col">SKU</th><th scope="col">Price</th><th scope="col">Inventory</th><th scope="col">Actions</th></tr></thead><tbody>';
             foreach (array_slice($items, ($page - 1) * 25, 25) as $item) {
                 $slug = rawurlencode((string)$item['slug']);
-                $view = ($item['status'] ?? '') === 'published' ? AdminLayout::buttonLink('View', '/product/' . $slug, 'site', true) : '';
+                $view = ($item['status'] ?? '') === 'published' ? AdminLayout::buttonLink('View', '/product/' . $slug, 'eye', true) : '';
                 $body .= '<tr><td><strong>' . self::e((string)$item['title']) . '</strong><small>' . self::e((string)($item['category'] ?? 'General')) . '</small></td><td><span class="bp-status">' . self::e(ucfirst((string)($item['status'] ?? 'draft'))) . '</span></td><td><code>' . self::e((string)($item['sku'] ?? '')) . '</code></td><td>' . self::e((string)($item['currency'] ?? 'USD') . ' ' . (string)($item['price'] ?? '0.00')) . '</td><td>' . (int)($item['inventory'] ?? 0) . '</td><td><div class="bp-table-actions">' . $view . AdminLayout::buttonLink('Edit', '/admin/products/edit/' . $slug, 'edit', true) . '</div></td></tr>';
             }
             $body .= '</tbody></table></div><nav aria-label="Product pagination" class="bp-pagination">';
             foreach (['Previous' => $page - 1, 'Next' => $page + 1] as $label => $number) {
                 if ($number < 1 || $number > $pages) continue;
-                $body .= AdminLayout::buttonLink($label, '/admin/products?' . http_build_query(['q'=>$q, 'status'=>$status, 'page'=>$number]), $label === 'Next' ? 'plus' : 'back', true);
+                $body .= AdminLayout::buttonLink($label, '/admin/products?' . http_build_query(['q'=>$q, 'status'=>$status, 'page'=>$number]), $label === 'Next' ? 'next' : 'back', true);
             }
             $body .= '</nav>';
         }

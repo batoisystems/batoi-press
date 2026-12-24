@@ -2,15 +2,20 @@
 declare(strict_types=1);
 
 use Batoi\Press\Admin\WidgetController;
+use Batoi\Press\Content\WidgetRepository;
+use Batoi\Press\Core\App;
 use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\Config;
 use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\Request;
+use Batoi\Press\Core\WidgetRenderer;
 use Batoi\Press\Security\Csrf;
 use Batoi\Press\Security\Session;
 
 require dirname(__DIR__) . '/autoload.php';
 require dirname(__DIR__) . '/helpers/url.php';
+require dirname(__DIR__) . '/helpers/date.php';
+require dirname(__DIR__) . '/helpers/esc.php';
 
 $root = sys_get_temp_dir() . '/batoi-press-widgets-' . bin2hex(random_bytes(4));
 try {
@@ -21,6 +26,7 @@ try {
         'config' => 'radpress/config',
         'content' => 'radpress/content',
         'data' => 'radpress/data',
+        'theme' => dirname(__DIR__) . '/theme',
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", LOCK_EX);
 
     $config = Config::load($root);
@@ -44,7 +50,8 @@ try {
     assertWidgets(($saved[0]['target'] ?? '') === 'right_sidebar' && ($saved[2]['target'] ?? '') === 'left_sidebar', 'widget target sections should persist');
     assertWidgets(($saved[2]['type'] ?? '') === 'tag_cloud' && ($saved[3]['type'] ?? '') === 'image_gallery', 'additional built-in widget types should persist');
     assertWidgets(str_contains($controller->edit()->content(), 'Second body'), 'saved widgets should load back into the editor');
-    assertWidgets(str_contains($controller->edit()->content(), 'Built-in widget'), 'recent posts should load as a visible sortable row');
+    $libraryHtml = $controller->edit()->content();
+    assertWidgets(str_contains($libraryHtml, 'data-bp-widget-label>Recent posts</span>') && str_contains($libraryHtml, 'data-bp-move="up"'), 'Recent posts should load as a visible sortable row');
     assertWidgets(str_contains($controller->edit()->content(), 'name="expected_revision"'), 'widget forms carry a revision precondition');
     $stale = $controller->save(new Request('POST', '/admin/widgets/save', [], ['csrf_token' => $csrf->token(), 'expected_revision' => \Batoi\Press\Application\ContentRevision::for([]), 'widget_type' => ['tag_cloud'], 'widget_title' => ['Stale edit']], []));
     assertWidgets($stale->status() === 409 && $files->readJson($config->paths()->contentPath('widgets/sidebar.json'))['widgets'] === $saved, 'stale browser widget forms cannot overwrite newer content');
@@ -93,6 +100,76 @@ try {
         catch (RuntimeException $exception) { assertWidgets($exception->getMessage() !== '', 'invalid machine widgets produce a validation message'); }
     }
     assertWidgets(($files->readJson($config->paths()->contentPath('widgets/sidebar.json'))['widgets'] ?? []) === $saved, 'widget preparation never changes stored sidebar content');
+
+    $repository = new WidgetRepository($config->paths());
+    $fields = [
+        'csrf_token' => $csrf->token(), 'expected_revision' => $repository->load()['revision'], 'widget_complete' => '1',
+        'widget_row_id' => ['7', '1', '2', '4', '0', '6'],
+        'widget_type' => ['recent_posts', 'tag_cloud', 'tag_cloud', 'tag_cloud', 'recent_posts', 'recent_posts'],
+        'widget_target' => ['right_sidebar', 'custom', 'custom', 'custom', 'left_sidebar', 'custom'],
+        'widget_title' => ['News & views', 'Topics', 'Tags 2', 'Tags 3', 'Simple', 'Hidden'],
+        'widget_body' => array_fill(0, 6, ''), 'widget_gallery_images' => array_fill(0, 6, ''), 'widget_subscribe_url' => array_fill(0, 6, ''),
+        'widget_settings' => [
+            7 => ['post_category'=>'News', 'post_order'=>'oldest', 'post_limit'=>'1', 'post_layout'=>'cards', 'post_date'=>'1', 'post_image'=>'1'],
+            0 => ['post_limit'=>'2', 'post_date'=>'0'],
+        ],
+    ];
+    $submit = static fn (array $changes = []) => $controller->save(new Request('POST', '/admin/widgets/save', [], $changes + $fields, []));
+    assertWidgets($submit(['csrf_token'=>'invalid'])->status() === 400, 'Widget updates require CSRF verification');
+    foreach ([
+        ['widget_complete'=>''], ['widget_title'=>[]], ['widget_body'=>['missing rows']],
+        ['widget_title'=>['News & views', '', 'Tags 2', 'Tags 3', 'Simple', 'Hidden']],
+        ['widget_type'=>['recent_posts','html','tag_cloud','tag_cloud','recent_posts','recent_posts']],
+        ['widget_row_id'=>['7','7','2','4','0','6']], ['widget_settings'=>[7=>['post_date'=>['yes']]]],
+    ] as $invalid) {
+        assertWidgets($submit($invalid)->status() === 422 && $repository->load()['widgets'] === $saved, 'Partial or malformed rows cannot replace saved widgets');
+    }
+    assertWidgets($submit()->status() === 302, 'Adding and reordering more than four widgets must work in one save');
+    $library = $repository->load()['widgets'];
+    assertWidgets(count($library) === 6 && $library[0]['post_date'] === '1' && $library[4]['post_date'] === '0', 'Date settings stay with their row after reordering');
+    $editor = $controller->edit()->content();
+    assertWidgets(str_contains($editor, 'data-bp-add-widget') && str_contains($editor, 'Show publish date')
+        && str_contains($editor, 'name="widget_settings[0][post_date]"><option value="0">No</option><option value="1" selected>Yes'), 'The widget library offers new rows and restores date preferences');
+    $files->writeJson($config->paths()->configPath('site.json'), ['theme'=>'default', 'date_format'=>'d.m.Y', 'timezone'=>'Asia/Kolkata']);
+    foreach (['right'=>'sidebar-right', 'left'=>'sidebar-left', 'plain'=>'full'] as $slug=>$layout) {
+        $posts->save(['title'=>$slug, 'slug'=>$slug, 'category'=>'News', 'status'=>'published', 'layout'=>$layout,
+            'published_at'=>'2000-01-01T00:00:00+00:00', 'body'=>'Article'], 'owner');
+    }
+    $posts->save(['title'=>'Older news', 'slug'=>'older-news', 'category'=>'News', 'status'=>'published',
+        'published_at'=>'1999-12-31T21:00:00+00:00', 'featured_image'=>'/assets/images/photo.jpg', 'body'=>'News'], 'owner');
+    $posts->save(['title'=>'Other category', 'slug'=>'other', 'category'=>'Other', 'status'=>'published',
+        'published_at'=>'1998-12-31T00:00:00+00:00', 'body'=>'Other'], 'owner');
+    $sidebar = static function (string $slug) use ($root): string {
+        $response = (new App($root))->handle(new Request('GET', '/blog/' . $slug, [], [], []));
+        assertWidgets($response->status() === 200, 'Post detail must be reachable');
+        preg_match('/<aside class="bp-post-sidebar".*?<\/aside>/s', $response->content(), $match);
+        return $match[0] ?? '';
+    };
+    $right = $sidebar('right');
+    assertWidgets(str_contains($right, 'News &amp; views') && str_contains($right, 'bp-widget-post-cards')
+        && str_contains($right, '/assets/images/photo.jpg') && str_contains($right, '01.01.2000') && str_contains($right, '/blog/older-news')
+        && substr_count($right, '<article ') === 1 && !str_contains($right, 'Hidden'), 'Public posts use sidebar category, date, ordering, layout, image, placement and limit');
+    $left = $sidebar('left');
+    assertWidgets(str_contains($left, '<h2>Simple</h2>') && substr_count($left, '<li>') === 2 && !str_contains($left, '<time')
+        && !str_contains($left, '/blog/left') && !str_contains($left, 'Hidden'), 'Left sidebar uses its own recent links without dates or the current article');
+    assertWidgets($sidebar('plain') === '', 'Full-width posts omit sidebars');
+    $previewConfig = Config::load($root);
+    $owner = ['username'=>'owner','role'=>'owner'];
+    $preview = new \Batoi\Press\Admin\ThemeTemplateController($previewConfig, $files, $csrf, new AuditLog($config->paths(), $files), $owner);
+    $before = $posts->allPublished(false);
+    $shown = $preview->preview('default', 'sidebar-right')->content();
+    assertWidgets(str_contains($shown, 'News &amp; views') && str_contains($shown, '01.01.2000')
+        && str_contains($shown, 'layout=sidebar-left') && !str_contains($shown, '<h2>Simple</h2>'), 'Versatile preview must use saved right sidebar settings');
+    assertWidgets(str_contains($preview->preview('default', 'sidebar-left')->content(), '<h2>Simple</h2>') && $posts->allPublished(false) === $before,
+        'Preview layout changes must leave posts untouched');
+    assertWidgets(!str_contains($editor, 'Preview saved widgets'), 'Restricted editors must not see theme preview actions');
+    $dates = WidgetRenderer::render(['type'=>'recent_posts','post_date'=>'1'], [['slug'=>'first','published_at'=>'2025-12-31T12:00:00Z'], ['slug'=>'missing']], []);
+    assertWidgets(substr_count($dates, '<time') === 1 && str_contains($dates, 'Dec 31, 2025'), 'Simple links can display publish dates and omit missing values');
+    assertWidgets(!str_contains(WidgetRenderer::render(['type'=>'recent_posts'], [['published_at'=>'2025-12-31']], []), '<time'), 'Legacy widgets keep dates off');
+    $maximum = array_map(static fn (int $index) => ['title'=>'Stories ' . $index, 'type'=>'recent_posts'], range(1, WidgetRenderer::LIMIT));
+    assertWidgets(count(WidgetRenderer::normalizeList($maximum)) === WidgetRenderer::LIMIT, 'Admin accepts the shared widget limit');
+    try { WidgetRenderer::normalizeList([...$maximum, ['type'=>'recent_posts']]); throw new LogicException('Extra widget accepted'); }
+    catch (RuntimeException $e) { assertWidgets(str_contains($e->getMessage(), 'limit'), 'Admin must enforce the widget limit'); }
     echo "Widget checks passed\n";
 } finally {
     removeWidgetFixture($root);

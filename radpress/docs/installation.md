@@ -89,6 +89,21 @@ after activating a theme. Studio needs a public HTTPS origin that serves the
 homepage directly with HTTP 200. Localhost and subdirectory URLs require local
 verification.
 
+## Finding content and managing widgets
+
+Use **Find in Admin** to open a task, jump to a Settings section or search
+Pages, Posts and Media. Outside an editing field, press **Ctrl+K** or
+**Command+K** to open the finder. Press **Escape** to close it.
+
+Pages and Posts load 50 records at a time. Media loads 100 files. Select
+**Load More** to keep the current filters and see the next batch. If someone
+changes the list while you are working, select **Refresh list**.
+
+In **Appearance → Widgets**, add and reorder up to 50 widgets including
+Recent Posts. Set **Show publish date** to **Yes** to use the site date
+format. For a Versatile post with a sidebar, choose widgets assigned to that
+side or to all sidebars. A post with no matching widgets uses the full width.
+
 ## Installing and customizing a theme
 
 In **Admin → Themes**, review the pages, posts, collections, media and navigation

@@ -448,7 +448,7 @@ final class Router
         }
 
         if ($request->path === '/admin/pages') {
-            return (new PageController($this->config, $this->pages, $this->posts, $csrf, $audit, $user))->index();
+            return (new PageController($this->config, $this->pages, $this->posts, $csrf, $audit, $user))->index($request);
         }
 
         if ($request->path === '/admin/pages/new') {
@@ -480,7 +480,7 @@ final class Router
         }
 
         if ($request->path === '/admin/posts') {
-            return (new PostController($this->config, $this->pages, $this->posts, $csrf, $audit, $user))->index();
+            return (new PostController($this->config, $this->pages, $this->posts, $csrf, $audit, $user))->index($request);
         }
 
         if ($request->path === '/admin/posts/archive-layouts' && in_array($request->method, ['GET', 'POST'], true)) {
@@ -531,7 +531,7 @@ final class Router
         }
 
         if ($request->path === '/admin/media') {
-            return (new MediaController($this->config, $csrf, $audit, $user))->index();
+            return (new MediaController($this->config, $csrf, $audit, $user))->index($request);
         }
 
         if ($request->path === '/admin/media/upload' && $request->method === 'POST') {

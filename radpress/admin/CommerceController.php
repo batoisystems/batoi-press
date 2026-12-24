@@ -24,7 +24,7 @@ final class CommerceController
         $body .= '</select></label><label>Flat shipping charge <input name="shipping" inputmode="decimal" value="' . self::e(Money::format($s['shipping_minor'], $s['currency'])) . '" required></label><label>Tax rate in basis points <input name="tax_bps" type="number" min="0" max="10000" value="' . $s['tax_bps'] . '" required><span class="bp-field-help">100 = 1%; tax is calculated on products plus shipping. Set 0 explicitly for a zero rate.</span></label><label>Destination countries <input name="countries" value="' . self::e(implode(', ', $s['countries'])) . '" placeholder="US, IN" required><span class="bp-field-help">Comma-separated two-letter codes; only these countries can check out.</span></label><label>Stripe mode <select name="mode"><option value="test"' . ($s['mode'] === 'test' ? ' selected' : '') . '>Test</option><option value="live"' . ($s['mode'] === 'live' ? ' selected' : '') . '>Live</option></select></label></div>';
         $body .= '<fieldset><legend>Stripe credentials</legend><p>Leave blank to retain encrypted credentials. Environment-provided keys take precedence. Keys are never displayed.</p><label>Secret API key <input type="password" name="stripe_key" autocomplete="new-password" maxlength="300"></label><label>Webhook signing secret <input type="password" name="webhook_secret" autocomplete="new-password" maxlength="300"></label><p>Webhook endpoint: <code>' . self::e(rtrim((string)($this->config->site()['base_url'] ?? ''), '/') . '/commerce/stripe/webhook') . '</code></p><p>Subscribe to checkout.session.completed, checkout.session.expired, checkout.session.async_payment_succeeded and checkout.session.async_payment_failed. Refunds are reconciled from Orders.</p></fieldset><fieldset><legend>Confirm owner identity</legend><label>Current password <input type="password" name="current_password" autocomplete="current-password" required></label>';
         if ((new MfaRepository($this->config->paths()))->enabled($this->user)) $body .= '<label>MFA code or recovery code <input name="mfa_code" autocomplete="one-time-code" required></label>';
-        $body .= '</fieldset><button type="submit">Save store settings</button></form>';
+        $body .= '</fieldset>' . AdminLayout::submitButton('Save store settings', 'save') . '</form>';
         return Response::html(AdminLayout::render('Commerce', $body), $error ? 422 : 200);
     }
     public function save(Request $request): Response
@@ -52,13 +52,13 @@ final class CommerceController
         $body = AdminLayout::pageHeader('Orders', 'Review payments, resolve exceptions and manage fulfilment.');
         $body .= '<form method="get" class="bp-filter-form bp-form"><label>Order reference <input type="search" name="q" maxlength="100" value="' . self::e($q) . '"></label><label>Payment status <select name="status"><option value="">All statuses</option>';
         foreach (['pending','paid','expired','partially_refunded','refunded'] as $option) $body .= '<option value="' . $option . '"' . ($status === $option ? ' selected' : '') . '>' . self::e(ucfirst(str_replace('_',' ', $option))) . '</option>';
-        $body .= '</select></label><button type="submit">Filter</button></form><p>' . count($orders) . ' matching orders · Page ' . $page . ' of ' . $pages . '</p>';
+        $body .= '</select></label>' . AdminLayout::submitButton('Filter', 'filter') . '</form><p>' . count($orders) . ' matching orders · Page ' . $page . ' of ' . $pages . '</p>';
         if ($orders === []) $body .= '<p>No matching orders.</p>';
         else {
             $body .= '<div class="bp-table-wrap"><table class="bp-table"><caption class="uif-sr-only">Store orders</caption><thead><tr><th scope="col">Order</th><th scope="col">Created</th><th scope="col">Total</th><th scope="col">Payment</th><th scope="col">Fulfilment</th></tr></thead><tbody>';
             foreach (array_slice($orders, ($page - 1) * 25, 25) as $o) $body .= '<tr><th scope="row"><a href="/admin/orders/' . $o['id'] . '">' . self::e($o['id']) . '</a></th><td>' . self::e(gmdate('Y-m-d H:i', $o['created_at'])) . ' UTC</td><td>' . self::e($o['currency'] . ' ' . Money::format($o['total_minor'], $o['currency'])) . '</td><td>' . self::e(str_replace('_',' ', $o['payment_status'])) . '</td><td>' . self::e(str_replace('_',' ', $o['fulfilment_status'])) . '</td></tr>';
             $body .= '</tbody></table></div><nav aria-label="Order pagination">';
-            foreach (['Previous'=>$page - 1,'Next'=>$page + 1] as $label => $p) if ($p >= 1 && $p <= $pages) $body .= AdminLayout::buttonLink($label, '/admin/orders?' . http_build_query(['q'=>$q,'status'=>$status,'page'=>$p]), 'back', true);
+            foreach (['Previous'=>$page - 1,'Next'=>$page + 1] as $label => $p) if ($p >= 1 && $p <= $pages) $body .= AdminLayout::buttonLink($label, '/admin/orders?' . http_build_query(['q'=>$q,'status'=>$status,'page'=>$p]), $label === 'Next' ? 'next' : 'back', true);
             $body .= '</nav>';
         }
         return Response::html(AdminLayout::render('Orders', $body));
@@ -77,7 +77,7 @@ final class CommerceController
         foreach (['reconcile'=>'Reconcile with Stripe','fulfil'=>'Mark fulfilled'] as $action => $label) {
             if ($action === 'reconcile' && $order['stripe_session'] === '') continue;
             if ($action === 'fulfil' && ($order['payment_status'] !== 'paid' || $order['allocation'] !== 'sold' || $order['fulfilment_status'] !== 'unfulfilled')) continue;
-            $body .= '<form method="post" action="/admin/orders/' . $id . '/' . $action . '" class="bp-inline-form">' . $this->csrf->field() . '<input type="hidden" name="expected_revision" value="' . self::e(ContentRevision::for($order)) . '"><button type="submit">' . $label . '</button></form>';
+            $body .= '<form method="post" action="/admin/orders/' . $id . '/' . $action . '" class="bp-inline-form">' . $this->csrf->field() . '<input type="hidden" name="expected_revision" value="' . self::e(ContentRevision::for($order)) . '">' . AdminLayout::submitButton($label, $action === 'reconcile' ? 'refresh' : 'check') . '</form>';
         }
         $body .= '<p>Initiate refunds in the Stripe Dashboard, then reconcile here. Refunds do not automatically restock products.</p>';
         return Response::html(AdminLayout::render('Order', $body));

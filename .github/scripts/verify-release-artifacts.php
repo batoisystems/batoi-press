@@ -69,6 +69,7 @@ if (!is_array($packageFiles) || $packageFiles === []) {
     fail('Release package root release.json does not list installable files.');
 }
 
+$installTargets = [];
 foreach ($packageFiles as $file) {
     if (!is_array($file)) {
         fail('Release package root release.json contains an invalid file entry.');
@@ -87,6 +88,13 @@ foreach ($packageFiles as $file) {
     }
     if ($checksum === '' || !hash_equals($checksum, hash('sha256', readZipEntry($zipPath, $path)))) {
         fail("Release package manifest checksum does not match: {$path}");
+    }
+    $installTargets[$file['target'] ?? $path] = $path;
+}
+
+foreach (requiredEntries() as $entry) {
+    if ($entry !== 'release.json' && ($installTargets[$entry] ?? null) !== $entry) {
+        fail("Required release file missing from the upgrade manifest: {$entry}");
     }
 }
 
@@ -179,6 +187,10 @@ function requiredEntries(): array
         'public_html/index.php',
         'public_html/admin.php',
         'public_html/assets/css/collections.css',
+        'public_html/assets/css/style.css',
+        'public_html/assets/js/app.js',
+        'public_html/assets/js/admin-lists.js',
+        'public_html/assets/js/admin-navigation.js',
         'public_html/assets/uif/uif.css',
         'public_html/assets/uif/uif.iife.js',
         'public_html/assets/uif/uif.life.js',
@@ -191,6 +203,8 @@ function requiredEntries(): array
         'public_html/assets/img/batoi-press/press-color-tile-512.png',
         'public_html/assets/img/batoi-press/press-mono.svg',
         'radpress/autoload.php',
+        'radpress/admin/AdminLayout.php',
+        'radpress/admin/AdminList.php',
         'radpress/admin/CollectionController.php',
         'radpress/config/update.json',
         'radpress/updates/deploy-theme.php',

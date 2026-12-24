@@ -69,6 +69,9 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- [4.19.0](releases/v4.19.0.md) adds the admin finder, responsive navigation, incremental list loading and widget controls for post sidebars.
+- [4.18.0](releases/v4.18.0.md) adds optional demo imports and theme customization.
+
 - `4.15.2` lets a site owner import signed Exchange download settings in Admin. See the [4.15.2 release notes](releases/v4.15.2.md).
 - `4.15.1` releases the owner session before theme delivery waits for site access. See the [4.15.1 release notes](releases/v4.15.1.md).
 - `4.15.0` adds secure homepage defaults, starter content installation and checks for signed theme delivery. See the [4.15.0 release notes](releases/v4.15.0.md).

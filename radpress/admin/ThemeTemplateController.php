@@ -8,6 +8,7 @@ use Batoi\Press\Application\ThemeDeployment;
 use Batoi\Press\Application\ThemeStarter;
 use Batoi\Press\Content\PageRepository;
 use Batoi\Press\Content\PostRepository;
+use Batoi\Press\Content\WidgetRepository;
 use Batoi\Press\Core\AuditLog;
 use Batoi\Press\Core\BrandAssetManager;
 use Batoi\Press\Core\Config;
@@ -84,28 +85,23 @@ final class ThemeTemplateController
         $active = $this->activeTheme();
         $canDeploy = ($this->user['role'] ?? '') === 'owner';
         $notice = $this->csrf->session()->pull('theme_deployment_notice');
-        $actions = AdminLayout::buttonLink('View site', '/', 'site', true);
-        if (isset($notice['starter'])) $actions = AdminLayout::buttonLink('Manage collections', '/admin/collections', 'database', true) . $actions;
-        if (isset(DeliveryPackage::EXCHANGE_THEMES[$active])) {
-            $actions = AdminLayout::buttonLink('Customize', '/admin/themes/customize?theme=' . rawurlencode($active), 'edit', true) . $actions;
-        } elseif (!$this->managedTheme($active)) {
-            $actions = AdminLayout::buttonLink('Edit active theme', '/admin/theme-templates', 'code', true) . $actions;
-        } else {
-            $actions = AdminLayout::buttonLink('Template drafts', '/admin/theme-templates', 'code', true) . $actions;
-        }
-        if (($this->user['role'] ?? '') === 'owner') $actions = AdminLayout::buttonLink('Create UIF theme', '/admin/themes/uif-kit', 'plus') . $actions;
-        $body = AdminLayout::pageHeader('Themes', 'Manage installed themes, inspect uploaded packages, and activate only reviewed Press themes.', $actions);
+        $actions = AdminLayout::buttonLink('Customize active theme', '/admin/themes/customize?theme=' . rawurlencode($active), 'paintbrush');
+        $actions .= AdminLayout::buttonLink('Upload theme', '#theme-upload', 'upload', true);
+        if ($canDeploy) $actions .= AdminLayout::buttonLink('Create UIF theme', '/admin/themes/uif-kit', 'plus', true);
+        if (isset($notice['starter'])) $actions .= AdminLayout::buttonLink('Manage collections', '/admin/collections', 'database', true);
+        $body = AdminLayout::pageHeader('Themes', 'Preview a design, customize its layout or switch themes.', $actions);
         if (is_array($notice)) {
             $body .= '<div class="bp-notice" role="status">' . $this->e($notice['message']);
             if (isset($notice['staged'])) {
-                $body .= ' ' . AdminLayout::buttonLink('Preview staged theme', '/admin/themes/preview/' . rawurlencode($notice['staged']) . '?layout=home', 'site', true);
+                $body .= ' ' . AdminLayout::buttonLink('Preview staged theme', '/admin/themes/preview/' . rawurlencode($notice['staged']) . '?layout=home', 'eye', true);
             }
             $body .= '</div>';
         }
 
-        if ($canDeploy) $body .= (new DeliveryController($this->config,$this->csrf,$this->user))->panel();
-        $cards = '<div class="bp-admin-action-grid">';
-        foreach ($this->themesList() as $theme) {
+        $cards = '<div class="bp-admin-action-grid bp-theme-grid">';
+        $themes = $this->themesList();
+        usort($themes, static fn(array $a, array $b): int => ($b['slug'] === $active) <=> ($a['slug'] === $active));
+        foreach ($themes as $theme) {
             $slug = (string)$theme['slug'];
             $isActive = $slug === $active;
             $managed = $this->managedTheme($slug);
@@ -130,7 +126,7 @@ final class ThemeTemplateController
             }
             $cards .= '<div class="bp-uif-toolbar">';
             if ($theme['valid']) {
-                $cards .= AdminLayout::buttonLink('Customize', '/admin/themes/customize?theme=' . rawurlencode($slug), 'edit', true);
+                $cards .= AdminLayout::buttonLink('Customize', '/admin/themes/customize?theme=' . rawurlencode($slug), 'paintbrush', true);
             }
             if ($managed && !is_file($this->config->paths()->themePath($slug.'/'.ThemeInstaller::RECEIPT))) {
                 if ($theme['valid'] && $this->canReactivate($slug)) {
@@ -142,7 +138,7 @@ final class ThemeTemplateController
                 continue;
             }
             if ($managed) {
-                $cards .= '<span>Signed deployment · ' . $this->e($slug) . '</span>' . AdminLayout::buttonLink('Template drafts', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true) . AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true);
+                $cards .= '<span>Signed deployment · ' . $this->e($slug) . '</span>' . AdminLayout::buttonLink('Template drafts', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true) . AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'eye', true);
                 if ($canDeploy) {
                     $cards .= $this->signedThemeAction($slug, $active, $isActive);
                 }
@@ -150,8 +146,8 @@ final class ThemeTemplateController
                 continue;
             }
             $cards .= AdminLayout::buttonLink('Edit', '/admin/theme-templates?theme=' . rawurlencode($slug), 'code', true);
-            $cards .= AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'site', true);
-            $cards .= '<form method="post" action="/admin/themes/duplicate" class="bp-inline-form bp-theme-copy-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '"><input type="text" name="name" aria-label="Duplicated theme name" placeholder="Copy name" required>' . AdminLayout::submitButton('Duplicate', 'copy') . '</form>';
+            $cards .= AdminLayout::buttonLink('Preview', '/admin/themes/preview/' . rawurlencode($slug) . '?layout=home', 'eye', true);
+            $cards .= '<details class="bp-theme-duplicate"><summary>Duplicate theme</summary><form method="post" action="/admin/themes/duplicate" class="bp-inline-form bp-theme-copy-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '"><input type="text" name="name" aria-label="Duplicated theme name" placeholder="Copy name" required>' . AdminLayout::submitButton('Duplicate', 'copy') . '</form></details>';
             if (!$isActive && (bool)$theme['valid']) {
                 $cards .= $this->activateForm($slug, $theme['starter']);
             }
@@ -164,8 +160,10 @@ final class ThemeTemplateController
         $upload .= '<label>Theme ZIP <input type="file" name="theme_zip" accept=".zip" required><span class="bp-field-help">Press inspects the archive first. Compatible packages require <code>theme.json</code> and all required layouts; incompatible source is not installed or executed.</span></label>';
         $upload .= AdminLayout::submitButton('Inspect and Upload', 'upload') . '</form>';
 
-        $body .= AdminLayout::section('Theme operations', $this->themeOperations(), 'Every upload is inspected without executing its source. Compatible themes install inactive; other packages receive a conversion report.');
-        $body .= AdminLayout::section('Installed themes', $cards, 'Active theme: ' . $active);
+        $body .= AdminLayout::section('Installed themes', $cards, 'The active theme appears first. Preview an installed theme before activation.');
+        if ($canDeploy) $body .= (new DeliveryController($this->config,$this->csrf,$this->user))->panel();
+        $body .= '<details class="bp-admin-section bp-list-guidance"><summary>Theme operations and package checks</summary>' . $this->themeOperations() . '</details>';
+        $body .= '<div id="theme-upload" tabindex="-1">';
         if ($canDeploy) {
             $form = '<form method="post" action="/admin/themes/deployments/stage" enctype="multipart/form-data" class="bp-form bp-compact-form">' . $this->csrf->field();
             $form .= '<label for="signed-theme-zip">Signed theme ZIP <input id="signed-theme-zip" type="file" name="theme_zip" accept=".zip,application/zip" required><span class="bp-field-help">Maximum 10 MiB.</span></label>';
@@ -174,6 +172,7 @@ final class ThemeTemplateController
             $body .= AdminLayout::section('Signed theme deployment', $form, 'Upload the package and signature from your trusted signer. Press verifies both files and stages the theme for preview.');
         }
         $body .= AdminLayout::section('Inspect or upload theme', $upload, 'Upload a theme or starter ZIP here. If it includes sample content, the site owner can review and publish it after upload. Use Batoi Platform Build for packages that need conversion.');
+        $body .= '</div>';
 
         return Response::html($this->layout('Themes', $body));
     }
@@ -274,7 +273,9 @@ final class ThemeTemplateController
     {
         $demo = $delivered ? '<label class="bp-check-option"><input type="checkbox" name="import_demo" value="yes">'
             . '<span>Import demo content and complete design<small>Review changes before activation</small></span></label>' : '';
-        return '<form method="post" action="/admin/themes/activate" class="bp-inline-form">' . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '">' . $demo . AdminLayout::submitButton($starter ? 'Activate theme only' : 'Activate', 'check') . '</form>';
+        return '<form method="post" action="/admin/themes/activate" class="bp-inline-form" data-confirm="Switch the public site to ' . $this->e($this->themeName($slug)) . '?">'
+            . $this->csrf->field() . '<input type="hidden" name="theme" value="' . $this->e($slug) . '">' . $demo
+            . AdminLayout::submitButton($starter ? 'Activate theme only' : 'Activate', 'check') . '</form>';
     }
 
     public function activate(Request $request): Response
@@ -510,7 +511,7 @@ final class ThemeTemplateController
             if ($template === 'page' || !isset($templates[$template])) continue;
             $links .= AdminLayout::buttonLink($page['title'], '/admin/pages/edit/' . rawurlencode($page['slug']), 'edit', true);
         }
-        $body .= AdminLayout::section('Pages and sections', '<div class="bp-uif-toolbar">' . $links . AdminLayout::buttonLink('All pages', '/admin/pages', 'site', true) . '</div>',
+        $body .= AdminLayout::section('Pages and sections', '<div class="bp-uif-toolbar">' . $links . AdminLayout::buttonLink('All pages', '/admin/pages', 'web-page', true) . '</div>',
             'Open a page to edit its template, sections and additional blocks.');
         $body .= $demoPanel;
         return Response::html($this->layout('Customize', $body));
@@ -543,31 +544,44 @@ final class ThemeTemplateController
         $pages = new PageRepository($this->config->paths(), $files, $html);
         $posts = new PostRepository($this->config->paths(), $files, $html);
         $previewTargets = ['home', 'page', 'landing', 'shop', 'product', 'cart', 'checkout', 'account', 'contact', 'post', 'blog', 'archive', '404'];
+        $postLayouts = ['post' => 'As saved', 'sidebar-left' => 'Left sidebar', 'sidebar-right' => 'Right sidebar'];
+        $postLayout = $theme === 'default' && isset($postLayouts[$layout]) ? $layout : null;
+        if ($postLayout !== null) $layout = 'post';
         $layout = in_array($layout, $previewTargets, true) ? $layout : 'home';
-        $page = $layout === 'home' ? $pages->findBySlug(\Batoi\Press\Core\Router::homepageSlug($site)) : ($pages->allPublished()[0] ?? null);
+        $page = $layout === 'home' ? $pages->findBySlug(\Batoi\Press\Core\Router::homepageSlug($site)) : null;
         if ($layout === 'home' && $theme !== $this->activeTheme() && ThemeSections::isRealEstate($theme)) {
             $demoHome = $pages->findBySlug('real-estate-home');
             if (($demoHome['template'] ?? '') === 'estate-home') $page = $demoHome;
         }
-        $post = $posts->allPublished()[0] ?? null;
+        $published = $layout === 'post' ? $posts->allPublished(false) : [];
+        $post = $layout === 'post' ? ($posts->withPublishedBodies(array_slice($published, 0, 1))[0] ?? null) : null;
         $pageTargets = ['home', 'page', 'landing', 'shop', 'product', 'cart', 'checkout', 'account', 'contact'];
         if (in_array($layout, $pageTargets, true) && ($layout !== 'home' || !is_array($page))) {
             $page = $this->previewPage($layout);
         }
         if ($layout === 'post' && !is_array($post)) {
-            $post = ['title' => 'Preview Post', 'body' => '<h1>Preview Post</h1><p>Theme post layout preview.</p>', 'published_at' => date(DATE_ATOM)];
+            $post = ['title' => 'Preview Post', 'body' => '<p>Theme post layout preview.</p>', 'published_at' => date(DATE_ATOM)];
         }
 
         $previewLinks = '';
         foreach ($previewTargets as $target) {
             $label = $target === '404' ? '404' : ucwords(str_replace('-', ' ', $target));
-            $previewLinks .= '<a' . ($layout === $target ? ' class="is-current"' : '') . ' href="' . $this->e(\bp_url('/admin/themes/preview/' . rawurlencode($theme)) . '?layout=' . $target) . '">' . $this->e($label) . '</a>';
+            $previewLinks .= '<a' . ($layout === $target ? ' class="is-current" aria-current="page"' : '') . ' href="' . $this->e(\bp_url('/admin/themes/preview/' . rawurlencode($theme)) . '?layout=' . $target) . '">' . $this->e($label) . '</a>';
         }
         $previewBanner = '<div class="bp-preview-banner"><div class="bp-preview-banner-inner"><span class="bp-preview-badge">Preview</span><strong>' . $this->e($this->themeName($theme)) . '</strong><nav aria-label="Preview layout">' . $previewLinks . '</nav><a href="' . $this->e(\bp_url('/admin/themes')) . '">Back to Themes</a></div></div>';
 
         $renderLayout = $layout;
         $data = ['title' => ucfirst($layout)];
         if (in_array($layout, $pageTargets, true) && is_array($page)) {
+            // Some themes supply the entire homepage in their own layout, with only an empty HTML block stored.
+            $hasBlocks = array_filter((array)($page['blocks'] ?? []), static fn($block): bool =>
+                is_array($block) && (($block['type'] ?? '') !== 'html' || trim((string)($block['body'] ?? '')) !== '' || !empty($block['title'])));
+            if ($layout === 'home' && $theme === 'default' && $theme !== $this->activeTheme()
+                && !$hasBlocks && trim((string)($page['body'] ?? '')) === '' && empty($page['show_latest_posts'])) {
+                $page = $this->previewPage('home');
+                $page['show_latest_posts'] = true;
+                $previewBanner .= '<p class="bp-preview-note" role="status">Sample homepage. The current homepage has no content for this theme. Activation will not add this sample.</p>';
+            }
             if (!empty($page['blocks']) && is_array($page['blocks'])) {
                 $products = new \Batoi\Press\Content\ProductRepository($this->config->paths(), $files, $html);
                 $page['body'] = (new \Batoi\Press\Core\PageBlockRenderer($this->config->paths(), $posts, $products, $site))->render($page['blocks']);
@@ -575,8 +589,32 @@ final class ThemeTemplateController
             $renderer = new Theme($this->config->paths(), $site);
             $renderLayout = $renderer->pageLayout((string)($page['template'] ?? 'page'));
             $data = ['page' => $page, 'title' => (string)($page['title'] ?? ucfirst($layout))];
+            if (!empty($page['show_latest_posts'])) {
+                $published = $posts->allPublished(false);
+                $limit = max(1, min(12, (int)($page['latest_posts_limit'] ?? 3)));
+                $data['postUrls'] = $posts->publicPaths($published);
+                $data['latestPosts'] = $posts->withPublishedBodies(array_slice($published, 0, $limit));
+            }
         } elseif ($layout === 'post' && is_array($post)) {
+            if ($postLayout !== null) {
+                $previewBanner .= '<nav class="bp-preview-note" aria-label="Post layout">Post layout';
+                foreach ($postLayouts as $target => $label) {
+                    $previewBanner .= '<a href="' . $this->e(\bp_url('/admin/themes/preview/default') . '?layout=' . $target) . '"'
+                        . ($target === $postLayout ? ' aria-current="page"' : '') . '>' . $label . '</a>';
+                }
+                $previewBanner .= '</nav>';
+                if ($postLayout !== 'post') $post['layout'] = $postLayout;
+            }
+            if (!empty($post['blocks']) && is_array($post['blocks'])) {
+                $products = new \Batoi\Press\Content\ProductRepository($this->config->paths(), $files, $html);
+                $post['body'] = (new \Batoi\Press\Core\PageBlockRenderer($this->config->paths(), $posts, $products, $site))->render($post['blocks']);
+            }
             $data = ['post' => $post, 'title' => (string)($post['title'] ?? 'Post')];
+            if ($theme === 'default') {
+                $data['widgets'] = (new WidgetRepository($this->config->paths()))->load()['widgets'];
+                $data['recentPosts'] = $published;
+                $data['postUrls'] = $posts->publicPaths($published);
+            }
         } elseif ($layout === 'blog') {
             $data = ['posts' => $posts->allPublished(), 'title' => 'Blog'];
         } elseif ($layout === 'archive') {
@@ -635,7 +673,7 @@ final class ThemeTemplateController
                     $body .= AdminLayout::buttonLink(self::EDITABLE_FILES[$key]['label'], '/admin/theme-templates/edit/' . rawurlencode($theme) . '/' . $key, 'code', true) . ' ';
                 }
             }
-            $body .= AdminLayout::buttonLink('Preview theme', '/admin/themes/preview/' . rawurlencode($theme) . '?layout=home', 'site', true);
+            $body .= AdminLayout::buttonLink('Preview theme', '/admin/themes/preview/' . rawurlencode($theme) . '?layout=home', 'eye', true);
             return Response::html($this->layout('Theme Templates', $body));
         }
         $body = AdminLayout::pageHeader(
@@ -731,7 +769,7 @@ JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>
         }
         $source = $draft['source'];
         unset($draft['source']);
-        $preview = AdminLayout::buttonLink('Preview signed version', '/admin/themes/preview/' . rawurlencode($theme) . '?layout=' . ($key === 'blog' ? 'blog' : 'home'), 'site', true);
+        $preview = AdminLayout::buttonLink('Preview signed version', '/admin/themes/preview/' . rawurlencode($theme) . '?layout=' . ($key === 'blog' ? 'blog' : 'home'), 'eye', true);
         $body = AdminLayout::pageHeader($label, self::EDITABLE_FILES[$key]['description'], $back . $preview);
         $body .= '<div class="bp-form bp-template-editor" data-bp-template-draft="' . $this->e(json_encode($draft, JSON_THROW_ON_ERROR)) . '">';
         $body .= '<p class="bp-field-help">Save Template downloads a draft for this signed version. A deployment operator prepares and signs the new package before preview and activation.</p>';
@@ -944,14 +982,18 @@ JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>
     private function previewCss(): string
     {
         return '.bp-preview-banner{background:#0f172a;border-bottom:3px solid #00b696;color:#fff;position:sticky;top:0;z-index:9999;box-shadow:0 8px 24px rgba(15,23,42,.18)}'
-            . '.bp-preview-banner-inner{align-items:center;display:flex;gap:12px;justify-content:center;margin:0 auto;max-width:1120px;min-height:46px;padding:8px 20px}'
-            . '.bp-preview-banner strong{font-size:.95rem;font-weight:600}'
+            . '.bp-preview-banner-inner{align-items:center;display:flex;gap:12px;justify-content:center;margin:0 auto;max-width:1320px;min-height:46px;padding:8px 20px}'
+            . '.bp-preview-banner strong{font-size:.95rem;font-weight:600;overflow-wrap:anywhere}'
+            . '.bp-preview-banner-inner>.bp-preview-badge,.bp-preview-banner-inner>a{flex:none;white-space:nowrap}'
+            . '.bp-preview-note{margin:0;padding:.55rem 1rem;background:#e6f4ff;color:#07497c;text-align:center;font-size:.9rem}'
+            . 'nav.bp-preview-note{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.4rem 1rem}.bp-preview-note a{color:inherit;text-decoration:underline;padding:.25rem 0}.bp-preview-note a[aria-current]{font-weight:700;text-decoration:none}'
             . '.bp-preview-banner span{color:#cbd5e1;font-size:.86rem}'
             . '.bp-preview-banner .bp-preview-badge{background:rgba(0,182,150,.16);border:1px solid rgba(0,182,150,.42);border-radius:999px;color:#99f6e4;font-size:.72rem;font-weight:600;letter-spacing:0;padding:4px 8px;text-transform:uppercase}'
             . '.bp-preview-banner a{background:#fff;border:1px solid rgba(255,255,255,.78);border-radius:3px;color:#0f172a;font-size:.84rem;font-weight:600;margin-left:auto;padding:7px 10px;text-decoration:none}'
             . '.bp-preview-banner nav{align-items:center;display:flex;flex-wrap:wrap;gap:4px}.bp-preview-banner nav a{background:transparent;border-color:transparent;color:#cbd5e1;margin:0;padding:5px 7px}.bp-preview-banner nav a.is-current{background:rgba(255,255,255,.14);color:#fff}'
             . '.bp-preview-banner a:hover{background:#e6f4ff;color:#07497c}'
-            . '@media(max-width:720px){.bp-preview-banner-inner{align-items:flex-start;flex-direction:column;gap:6px}.bp-preview-banner a{margin-left:0}}';
+            . '@media(max-width:960px){.bp-preview-banner-inner{display:grid;grid-template-columns:auto 1fr auto;gap:6px;padding:8px}.bp-preview-banner nav{grid-column:1/-1;grid-row:2;min-width:0;overflow-x:auto;flex-wrap:nowrap}.bp-preview-banner nav a{flex:none}.bp-preview-banner-inner>a{padding:5px}}'
+            . '@media(max-height:480px){.bp-preview-banner{position:static}}';
     }
 
     private function codeEditor(string $source, string $type): string
@@ -1236,9 +1278,7 @@ JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>
 
     private function authorize(): ?Response
     {
-        $role = (string)($this->user['role'] ?? 'admin');
-        $username = (string)($this->user['username'] ?? '');
-        if (in_array($role, ['owner', 'admin'], true) || $username === 'admin') {
+        if (in_array($this->user['role'] ?? '', ['owner', 'admin'], true)) {
             return null;
         }
 

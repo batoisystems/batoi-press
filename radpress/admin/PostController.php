@@ -34,30 +34,41 @@ final class PostController
     ) {
     }
 
-    public function index(): Response
+    public function index(?Request $request = null): Response
     {
-        $posts = AdminAccess::filterManageablePosts($this->user, $this->posts->all());
-        $filters = [
-            'q' => trim((string)($_GET['q'] ?? '')),
-            'status' => trim((string)($_GET['status'] ?? '')),
-        ];
-        $filteredPosts = $this->filterPosts($posts, $filters);
-        if ($filters['status'] === '') $filteredPosts = array_values(array_filter($filteredPosts, static fn(array $row): bool => ($row['status'] ?? '') !== 'trashed'));
+        $request ??= new Request('GET', '/admin/posts', $_GET, [], $_SERVER);
+        $filters = ['q' => $request->input('q'), 'status' => $request->input('status')];
+        $metadata = $this->posts->metadata();
+        $catalog = array_column($metadata, null, 'slug');
+        $posts = AdminAccess::filterManageablePosts($this->user, $metadata);
+        $matches = $this->filterPosts($posts, $filters['q']);
+        $filteredPosts = AdminList::byStatus($matches, $filters['status']);
+        $list = new AdminList($request, 'posts', $filters, array_column($filteredPosts, 'slug'));
+        $rows = '';
+        foreach ($list->items($filteredPosts) as $meta) {
+            $post = $this->posts->findBySlug((string)$meta['slug']);
+            if ($post === null || !AdminAccess::canManagePost($this->user, $post) || !AdminList::unchanged($meta, $post)) return $list->changed();
+            $url = $this->posts->pathFromCatalog($post, $catalog);
+            $title = $this->e((string)($post['title'] ?? 'Untitled'));
+            $publishedAt = (string)($post['publish_at'] ?? $post['published_at'] ?? $post['updated_at'] ?? '');
+            $rows .= '<tr><td><strong>' . $title . '</strong><small>' . (!empty($post['parent_slug']) ? 'Child post' : 'Post') . '</small></td>'
+                . '<td>' . $this->statusBadge((string)($post['status'] ?? 'draft')) . '</td><td data-label="Category">' . $this->e((string)($post['category'] ?? 'General')) . '</td>'
+                . '<td data-label="Published">' . $this->formatDate($publishedAt) . '</td><td data-label="Route"><code>' . $this->e($url) . '</code></td>'
+                . '<td><div class="bp-table-actions">' . AdminList::actions('posts', $post, $url, $this->csrf) . '</div></td></tr>';
+        }
+        if ($fragment = $list->fragment($rows)) return $fragment;
+
         $body = AdminLayout::pageHeader(
             'Posts',
             'Plan, draft, and publish dated articles for the site.',
-            AdminLayout::buttonLink('Create Post', '/admin/posts/new', 'plus')
-            . (AdminAccess::canAccess($this->user, '/admin/posts/archive-layouts') ? AdminLayout::buttonLink('Archive layouts', '/admin/posts/archive-layouts', 'settings', true) : '')
+            AdminLayout::buttonLink('Create Post', '/admin/posts/new', 'edit')
+            . (AdminAccess::canAccess($this->user, '/admin/posts/archive-layouts') ? AdminLayout::buttonLink('Archive layouts', '/admin/posts/archive-layouts', 'archive', true) : '')
         );
-        $body .= $this->toolbar($posts, $filters);
-        $body .= AdminLayout::section(
-            'Post standards',
-            $this->postStandards(),
-            'Use posts for dated updates, articles, announcements, and editorial content.'
-        );
+        $body .= $this->toolbar($matches, $filters);
+        $body .= '<details class="bp-list-guidance"><summary>Post standards</summary>' . $this->postStandards() . '</details>';
 
         if ($posts === []) {
-            $body .= '<section class="bp-empty-state"><h2>No posts yet</h2><p>Create the first article. Posts are stored as HTML content with JSON metadata.</p>' . AdminLayout::buttonLink('Create Post', '/admin/posts/new', 'plus') . '</section>';
+            $body .= '<section class="bp-empty-state"><h2>No posts yet</h2><p>Create the first article. Posts are stored as HTML content with JSON metadata.</p>' . AdminLayout::buttonLink('Create Post', '/admin/posts/new', 'edit') . '</section>';
             return Response::html($this->layout('Posts', $body));
         }
 
@@ -66,14 +77,8 @@ final class PostController
             return Response::html($this->layout('Posts', $body));
         }
 
-        $body .= '<div class="bp-table-wrap"><table class="bp-table bp-content-table"><thead><tr><th>Title</th><th>Status</th><th>Category</th><th>Published</th><th>Slug</th><th>Actions</th></tr></thead><tbody>';
-        foreach ($filteredPosts as $post) {
-            $slug = (string)($post['slug'] ?? '');
-            $title = (string)($post['title'] ?? 'Untitled');
-            $publishedAt = (string)($post['publish_at'] ?? $post['published_at'] ?? $post['updated_at'] ?? '');
-            $body .= '<tr><td><strong>' . $this->e($title) . '</strong><small>' . (!empty($post['parent_slug']) ? 'Child post' : 'Post') . '</small></td><td>' . $this->statusBadge((string)($post['status'] ?? 'draft')) . '</td><td>' . $this->e((string)($post['category'] ?? 'General')) . '</td><td>' . $this->formatDate($publishedAt) . '</td><td><code>' . $this->e($this->posts->publicPath($post)) . '</code></td><td><div class="bp-table-actions">' . AdminLayout::buttonLink('View', $this->posts->publicPath($post), 'site') . AdminLayout::buttonLink('Edit', '/admin/posts/edit/' . rawurlencode($slug), 'edit') . AdminLayout::buttonLink('Add child', '/admin/posts/new?parent=' . rawurlencode($slug), 'plus') . $this->duplicateAction($post) . $this->trashAction($post) . '</div></td></tr>';
-        }
-        $body .= '</tbody></table></div>';
+        $body .= '<div class="bp-table-wrap bp-list-wrap"><table class="bp-table bp-content-table bp-posts-table"><thead><tr><th>Title</th><th>Status</th><th>Category</th><th>Published</th><th>Route</th><th>Actions</th></tr></thead><tbody id="bp-list-rows">';
+        $body .= $rows . '</tbody></table></div>' . $list->pager();
         return Response::html($this->layout('Posts', $body));
     }
 
@@ -84,25 +89,9 @@ final class PostController
         if ($post !== null && !AdminAccess::canManagePost($this->user, $post)) {
             return $this->forbiddenPost((string)($post['slug'] ?? $slug));
         }
-        if (($post['status'] ?? '') === 'trashed') return Response::html($this->layout('Trash', AdminLayout::pageHeader('Post in Trash', 'Restore this post as a draft before editing.') . $this->trashAction($post)));
+        if (($post['status'] ?? '') === 'trashed') return Response::html($this->layout('Trash', AdminLayout::pageHeader('Post in Trash', 'Restore this post as a draft before editing.') . AdminList::actions('posts', $post, '', $this->csrf)));
         try { return Response::html($this->layout($slug ? 'Edit Post' : 'Create Post', $this->form($post))); }
         catch (\Batoi\Press\Application\ContentMutationException $error) { return Response::html($this->layout('Recovery unavailable','<p class="bp-error">' . $this->e($error->getMessage()) . '</p>' . AdminLayout::buttonLink('Review recovery','/admin/editor-recovery/list?' . http_build_query(['type'=>'post','identifier'=>$slug ?? '','format'=>'html']),'edit',true)),$error->httpStatus()); }
-    }
-
-    private function trashAction(array $record): string
-    {
-        $restore = ($record['status'] ?? '') === 'trashed';
-        return '<form method="post" action="/admin/posts/trash" class="bp-inline-form">' . $this->csrf->field()
-            . '<input type="hidden" name="slug" value="' . $this->e((string)$record['slug']) . '"><input type="hidden" name="expected_revision" value="' . $this->e(ContentRevision::for($record)) . '">'
-            . '<input type="hidden" name="decision" value="' . ($restore ? 'restore' : 'trash') . '"><button type="submit" class="bp-button bp-button-secondary" title="' . ($restore ? 'Restore privately as a draft' : 'Remove from the website; content stays recoverable in Trash') . '">' . AdminLayout::icon($restore ? 'refresh' : 'delete') . '<span>' . ($restore ? 'Restore draft' : 'Move to Trash') . '</span></button></form>';
-    }
-
-    private function duplicateAction(array $record): string
-    {
-        if (($record['status'] ?? '') === 'trashed') return '';
-        return '<form method="post" action="/admin/posts/duplicate" class="bp-inline-form">' . $this->csrf->field()
-            . '<input type="hidden" name="slug" value="' . $this->e((string)$record['slug']) . '"><input type="hidden" name="expected_revision" value="' . $this->e(ContentRevision::for($record)) . '">'
-            . AdminLayout::submitButton('Duplicate', 'copy', 'class="bp-button"') . '</form>';
     }
 
     public function duplicate(Request $request): Response
@@ -189,7 +178,7 @@ final class PostController
         }
         $actions = AdminLayout::buttonLink('Back to posts', '/admin/posts', 'back', true);
         if ($isEdit) {
-            $actions = AdminLayout::buttonLink('View post', $this->posts->publicPath($source), 'site', true) . AdminLayout::buttonLink('Add child post', '/admin/posts/new?parent=' . rawurlencode($originalSlug), 'plus', true) . $actions;
+            $actions = AdminLayout::buttonLink('View post', $this->posts->publicPath($source), 'eye', true) . AdminLayout::buttonLink('Add child post', '/admin/posts/new?parent=' . rawurlencode($originalSlug), 'plus', true) . $actions;
         }
 
         $body = AdminLayout::pageHeader(
@@ -287,7 +276,9 @@ final class PostController
         foreach (['full' => 'Full width', 'sidebar-right' => 'Right sidebar', 'sidebar-left' => 'Left sidebar'] as $value => $label) {
             $html .= '<option value="' . $value . '"' . ($selected === $value ? ' selected' : '') . '>' . $label . '</option>';
         }
-        return $html . '</select><span class="bp-field-help">Sidebar layouts show configured widgets and recent posts.</span></label>';
+        $link = AdminAccess::canAccess($this->user, '/admin/widgets')
+            ? '<a href="/admin/widgets" target="_blank" rel="noopener">Configure widgets in a new tab</a>' : '';
+        return $html . '</select><span class="bp-field-help">Choose a sidebar to show widgets on this post.</span></label>' . $link;
     }
 
     private function parentSelect(string $selected, string $currentSlug): string
@@ -306,29 +297,21 @@ final class PostController
 
     private function toolbar(array $posts, array $filters): string
     {
-        $published = count(array_filter($posts, static fn (array $post): bool => PublicationState::isPublic($post)));
-        $draft = count(array_filter($posts, static fn (array $post): bool => ($post['status'] ?? 'draft') === 'draft'));
-        $status = (string)($filters['status'] ?? '');
-        $html = '<div class="bp-admin-toolbar"><div class="bp-admin-tabs" aria-label="Post status summary"><span class="bp-admin-tab is-active">All ' . count($posts) . '</span><span class="bp-admin-tab">Published ' . $published . '</span><span class="bp-admin-tab">Draft ' . $draft . '</span></div></div>';
+        $status = $filters['status'];
+        $html = AdminList::statusLinks('posts', $posts, $filters);
         $html .= '<form method="get" action="/admin/posts" class="bp-filter-form bp-filter-form-compact"><div class="bp-filter-field bp-filter-field-search"><label for="bp-post-filter-q">Search</label><input id="bp-post-filter-q" type="search" name="q" value="' . $this->e((string)($filters['q'] ?? '')) . '" placeholder="Title, slug, category, or tag"></div>';
         $html .= '<div class="bp-filter-field"><label for="bp-post-filter-status">Status</label><select id="bp-post-filter-status" name="status"><option value="">All statuses</option>';
         foreach (PublicationState::STATUSES as $value) {
             $label = PublicationState::label($value);
             $html .= '<option value="' . $this->e($value) . '"' . ($status === $value ? ' selected' : '') . '>' . $this->e($label) . '</option>';
         }
-        return $html . '</select></div><div class="bp-filter-actions">' . AdminLayout::submitButton('Apply Filters', 'check') . AdminLayout::buttonLink('Reset', '/admin/posts', 'back', true) . '</div></form>';
+        return $html . '</select></div><div class="bp-filter-actions">' . AdminLayout::submitButton('Apply Filters', 'filter') . AdminLayout::buttonLink('Reset', '/admin/posts', 'back', true) . '</div></form>';
     }
 
-    private function filterPosts(array $posts, array $filters): array
+    private function filterPosts(array $posts, string $query): array
     {
-        $q = strtolower((string)($filters['q'] ?? ''));
-        $status = (string)($filters['status'] ?? '');
-
-        return array_values(array_filter($posts, static function (array $post) use ($q, $status): bool {
-            $postStatus = (string)($post['status'] ?? 'draft');
-            if ($status !== '' && $postStatus !== $status) {
-                return false;
-            }
+        $q = strtolower($query);
+        return array_values(array_filter($posts, static function (array $post) use ($q): bool {
             if ($q === '') {
                 return true;
             }

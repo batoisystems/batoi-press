@@ -11,6 +11,8 @@ use Batoi\Press\Security\Session;
 
 require dirname(__DIR__) . '/autoload.php';
 require dirname(__DIR__) . '/helpers/url.php';
+require dirname(__DIR__) . '/helpers/esc.php';
+require dirname(__DIR__) . '/helpers/date.php';
 
 $root = sys_get_temp_dir() . '/batoi-press-navigation-' . bin2hex(random_bytes(4));
 
@@ -110,6 +112,35 @@ try {
     assertNavigation(str_contains($headerSource, 'bp_is_current_url') && str_contains($headerSource, 'is-current-ancestor'), 'default theme should render active route and ancestor classes');
     assertNavigation(str_contains($themeScript, 'aria-expanded') && str_contains($themeScript, "event.key !== 'Escape'"), 'default theme should manage disclosure state and Escape behavior');
     assertNavigation(str_contains($footerSource, "load('footer')") && str_contains($footerSource, 'bp-footer-menu-heading'), 'default theme should render the structured footer location with child groups');
+
+    // Render the actual templates against the fixture, independently of the checkout's site settings.
+    $stored['items'][] = ['id' => 'mi_import', 'type' => 'link', 'label' => 'Imported', 'url' => 'javascript:invalid'];
+    $files->writeJson($config->paths()->contentPath('menus/main.json'), $stored);
+    $themePaths = $config->paths();
+    $site = ['name' => 'Public fixture', 'locale' => 'or_IN', 'date_format' => 'Y-m-d', 'timezone' => 'UTC'];
+    $canonicalUrl = $content = '';
+    ob_start();
+    require dirname(__DIR__) . '/theme/default/layouts/base.php';
+    $markup = ob_get_clean();
+    assertNavigation(str_contains($markup, 'lang="or-IN"') && str_contains($markup, 'aria-controls="bp-submenu-mi_company"')
+        && str_contains($markup, 'id="bp-submenu-mi_company"') && str_contains($markup, 'aria-label="Team submenu"'),
+        'Versatile renders language and nested disclosures from the selected installation');
+    assertNavigation(str_contains($markup, 'Documentation') && !str_contains($markup, 'javascript:invalid'), 'Unsafe menu targets must not become links');
+
+    $post = ['layout' => 'sidebar-right', 'slug' => 'current', 'title' => 'Current'];
+    $widgets = [['type' => 'recent_posts', 'title' => 'Updates & news', 'post_date' => '1', 'target' => 'right_sidebar']];
+    $recentPosts = [$post, ['slug' => 'older', 'title' => 'Older', 'published_at' => '2026-12-01T12:00:00Z']];
+    ob_start();
+    require dirname(__DIR__) . '/theme/default/layouts/post.php';
+    $markup = ob_get_clean();
+    assertNavigation(substr_count($markup, 'Updates &amp; news') === 1 && substr_count($markup, 'Current') === 1
+        && str_contains($markup, 'bp-widget-post-date') && str_contains($markup, '>2026-12-01</time>'),
+        'Only matching widgets appear, with the current post excluded and dates formatted for this site');
+    $post['layout'] = 'sidebar-left';
+    ob_start();
+    require dirname(__DIR__) . '/theme/default/layouts/post.php';
+    $markup = ob_get_clean();
+    assertNavigation(!str_contains($markup, 'bp-post-sidebar') && str_contains($markup, 'bp-post-layout-full'), 'No empty column for unmatched widgets');
 
     echo "Navigation hierarchy checks passed\n";
 } finally {
