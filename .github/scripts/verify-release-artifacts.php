@@ -37,7 +37,14 @@ for ($index = 0; $index < $zip->numFiles; $index++) {
 }
 $zip->close();
 
-foreach (requiredEntries() as $entry) {
+$required = requiredEntries();
+if (version_compare($version, '4.20.0-dev', '>=')) {
+    array_push($required, 'radpress/admin/BackupController.php', 'radpress/api/BackupApi.php',
+        'radpress/updates/BackupArchive.php', 'radpress/updates/BackupManager.php',
+        'radpress/updates/BackupService.php', 'radpress/updates/RollbackManager.php',
+        'radpress/updates/UpdateStorage.php');
+}
+foreach ($required as $entry) {
     if (!isset($entries[$entry])) {
         fail("Release package is missing required file: {$entry}");
     }
@@ -92,7 +99,7 @@ foreach ($packageFiles as $file) {
     $installTargets[$file['target'] ?? $path] = $path;
 }
 
-foreach (requiredEntries() as $entry) {
+foreach ($required as $entry) {
     if ($entry !== 'release.json' && ($installTargets[$entry] ?? null) !== $entry) {
         fail("Required release file missing from the upgrade manifest: {$entry}");
     }

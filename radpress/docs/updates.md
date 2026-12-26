@@ -57,9 +57,11 @@ Basic update checks and downloads should remain public under `https://www.batoi.
 
 The admin update screen can fetch the configured manifest and compare the latest version with the installed version. It uses PHP cURL as the supported transport for remote manifest checks, so `allow_url_fopen` is not required when cURL is available. If cURL is unavailable and `allow_url_fopen` is enabled, Press may fall back to the PHP HTTPS stream wrapper. TLS verification remains enabled for both transports.
 
-The admin update screen separates routine checks from risky operations. Version status, manifest URL, package staging, staged packages, backup creation, and rollback backups are displayed in separate sections. Rollback restore actions are visually marked as danger-zone operations.
+Use **Admin → Updates** for version checks, package staging and installation.
+Open [Backups & Recovery](update-recovery.md) to verify or protect a copy,
+review storage, set retention or restore a local backup.
 
-Implemented safety steps:
+## Update safeguards
 
 - Create a ZIP backup of config, content, theme, and app customizations.
 - Verify a package checksum when a SHA-256 value is provided.
@@ -72,11 +74,9 @@ Implemented safety steps:
 - Enable maintenance mode while applying staged files.
 - Clear cache and run post-update health checks after replacement.
 - Automatically restore from the pre-update backup when a guarded apply or health check fails.
-- Restore files from a selected backup ZIP.
+- Create a safety copy after owner confirmation and before replacing files during recovery.
 - Verify generated release ZIP and `latest.json` outputs before public publication.
-- Carry disabled-by-default package-trust metadata for future signed package verification.
-
-Follow-up hardening should add broader update tests and decide when optional signed package metadata should become an enforced policy.
+- Verify signed release metadata and package manifests for one-click upgrades.
 
 Release packages must include `release.json`, `batoi-press-release.json`, or `manifest.json` at the package root. The manifest must list installable files:
 

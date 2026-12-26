@@ -9,7 +9,7 @@ use Batoi\Press\Core\FileStore;
 use Batoi\Press\Core\Response;
 use Batoi\Press\Security\Csrf;
 use Batoi\Press\Security\Session;
-use Batoi\Press\Update\BackupManager;
+use Batoi\Press\Update\BackupService;
 use Batoi\Press\Update\UpdateRunner;
 use Batoi\Press\Update\VersionChecker;
 use Batoi\Press\Security\UploadGuard;
@@ -79,13 +79,12 @@ final class UpdateController
         }
         $body .= '<div class="bp-update-workflow">' . AdminLayout::section('Manual update workflow', $this->updateWorkflow(), 'Use these steps when installing a release ZIP yourself.') . '</div>';
 
-        $body .= '<div class="bp-admin-grid"><section class="bp-admin-section"><header><div><h2>Create backup</h2><p>Create a minimal update backup before staging or applying a package.</p></div></header><form method="post" action="/admin/updates/backup" class="bp-inline-form">' . $this->csrf->field() . AdminLayout::submitButton('Create Backup', 'download') . '</form></section>';
+        $body .= '<div class="bp-admin-grid"><section class="bp-admin-section"><header><div><h2>Create backup</h2><p>Save a manual copy or review existing rollback points.</p></div></header><form method="post" action="/admin/updates/backup" class="bp-inline-form">' . $this->csrf->field() . AdminLayout::submitButton('Create Backup', 'file-archive') . AdminLayout::buttonLink('Backups & Recovery', '/admin/backups', 'history', true) . '</form></section>';
         $body .= '<section class="bp-admin-section"><header><div><h2>Stage package</h2><p>Upload a release ZIP and verify its archive safety before applying it.</p></div></header><form method="post" action="/admin/updates/stage" enctype="multipart/form-data" class="bp-form bp-compact-form">' . $this->csrf->field();
         $body .= '<label>Package ZIP <input type="file" name="package" accept=".zip,application/zip" required><span class="bp-field-help">Select the downloaded <code>batoi-press-{version}.zip</code>. Press accepts up to 50 MiB. This server reports <code>upload_max_filesize=' . $this->e((string)ini_get('upload_max_filesize')) . '</code> and <code>post_max_size=' . $this->e((string)ini_get('post_max_size')) . '</code>; the request also includes form overhead.</span></label>';
         $body .= '<label>SHA-256 Checksum <input type="text" name="sha256"><span class="bp-field-help">Optional, but recommended when applying a package downloaded outside the built-in release flow.</span></label>';
         $body .= AdminLayout::submitButton('Verify and Stage', 'upload') . '</form></section></div>';
         $body .= $this->stageList();
-        $body .= $this->backupList();
 
         return Response::html(AdminLayout::render('Updates', $body));
     }
@@ -140,10 +139,10 @@ final class UpdateController
             return $this->message('Updates', 'Security token expired.', true, 400);
         }
 
-        $result = (new BackupManager($this->config->paths()))->create();
-        $this->audit->record((string)($this->user['username'] ?? 'admin'), ($result['ok'] ?? false) ? 'update.backup_created' : 'update.backup_failed', (string)($result['path'] ?? $result['error'] ?? ''), (string)($_SERVER['REMOTE_ADDR'] ?? ''));
+        $result = (new BackupService($this->config->paths()))->create();
+        $this->audit->record((string)($this->user['username'] ?? 'admin'), ($result['ok'] ?? false) ? 'update.backup_created' : 'update.backup_failed', (string)($result['id'] ?? 'backup'), (string)($_SERVER['REMOTE_ADDR'] ?? ''), $result['ok'] ? 'success' : 'failed');
 
-        return $this->message('Backup', ($result['ok'] ?? false) ? 'Backup created: ' . (string)$result['path'] : (string)($result['error'] ?? 'Backup failed.'), !($result['ok'] ?? false), ($result['ok'] ?? false) ? 200 : 500);
+        return $this->message('Backup', ($result['ok'] ?? false) ? 'Backup created. Open Backups & Recovery to review it.' : (string)($result['error'] ?? 'Backup failed.'), !($result['ok'] ?? false), ($result['ok'] ?? false) ? 200 : 500);
     }
 
     public function stage(string $token, array $files, string $sha256, int $contentLength = 0): Response
@@ -205,24 +204,15 @@ final class UpdateController
             return $this->message('Stage Update', 'Press received the ZIP but could not move it into update staging. Check write access and free disk space in the Press data directory.', true, 500);
         }
 
-        $result = (new UpdateRunner($this->config->paths()))->stage($target, trim($sha256));
+        try {
+            $result = (new UpdateRunner($this->config->paths()))->stage($target, trim($sha256));
+        } finally {
+            // Only this upload. The verified, extracted stage is independent of the ZIP.
+            if (is_file($target) && !is_link($target)) @unlink($target);
+        }
         $this->audit->record((string)($this->user['username'] ?? 'admin'), ($result['ok'] ?? false) ? 'update.staged' : 'update.failed', (string)($result['stage_dir'] ?? $result['error'] ?? ''), (string)($_SERVER['REMOTE_ADDR'] ?? ''));
 
         return $this->message('Stage Update', ($result['ok'] ?? false) ? 'Package verified and staged: ' . (string)$result['stage_dir'] : (string)($result['error'] ?? 'Staging failed.'), !($result['ok'] ?? false), ($result['ok'] ?? false) ? 200 : 400);
-    }
-
-    public function rollback(string $token, string $backup): Response
-    {
-        if (!$this->csrf->validate($token)) {
-            return $this->message('Rollback', 'Security token expired.', true, 400);
-        }
-
-        $backup = basename($backup);
-        $path = $this->config->paths()->dataPath('backups/' . $backup);
-        $result = (new UpdateRunner($this->config->paths()))->rollback($path);
-        $this->audit->record((string)($this->user['username'] ?? 'admin'), ($result['ok'] ?? false) ? 'update.rollback' : 'update.rollback_failed', $backup, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
-
-        return $this->message('Rollback', ($result['ok'] ?? false) ? 'Rollback restored from backup.' : (string)($result['error'] ?? 'Rollback failed.'), !($result['ok'] ?? false), ($result['ok'] ?? false) ? 200 : 500);
     }
 
     public function apply(string $token, string $stage): Response
@@ -353,23 +343,6 @@ final class UpdateController
         return preg_match('/^update-stage-\d{8}-\d{6}(?:-[a-f0-9]{6})?$/', $stage) === 1;
     }
 
-    private function backupList(): string
-    {
-        $files = glob($this->config->paths()->dataPath('backups/*.zip')) ?: [];
-        if ($files === []) {
-            return AdminLayout::section('Rollback backups', '<p class="bp-muted">No backups created yet.</p>', 'Rollback restore points created before update operations.');
-        }
-
-        rsort($files);
-        $html = '<div class="bp-table-wrap"><table class="bp-table bp-content-table"><thead><tr><th>File</th><th>Size</th><th>Modified</th><th>Restore</th></tr></thead><tbody>';
-        foreach ($files as $file) {
-            $name = basename($file);
-            $html .= '<tr><td><code>' . $this->e($name) . '</code></td><td>' . $this->e($this->size($file)) . '</td><td>' . $this->e($this->modified($file)) . '</td><td><form method="post" action="/admin/updates/rollback" class="bp-inline-form bp-danger-action">' . $this->csrf->field() . '<input type="hidden" name="backup" value="' . $this->e($name) . '">' . AdminLayout::submitButton('Restore Backup', 'refresh') . '</form></td></tr>';
-        }
-
-        return '<section class="bp-admin-section bp-danger-zone"><header><div><h2>Rollback backups</h2><p>Restore only when an update has failed and you understand this replaces live files.</p></div></header>' . $html . '</tbody></table></div></section>';
-    }
-
     private function updateWorkflow(): string
     {
         return '<div class="bp-workflow-grid">'
@@ -406,18 +379,6 @@ final class UpdateController
         $class = $error ? 'bp-error' : 'bp-notice';
         $body = '<p class="' . $class . '">' . $this->e($message) . '</p><p>' . AdminLayout::buttonLink('Back to updates', '/admin/updates', 'back', true) . '</p>';
         return Response::html(AdminLayout::render($title, $body), $status);
-    }
-
-    private function size(string $file): string
-    {
-        $bytes = is_file($file) ? (int)filesize($file) : 0;
-        if ($bytes >= 1048576) {
-            return number_format($bytes / 1048576, 1) . ' MB';
-        }
-        if ($bytes >= 1024) {
-            return number_format($bytes / 1024, 1) . ' KB';
-        }
-        return $bytes . ' B';
     }
 
     private function modified(string $path): string

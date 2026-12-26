@@ -6,12 +6,16 @@
 !/specs/public-performance-upgrade.md
 !/specs/theme-management-implementation-plan.md
 !/specs/admin-console-page-standardization-review.md
+!/specs/backup-management-recovery-4.20.0.md
 /tools/
 !/.github/
 !/.github/workflows/
 !/.github/workflows/publish-release.yml
 !/.github/workflows/regression.yml
 radpress/data/backups/*.zip
+radpress/data/backups/management.json
+radpress/data/backups/management.json.tmp-*
+radpress/data/backups/.restore-*/
 radpress/data/cache/*
 radpress/data/export/*.zip
 radpress/data/log/*.jsonl

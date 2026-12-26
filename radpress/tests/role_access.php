@@ -6,6 +6,11 @@ use Batoi\Press\Security\AdminAccess;
 require dirname(__DIR__) . '/autoload.php';
 
 $cases = [
+    ['owner', '/admin/backups', 'GET', true],
+    ['admin', '/admin/backups', 'POST', true],
+    ['author', '/admin/backups', 'POST', false],
+    ['viewer', '/admin/backups', 'GET', false],
+    ['editor', '/admin/backups', 'GET', false],
     ['owner', '/admin/users', 'GET', true],
     ['admin', '/admin/updates/apply', 'POST', true],
     ['editor', '/admin/pages/save', 'POST', true],

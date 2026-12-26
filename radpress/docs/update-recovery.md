@@ -1,21 +1,72 @@
 # Update Recovery
 
-Guided update safety supports:
+## Create and check a backup
 
-- Minimal backup of config, content, app customizations, themes, and overwritten files under `radpress/`.
-- Package checksum verification.
-- Staging before live file replacement.
-- Remote manifest checks through PHP cURL even when `allow_url_fopen` is disabled.
-- Manifest-driven live file replacement to allowed runtime paths.
-- Maintenance mode while staged files are applied.
-- Cache clearing and post-update health checks.
-- Automatic rollback when guarded apply or health checks fail.
-- Manual rollback from a selected backup ZIP.
+In Batoi Press 4.20.0, open **Admin → Backups & Recovery** (`/admin/backups`).
+Owners and administrators can select **Create backup**, verify archives and
+manage storage. Only the owner can download or restore a backup.
 
-Still required before fully automated recovery:
+Press saves ZIPs in private storage, normally `radpress/data/backups/`.
+They contain public files, runtime code, private configuration, content,
+themes and app customisations. Secure downloads, back up omitted linked
+media separately and keep a full hosting backup off the server.
 
-- Focused automated tests for health-check failure and rollback behavior.
-- Optional signed package verification.
+Archive operations require PHP ZipArchive. **Unchecked** means the archive
+passed structural checks. **Verify** reads each entry and checks its CRC.
+Press accepts up to 100,000 entries and 32 GiB of expanded data per archive.
+Test recovery separately on an isolated installation.
+
+## Reclaim space
+
+- Choose **More → Protect** to keep an archive or **More → Delete** to
+  remove one. For several, select up to 100 unprotected backups and choose
+  **Review selection**. Manual deletion overrides retention settings.
+  Press must still verify at least one remaining backup.
+- Under **Retention & cleanup**, save the minimum count and age, then choose
+  **Review old backups**. By default, Press retains the two most recent
+  pre-update backups and removes only additional copies over 30 days old.
+  Cleanup excludes manual, protected, pre-restore and earlier backups of
+  unknown origin. Press leaves unrecognised ZIPs alone.
+- Saving settings deletes nothing. Automatic cleanup is off by default.
+  If enabled, it runs after successful updates.
+- **Review update files** lists eligible signed packages and staging
+  directories older than 24 hours for the installed or earlier versions.
+  Press rechecks the release files and recognises only known sets of
+  installer defaults. Unfamiliar or modified packages need separate review.
+
+Check filenames and sizes before confirming permanent deletion. A review
+expires in ten minutes. After a change or partial deletion, refresh the list
+and review it again.
+
+## Restore a local backup
+
+The [updater](updates.md) stages and verifies the release, takes a backup
+and applies files in maintenance mode. It attempts automatic rollback if
+installation or the post-update health checks fail.
+
+1. Pause edits. Check the hosting quota and available disk space.
+   Allow room for a safety backup and staged changes.
+   Restore requires writable destinations on the backup filesystem.
+2. Choose **More → Restore**. Check the date, Press version and filename,
+   then select **Confirm restore**. Press rechecks the selection under the
+   update lock and saves a safety copy before entering maintenance mode.
+3. Press replaces files in the archive. Later edits may be lost and files
+   added since the backup can remain. Press preserves the existing site
+   identity and skips product replacements when commerce state or orders
+   exist. It clears the cache and attempts to restore the safety copy if
+   new health errors appear.
+4. Check **Updates**, sign-in, public pages and any commerce workflows.
+   If recovery fails, retain both archives and involve the hosting
+   administrator before resuming edits.
+
+## Press Studio access
+
+For the [backup API](machine-interfaces.md#backup-management-for-press-studio),
+issue a dedicated owner credential with only the required scopes.
+`backup:read` lists metadata, `backup:create` creates manual backups and
+`backup:manage` covers verification, protection, retention and reviewed
+deletion. Existing reporting access grants none of these permissions.
+Downloads, live restores and update-file cleanup stay in Press Admin.
 
 ## Legacy 1.8.0 unsafe-path recovery
 

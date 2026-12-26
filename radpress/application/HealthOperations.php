@@ -176,7 +176,7 @@ final class HealthOperations
         $latest = null;
         foreach (new \FilesystemIterator($directory) as $file) {
             if (++$seen > 512) return ['reason' => 'archive_budget', 'archives_seen' => null] + $report;
-            if ($file->isLink() || !$file->isFile() || !preg_match('/^batoi-press-backup-\d{8}-\d{6}-[a-f0-9]{6}\.zip$/D', $file->getFilename())) continue;
+            if ($file->isLink() || !$file->isFile() || !preg_match('/^batoi-press-backup-\d{8}-\d{6}(?:-[a-f0-9]{6})?\.zip$/D', $file->getFilename())) continue;
             ++$report['archives_seen'];
             if (!$latest || $file->getMTime() > $latest->getMTime()) $latest = $file;
         }

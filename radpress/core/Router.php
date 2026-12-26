@@ -8,6 +8,7 @@ use Batoi\Press\Admin\AdminLayout;
 use Batoi\Press\Admin\AifController;
 use Batoi\Press\Admin\AuditController;
 use Batoi\Press\Admin\AuthController;
+use Batoi\Press\Admin\BackupController;
 use Batoi\Press\Admin\CacheController;
 use Batoi\Press\Admin\CommentController;
 use Batoi\Press\Admin\ConnectionController;
@@ -783,6 +784,13 @@ final class Router
             return (new AifController($this->config, $csrf, $audit, $user))->assist($request);
         }
 
+        if ($request->path === '/admin/backups') {
+            if (!in_array($request->method, ['GET', 'POST'], true)) {
+                return Response::html('Method not allowed.', 405)->withHeader('Allow', 'GET, POST');
+            }
+            return (new BackupController($this->config, $csrf, $audit, $user, $session))->handle($request);
+        }
+
         if ($request->path === '/admin/updates') {
             return (new UpdateController($this->config, $csrf, $audit, $user, $session))->index();
         }
@@ -826,7 +834,8 @@ final class Router
         }
 
         if ($request->path === '/admin/updates/rollback' && $request->method === 'POST') {
-            return (new UpdateController($this->config, $csrf, $audit, $user, $session))->rollback($request->input('csrf_token'), $request->input('backup'));
+            // Old forms must go through the new owner review and confirmation.
+            return Response::redirect('/admin/backups', 303);
         }
 
         return $this->notFound();

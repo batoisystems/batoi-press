@@ -293,7 +293,7 @@ final class AuditLog
             if ($this->sensitiveDetailKey($key)) {
                 continue;
             }
-            $normalized = $this->safeDetailValue($value, 0);
+            $normalized = $this->safeDetailValue($value, 0, $key === 'ids' ? 100 : 50);
             if ($normalized !== null || $value === null) {
                 $safe[$key] = $normalized;
             }
@@ -301,7 +301,7 @@ final class AuditLog
         return $safe;
     }
 
-    private function safeDetailValue(mixed $value, int $depth): mixed
+    private function safeDetailValue(mixed $value, int $depth, int $limit = 50): mixed
     {
         if (is_bool($value) || is_int($value) || is_float($value) || $value === null) {
             return $value;
@@ -313,7 +313,7 @@ final class AuditLog
             return null;
         }
         $safe = [];
-        foreach (array_slice($value, 0, 50, true) as $key => $item) {
+        foreach (array_slice($value, 0, $limit, true) as $key => $item) {
             if (!is_int($key) && $this->sensitiveDetailKey((string)$key)) {
                 continue;
             }

@@ -65,6 +65,11 @@ final class MachineAuthenticator
         }
 
         $granted = is_array($access['scopes'] ?? null) ? $access['scopes'] : [];
+        if (array_intersect($granted, AccessTokenRepository::BACKUP_SCOPES)
+            && (!array_intersect($requiredScopes, AccessTokenRepository::BACKUP_SCOPES)
+                || !\Batoi\Press\Api\BackupApi::handles($request->path))) {
+            throw new MachineAccessException('This credential is limited to the backup API.', 403, 'insufficient_scope');
+        }
         if (array_diff($requiredScopes, $granted) !== [] || ($anyScopes !== [] && array_intersect($anyScopes, $granted) === [])) {
             throw new MachineAccessException('The access token does not grant the required scope.', 403, 'insufficient_scope', [
                 'WWW-Authenticate' => $this->challenge('insufficient_scope', $requiredScopes ?: [$anyScopes[0]]),

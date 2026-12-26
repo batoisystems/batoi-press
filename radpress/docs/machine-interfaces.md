@@ -274,6 +274,7 @@ The API root is `/api/v2`. Read routes are:
 - `/api/v2/content-health`, optionally filtered with `id`
 - `/api/v2/menus` and `/api/v2/menus/{id-or-key}`
 - `/api/v2/activity` (requires explicit `audit:read`, owner/admin principals only)
+- `/api/v2/backups` (requires a dedicated Owner token with `backup:read`)
 
 Activity reports are also available through MCP `activity_list`. Both accept
 `limit` (1–100, default 25) and optional exact `action`/`outcome` filters.
@@ -286,6 +287,64 @@ ID, time, actor, action, outcome, and validated proposal/revision identifiers;
 IP addresses, arbitrary targets, query values, and raw details are excluded.
 The existing per-connection request limit applies. Audit access is deliberately
 not part of the read/editor/publisher defaults; an owner must grant it explicitly.
+
+### Backup management for Press Studio
+
+From 4.20.0, a site discovery response advertises `backup_management_v1`.
+Backups use the installation's canonical HTTPS URL including the mount path.
+For a site at `https://example.org/press`, request
+`https://example.org/press/api/v2/backups`. Send the bearer token from the
+backend. Reject redirects and check the returned installation ID before showing
+or changing a site's inventory. Keep archive downloads, file cleanup outside the
+backup inventory, and live recovery in Press Admin.
+
+In **Admin → Connections**, the Owner selects their own account, chooses
+**Custom scopes** and issues a separate expiring credential. Use only the
+backup scopes below. Roles, expiry, installation ID, base URL and site policy are
+checked on each request. A reporting grant, OAuth binding or editorial token
+cannot perform these operations. The backup token has no MCP access. The
+Platform adapter for `/api/platform/v1/backups` must use this v2 contract before
+requesting operations from this installation.
+
+| Method and path under `/api/v2/backups` | Required scope | Request |
+| --- | --- | --- |
+| GET | `backup:read` | No query or body |
+| POST `/create` | `backup:create` | `{}` creates a manual archive and returns its ID and media link skip count (`skipped_links`) with HTTP 201 |
+| POST `/verify` | `backup:manage` | `{"id":"<id>"}` checks archive integrity |
+| POST `/protect` | `backup:manage` | `{"id":"<id>","protected":true}` or use `false` to release protection |
+| POST `/policy` | `backup:manage` | `{"enabled":false,"keep":2,"days":30}` sets retention without immediate deletion |
+| POST `/preview` | `backup:manage` | `{"action":"delete","ids":["<id>"]}` or `{"action":"cleanup","ids":[]}` |
+| POST `/delete` | `backup:manage` | `{"ids":["<id>"],"confirm":true,"confirmation":"<confirmation>"}` |
+| POST `/cleanup` | `backup:manage` | `{"ids":[],"confirm":true,"confirmation":"<confirmation>"}` |
+
+The inventory returns `data.installation_id`, `backups`, `unmanaged_count`,
+`bytes`, `eligible_count`, `eligible_bytes`, `free_bytes` and `policy`.
+Each managed entry has an opaque `id`, `bytes`, `created_at`, `version`, `kind`,
+`status`, `protected`, `retained` and `eligible`. Integrity checks do not test recovery.
+Treat unavailable storage information as unknown. The retention policy accepts
+`keep` from 1 to 50 and `days` from 1 to 3650. Enabling it allows cleanup
+after successful upgrades. Manual cleanup always requires a fresh approval.
+
+Send each POST as an `application/json` object up to 32 KiB. Include a new
+`Idempotency-Key` of 8–128 letters, digits or `._:-` on every mutation.
+Reuse the same key with identical input only when retrying the same operation.
+Successful results are replayable for 24 hours and carry `idempotent_replay`.
+Preview does not require an idempotency key. Press limits remote creation to four
+attempts per installation per hour.
+
+To delete one or several archives, preview 1–100 distinct IDs. To clear
+eligible automatic backups, preview `cleanup` with an empty list. Display the
+returned `items`, `count` and `bytes` for approval. Match the items to the
+inventory and require a human decision for this exact site and selection.
+Keep the single-use `confirmation` private. Submit the same ordered `ids` to the
+matching action before `expires_at` (10 minutes). A new preview replaces the
+previous one for that token. Press rechecks the plan under the update lock.
+An expired, changed or used preview can return HTTP 409. Refresh the inventory
+and seek approval again. Never resubmit a changed selection automatically.
+Successful deletion returns the number of archives removed and their total
+bytes. On `backup_partial`, read `error.details.count` and `error.details.bytes`
+to see how much Press removed before stopping. Press audits the operation and result without recording credentials,
+confirmation secrets, file paths or archive contents.
 
 ### Navigation proposals
 

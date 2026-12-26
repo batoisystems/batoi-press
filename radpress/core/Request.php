@@ -34,6 +34,7 @@ final class Request
             $path = rtrim($path, '/');
         }
 
+        $bounded = str_starts_with($path, '/api/platform/') || $path === '/api/v2/backups' || str_starts_with($path, '/api/v2/backups/');
         return new self(
             strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')),
             $path,
@@ -42,7 +43,7 @@ final class Request
             $_SERVER,
             in_array($path, [\Batoi\Press\Security\StudioPairing::EXCHANGE, \Batoi\Press\Security\StudioPairing::CONFIRM], true)
                 ? (string)file_get_contents('php://input', false, null, 0, 2049)
-                : (str_starts_with($path, '/api/platform/') ? (string)file_get_contents('php://input', false, null, 0, 32769) : (string)file_get_contents('php://input'))
+                : ($bounded ? (string)file_get_contents('php://input', false, null, 0, 32769) : (string)file_get_contents('php://input'))
         );
     }
 

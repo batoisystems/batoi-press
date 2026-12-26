@@ -53,9 +53,19 @@ final class MachineAccessPolicy
             if ($created !== false && ($issued === false || $created > $issued)) return null;
         }
 
+        // Backup credentials are separate from health pairing, OAuth and editorial tokens.
+        $backup = array_intersect($scopes, AccessTokenRepository::BACKUP_SCOPES) !== [];
+        if ($backup && (AdminAccess::role($user) !== 'owner' || !empty($access['oauth']) || isset($access['studio'])
+            || array_diff($scopes, AccessTokenRepository::BACKUP_SCOPES))) return null;
+        if ($backup && isset($access['id'])) {
+            if (($access['issued_by'] ?? '') !== $username || !isset($access['principal_created_at'])
+                || empty($access['expires_at']) || empty($access['backup_base_url'])
+                || $access['backup_base_url'] !== HealthIdentity::base(\Batoi\Press\Core\Config::load($this->paths->root())->site())) return null;
+        }
+
         // Authors require per-record ownership enforcement before machine access can be enabled.
         $allowed = match (AdminAccess::role($user)) {
-            'owner' => AccessTokenRepository::SCOPES,
+            'owner' => $backup ? AccessTokenRepository::BACKUP_SCOPES : AccessTokenRepository::SCOPES,
             'admin' => array_values(array_diff(AccessTokenRepository::SCOPES,['theme:read','theme:write'])),
             'editor' => ['site:read', 'content:read', 'content:write', 'content:publish', 'media:read', 'media:write'],
             default => [],
@@ -71,7 +81,7 @@ final class MachineAccessPolicy
                 'created_at' => $access['created_at'] ?? '']);
             if (($approver['role'] ?? '') !== 'owner') return null;
         }
-        if (in_array('health:read', $scopes, true)) {
+        if ($backup || in_array('health:read', $scopes, true)) {
             try {
                 $identity = (new HealthIdentity($this->paths))->current();
             } catch (\RuntimeException) {

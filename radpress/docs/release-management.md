@@ -69,6 +69,7 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- [4.20.0](releases/v4.20.0.md) adds backup verification, protection, storage cleanup and recovery with a safety copy.
 - [4.19.0](releases/v4.19.0.md) adds the admin finder, responsive navigation, incremental list loading and widget controls for post sidebars.
 - [4.18.0](releases/v4.18.0.md) adds optional demo imports and theme customization.
 

@@ -41,6 +41,7 @@ final class ApiController
 
     public function handle(Request $request): Response
     {
+        if (BackupApi::handles($request->path)) return $this->backups($request);
         if (in_array($request->path, [StudioPairing::EXCHANGE, StudioPairing::CONFIRM], true)) return $this->pairing($request);
         $health = HealthReports::isRoute($request->path);
         $requestId = $health ? $request->requestId : $this->requestId($request);
@@ -89,6 +90,36 @@ final class ApiController
             $response->status() < 400 ? 'success' : 'failed',
             ['request_id' => $requestId, 'method' => $request->method, 'status' => $response->status()]
         );
+        return $response;
+    }
+
+    private function backups(Request $request): Response
+    {
+        $id = $request->requestId;
+        $operation = BackupApi::operation($request->path);
+        $actor = 'anonymous';
+        $target = 'backups';
+        $details = ['request_id' => $id];
+        try {
+            StudioPairing::origin($this->config, $request);
+            $scope = BackupApi::scope($operation, $request->method);
+            $access = (new MachineAuthenticator($this->config))->authorize($request, [$scope], validateOrigin: true, allowOAuth: false);
+            $actor = 'token:' . $access['id'];
+            $data = (new BackupApi($this->config->paths()))->run($request, $operation, $access);
+            $target = $data['id'] ?? $target;
+            $details += array_intersect_key($data, array_flip(['count', 'bytes', 'idempotent_replay', 'ids', 'policy', 'protected']));
+            $response = $this->success($data, $id, false, $operation === 'create' ? 201 : 200);
+        } catch (MachineAccessException $error) {
+            $response = $this->error($error->errorCode(), $error->getMessage(), $error->status(), $id, $error->headers());
+        } catch (ContentMutationException $error) {
+            $counts = array_intersect_key($error->details(), ['count' => true, 'bytes' => true]);
+            $details += $counts;
+            $response = $this->error($error->errorCode(), $error->getMessage(), $error->httpStatus(), $id, [], $counts);
+        } catch (\Throwable) {
+            $response = $this->error('operation_failed', 'Check the backup inventory before retrying this request.', 500, $id);
+        }
+        $status = $response->status();
+        $this->audit->record($actor, 'machine.api.backup.' . $operation, $target, '', $status < 400 ? 'success' : 'failed', $details + ['status' => $status]);
         return $response;
     }
 
@@ -186,6 +217,7 @@ final class ApiController
             $discovery = $this->reads->discovery();
             $discovery['capabilities'][] = 'health_read';
             $discovery['capabilities'][] = 'health_pairing_v1';
+            $discovery['capabilities'][] = 'backup_management_v1';
             return $this->success($discovery + [
                 'links' => [
                     'site' => '/api/v2/site',
@@ -197,6 +229,7 @@ final class ApiController
                     'health' => HealthReports::SUMMARY,
                     'health_findings' => HealthReports::FINDINGS,
                     'health_coverage' => HealthReports::COVERAGE,
+                    'backups' => BackupApi::ROOT,
                     'menus' => '/api/v2/menus',
                     'activity' => '/api/v2/activity',
                     'widgets' => '/api/v2/widgets',

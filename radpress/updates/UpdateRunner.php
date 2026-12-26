@@ -19,7 +19,7 @@ final class UpdateRunner
 
     public function stage(string $packagePath, ?string $sha256 = null): array
     {
-        return $this->stagePackage($packagePath, $sha256);
+        return $this->withUpdateLock(fn (): array => $this->stagePackage($packagePath, $sha256));
     }
 
     private function stagePackage(string $packagePath, ?string $sha256, ?string $automaticStage = null): array
@@ -179,13 +179,18 @@ final class UpdateRunner
         }
     }
 
-    private function withUpdateLock(callable $operation): array
+    public function withUpdateLock(callable $operation): array
     {
         $directory = $this->paths->dataPath('tmp');
+        $lockPath = $directory . '/update-apply.lock';
+        if (is_link($directory) || is_link($this->paths->dataPath()) || is_link($lockPath)
+            || (file_exists($lockPath) && (!is_file($lockPath) || (@lstat($lockPath)['nlink'] ?? 0) !== 1))) {
+            return ['ok'=>false, 'error'=>'Unsafe update storage.'];
+        }
         if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) return ['ok'=>false, 'error'=>'Unable to prepare update storage.'];
         $previousMask = umask(umask() | 0022);
         try {
-            $lock = fopen($directory . '/update-apply.lock', 'c+');
+            $lock = @fopen($lockPath, 'c+');
             if ($lock === false) return ['ok'=>false, 'error'=>'Unable to lock update storage.'];
             try {
                 if (!flock($lock, LOCK_EX | LOCK_NB)) return ['ok'=>false, 'error'=>'Another update is already running. Please try again later.'];
@@ -235,7 +240,9 @@ final class UpdateRunner
         }
         catch (\Throwable $error) { return ['ok'=>false, 'error'=>$error->getMessage()]; }
         $progress?->__invoke('backing_up');
-        $backup = (new BackupManager($this->paths))->create();
+        // Load recovery code before replacing any of its files.
+        class_exists(RollbackManager::class);
+        $backup = (new BackupManager($this->paths))->create('pre_update');
         if (!($backup['ok'] ?? false)) {
             return ['ok' => false, 'error' => 'Unable to create pre-update backup: ' . (string)($backup['error'] ?? 'backup failed')];
         }
@@ -322,6 +329,13 @@ final class UpdateRunner
         }
 
         $maintenance->disable();
+        // Only after installation, health checks and the release record have succeeded.
+        // Housekeeping must never trigger rollback of a healthy update.
+        try {
+            (new BackupService($this->paths))->afterUpgrade($backup['path'], $automaticVersion === null ? $stageDir : null);
+        } catch (\Throwable) {
+            error_log('Press update completed. Review backup retention and temporary storage.');
+        }
 
         return [
             'ok' => true,

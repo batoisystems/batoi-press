@@ -115,7 +115,7 @@ The dashboard shows published content, drafts and work awaiting review. Use **Fi
 - **Appearance** groups Themes, Menus and Widgets.
 - **Store** groups Products, Orders when enabled, and Commerce.
 - **Site** groups Settings, Plugins, Connections, Social Publishing and Batoi AIF.
-- **Administration** groups Users, Security, Updates, Cache, Hosting Health, Static Export and Audit Log.
+- **Administration** groups Users, Security, Updates, Backups & Recovery, Cache, Hosting Health, Static Export and Audit Log.
 
 Collapse the sidebar for more editing space. Press remembers this preference in your browser for each installation. On a phone, open **Menu** to navigate. Select your initials to access account security or log out.
 
@@ -125,7 +125,7 @@ Data Collections let teams define fields, edit records, preview bulk CSV and XLS
 
 Admin routes are role-aware. Owners and admins have full access. Editors can manage pages, posts, media, menus, and Batoi AIF assist, plus records in collections where they have been enabled. Authors can use post workflow routes for posts assigned to their username. Viewers can access only the dashboard. Blocked route and post ownership attempts return a 403 page and are written to the audit log.
 
-Operations are separated from publishing work. Static Export renders through the active theme and creates verified downloadable ZIP packages containing the public shell, branding, application assets, theme assets, typed assets, complete library dependency trees, and legacy media at their stable public paths. Cache explains safe maintenance actions and runtime directory status. Updates expose version status, stable manifest, package staging, backup creation, staged packages, and rollback backups. Audit Log provides paginated search, filters, CSV/JSONL export, and retention cleanup with a 90-day minimum while recording authenticated admin views, actions, downloads, semantic changes, outcomes, and safe request details.
+Operations are separated from publishing work. Static Export renders through the active theme and creates verified downloadable ZIP packages containing the public shell, branding, application assets, theme assets, typed assets, complete library dependency trees, and legacy media at their stable public paths. Cache explains safe maintenance actions and runtime directory status. Updates shows the installed version and available releases, and lets you stage a package or create a backup. Audit Log provides paginated search, filters, CSV/JSONL export, and retention cleanup with a 90-day minimum while recording authenticated admin views, actions, downloads, semantic changes, outcomes, and safe request details.
 
 ## Installer Lifecycle
 
@@ -140,6 +140,8 @@ https://www.batoi.com/pub/press/latest.json
 ```
 
 Batoi Press can authenticate the Ed25519-signed release index and internal package manifest, verify the ZIP and every installable checksum, stage a package, create a backup, apply manifest-listed files in maintenance mode, clear cache, run health checks, roll back automatically after failed checks, and restore manually from a selected backup ZIP.
+
+Use [Backups & Recovery](radpress/docs/update-recovery.md) to check archive integrity, protect a copy or review files before deletion. Automatic cleanup is off by default. Only an owner can download or restore a backup. Press creates a safety copy before replacing files.
 
 ## Release Packages
 
