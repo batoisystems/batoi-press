@@ -87,7 +87,8 @@ final class PublicPageCache
         $registry = $paths->dataPath('plugins/registry.json');
         // Fast change detection only. No trust or authenticity decision uses this digest.
         $context = hash_init(in_array('xxh128', hash_algos(), true) ? 'xxh128' : 'sha256');
-        hash_update($context, serialize([1, $config->site(), $config->integrations(), $config->routes(), $config->update()['current_version'] ?? '']));
+        hash_update($context, serialize([2, \Batoi\Press\Security\CspManager::permissionStamp($paths),
+            $config->security()['headers'] ?? [], $config->site(), $config->integrations(), $config->routes(), $config->update()['current_version'] ?? '']));
         $bytes = 0;
         $count = 0;
         try {
@@ -173,12 +174,17 @@ final class PublicPageCache
         foreach ($row['scripts'] as $value) {
             if (!is_string($value) || !preg_match("~^'sha256-[a-zA-Z0-9+/]{43}='$~D", $value)) return null;
         }
-        return new Response($row['body'], 200, ['Content-Type'=>'text/html; charset=UTF-8', 'X-Press-Cache'=>'HIT'], $row['scripts']);
+        $context = $row['context'] ?? [];
+        if (!is_array($context) || ($context && (array_keys($context) !== ['theme','layout','page','code','math']
+            || count(array_filter($context, 'is_string')) !== 4 || !is_bool($context['math'])
+            || !preg_match('/^(?:[a-f0-9]{64})?$/D', $context['code'])))) return null;
+        return new Response($row['body'], 200, ['Content-Type'=>'text/html; charset=UTF-8', 'X-Press-Cache'=>'HIT'],
+            $row['scripts'], null, $context);
     }
 
     public function store(Response $response, string $categoryFilter = ''): Response
     {
-        if ($this->readOnly || $response->status() !== 200 || $response->headers() !== ['Content-Type'=>'text/html; charset=UTF-8']
+        if ($this->readOnly || $response->scriptNonce() !== null || $response->status() !== 200 || $response->headers() !== ['Content-Type'=>'text/html; charset=UTF-8']
             || !self::stateless() || is_link($this->file) || strlen($response->content()) > self::MAX_BYTES
             || preg_match('~\b(?:csrf|nonce)\b|csrf[_-]~i', $response->content()) !== 0) return $response;
         // Exempt only the exact GET filter generated from public category names.
@@ -188,7 +194,7 @@ final class PublicPageCache
         }
         if (preg_match('~<form\b~i', $inspect) !== 0) return $response;
         $raw = json_encode(['key'=>$this->key, 'revision'=>$this->revision, 'at'=>$this->started,
-            'body'=>$response->content(), 'scripts'=>$response->inlineScriptHashes()], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            'body'=>$response->content(), 'context'=>$response->cspContext(), 'scripts'=>$response->inlineScriptHashes()], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (!is_string($raw) || strlen($raw) > self::MAX_BYTES) return $response;
         clearstatcache();
         if (self::revision($this->config, time()) !== $this->revision) return $response;

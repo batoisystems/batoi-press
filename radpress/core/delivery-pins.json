@@ -238,10 +238,14 @@
         "menus/main.json": "36f5be0f6c32af79368fd5be761c98831ab462124292a609daf9d98013f31637",
         "pages/about/body.html": "229438fcd82382eb4a1e45b9ff5f5694087d18d416648c8ff6a569f42b057d52",
         "pages/about/meta.json": "507bd309d9b5e27aa86cc1ab2dee448775db1514c647b4485eaedec1dc695755",
-        "pages/home/body.html": "4f0d6c036b5f683b18b5182113dd0cabecf34c239ec64b85985444bfe5d0910f",
-        "pages/home/meta.json": "9777c730ca19f5f67e6e73b717277bb16bcb94750e7e58d74f00eb103206db42",
+        "pages/home/body.html": "170d36144156e7da65f3b0c6eec23ea946981cfd32e45fdd08266ff2dc338861",
+        "pages/home/meta.json": "2dd6820ba566acb16297c86432c4abbdde850039c3eb85b192b97e3714c30031",
         "posts/first-blog-post/body.html": "da2cfe99c51475c6e7add45bc34227b84abae2fa3c836d7545cafc2ae584ea2b",
         "posts/first-blog-post/meta.json": "1b636fda290b7967ebadf32312d6d80bae9c42f0fb2105dcf2de1c095aad0021"
+    },
+    "seed_home_4_20": {
+        "pages/home/body.html": "4f0d6c036b5f683b18b5182113dd0cabecf34c239ec64b85985444bfe5d0910f",
+        "pages/home/meta.json": "9777c730ca19f5f67e6e73b717277bb16bcb94750e7e58d74f00eb103206db42"
     },
     "uif": {
         "uif.css": "802b231857e76503d713b37b4de9cc453e82f0f1da46356a8b216644ffae4d64",

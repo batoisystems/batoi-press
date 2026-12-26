@@ -1,11 +1,11 @@
 # Batoi Press
 
-Batoi Press is a secure flat-file CMS and publishing engine aligned with Batoi RAD. It is designed for standard PHP hosting, FTP deployment, cPanel-style `public_html` web roots, and database-free website publishing.
+Batoi Press is a secure, database-free CMS and publishing engine aligned with Batoi RAD. It runs on standard PHP hosting and supports FTP deployment and cPanel-style `public_html` web roots.
 
 ## Features In This Build
 
 - Development toward **5.0** now includes default-off Stripe Checkout commerce, transactional product pricing/stock, a portable UIF theme generator and plugin developer tooling. Start with the [documentation index](radpress/docs/README.md). These changes remain in development and have not been published as a 5.0 release.
-- Current release: **4.0.10**. See the [release notes](radpress/docs/releases/v4.0.10.md) for one-click upgrades.
+- The current stable release, [4.21.0](radpress/docs/releases/v4.21.0.md), adds automatic Content Security Policy management and owner review in **Admin → Security**.
 - Recoverable page/post Trash, OG/Twitter metadata, UIF footer icons and reliable progressive blog loading.
 - Configurable `public_html` web root.
 - RAD-aligned engine under `radpress/`.
@@ -196,4 +196,4 @@ MIT License.
 
 ## Contributing
 
-Keep runtime requirements minimal, avoid database dependencies, preserve the flat-file content model, and update tracked documentation when implementation status changes.
+Keep runtime requirements minimal, avoid database dependencies, preserve the JSON and HTML content model, and update tracked documentation when implementation status changes.

@@ -28,7 +28,7 @@ final class SecurityController
     ) {
     }
 
-    public function index(string $notice = '', string $error = '', int $status = 200): Response
+    public function index(string $notice = '', string $error = '', int $status = 200, string $theme = ''): Response
     {
         $fresh = $this->mfa()->findUser($this->username()) ?? $this->user;
         $enabled = $this->mfa()->enabled($fresh);
@@ -42,14 +42,56 @@ final class SecurityController
             . AdminLayout::statCard('Two-factor authentication', $enabled ? 'Enabled' : 'Not enabled', $enabled ? $recoveryCount . ' unused recovery codes.' : 'Use a TOTP authenticator to protect sign-in.')
             . AdminLayout::statCard('Idle timeout', $this->duration((int)($session['idle_seconds'] ?? 1800)), 'Inactive authenticated sessions sign out automatically.')
             . AdminLayout::statCard('Absolute timeout', $this->duration((int)($session['absolute_seconds'] ?? 43200)), 'Sessions cannot remain authenticated indefinitely.')
-            . AdminLayout::statCard('CSP mode', (string)($headers['csp_mode'] ?? 'report-only'), 'Review report-only findings before switching to enforce mode.')
+            . AdminLayout::statCard('CSP mode', (string)($headers['csp_mode'] ?? 'report-only'), 'Review browser restrictions and active permissions.')
             . '</dl>';
+        if (($fresh['role'] ?? '') === 'owner' && ($this->user['role'] ?? '') === 'owner') {
+            try {
+                $body .= (new CspPanel($this->config, $this->csrf, $enabled))->render($theme);
+            } catch (\Throwable) {
+                $body .= '<p class="bp-error">Unable to review the policy. Check the theme and private security storage.</p>';
+            }
+        }
         $body .= '<div class="bp-admin-editor"><div class="bp-editor-main">' . ($enabled ? $this->disableForm() : $this->enrollForm()) . '</div><aside class="bp-editor-side">';
         $body .= AdminLayout::section('Security boundary', '<ul class="bp-admin-checklist"><li>' . AdminLayout::icon('shield') . '<span>TOTP secrets are encrypted at rest with a host key.</span></li><li>' . AdminLayout::icon('shield') . '<span>Recovery codes are shown once and stored only as password hashes.</span></li><li>' . AdminLayout::icon('shield') . '<span>MFA is required after the password at login and for machine-credential changes.</span></li><li>' . AdminLayout::icon('shield') . '<span>Security changes are CSRF protected, throttled, reauthenticated, and audited.</span></li></ul>', 'Account security remains separate from publishing content.');
         $body .= '</aside></div>';
         $body .= $this->sessionInventory($enabled);
         $body .= $this->diagnostics();
         return Response::html(AdminLayout::render('Security', $body), $status)->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    public function policy(Request $request): Response
+    {
+        if ($request->method !== 'POST') return Response::html('POST required.', 405)->withHeader('Allow','POST');
+        $owner = $this->mfa()->findUser($this->username());
+        if (($this->user['role'] ?? '') !== 'owner' || ($owner['role'] ?? '') !== 'owner'
+            || !empty($owner['disabled_at']) || ($owner['status'] ?? '') === 'disabled') return Response::html('Owner access required.', 403);
+        $input = new Request('POST', $request->path, [], $request->post, $request->server);
+        if (!$this->csrf->validate($input->input('csrf_token'))) return $this->index('', 'Security token expired.', 400);
+        $action = $input->input('action');
+        $labels = ['validate'=>'Website policy validated.', 'rebuild'=>'Policy rebuilt.', 'approve'=>'Permission approved. Retry any pending theme change.',
+            'revoke'=>'Permission revoked.', 'undo'=>'Previous permissions restored.', 'migrate'=>'Enforcement enabled.', 'restore'=>'Pre-migration mode restored.'];
+        if (!isset($labels[$action])) return $this->index('', 'Unknown policy action.', 400);
+        if (!in_array($action, ['validate','rebuild'], true) && (!$this->passwordVerified($input)
+            || ($this->mfa()->enabled($owner) && !$this->factorVerified($input)))) {
+            $this->audit->record($this->username(), 'security.csp.' . $action, 'reauthentication', $this->ip($request), 'failed');
+            return $this->index('', 'Verify your password and any required second factor.', 403);
+        }
+        $manager = new \Batoi\Press\Security\CspManager($this->config->paths());
+        $theme = $input->input('theme');
+        try {
+            $result = match ($action) {
+                'approve','revoke'=>['ok'=>$manager->decide($theme, $input->input('permission'), $action === 'approve')],
+                'undo'=>['ok'=>$manager->restore()],
+                default=>(new \Batoi\Press\Security\CspMigration($this->config))->run($action),
+            };
+        } catch (\Throwable) {
+            $result = ['ok'=>false];
+        }
+        $target = in_array($action, ['approve','revoke'], true) ? substr(hash('sha256', $theme . $input->input('permission')), 0, 16) : 'website';
+        $this->audit->record($this->username(), 'security.csp.' . $action, $target, $this->ip($request), $result['ok'] ? 'success' : 'failed');
+        if (!$result['ok']) return $this->index('', $result['error'] ?? 'Review the current theme and refresh the permission list.', 409, $theme);
+        $fresh = new self(Config::load($this->config->paths()->root()), $this->csrf, $this->session, $this->audit, $this->user);
+        return $fresh->index($labels[$action], theme: $theme);
     }
 
     public function start(Request $request): Response

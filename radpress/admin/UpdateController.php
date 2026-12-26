@@ -317,6 +317,7 @@ final class UpdateController
 
         if ($result['ok'] ?? false) {
             $message = 'Update applied. Installed files: ' . (string)($result['installed_files'] ?? 0) . '. Cache files cleared: ' . (string)($result['cache_cleared'] ?? 0) . '. Backup: ' . (string)($result['backup'] ?? '');
+            $message .= ' Review browser permissions in Security after a theme or integration change.';
             if ($title === 'Upgrade to Latest') $message = 'Batoi Press ' . $target . ' installed. ' . $message;
             foreach ((array)($result['compatibility']['themes'] ?? []) as $theme) {
                 $message .= ($theme['mode'] ?? '') === 'in_place'

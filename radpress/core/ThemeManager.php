@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Core;
 
+use Batoi\Press\Security\CspManager;
 use RuntimeException;
 
 final class ThemeManager
@@ -26,6 +27,124 @@ final class ThemeManager
     {
         $slug = $this->sanitizeSlug((string)($site['theme'] ?? 'default'));
         return $slug !== '' && $this->exists($slug) ? $slug : 'default';
+    }
+
+    /** An installed, inactive candidate can wait for consent. Live changes cannot. */
+    public function requirePolicy(string $slug, ?string $directory = null, array $overrides = [], bool $inactive = false): void
+    {
+        if ($slug === '' || $this->sanitizeSlug($slug) !== $slug) throw new RuntimeException('Invalid theme selection.');
+        $report = (new CspManager($this->paths))->preflight($slug, $directory, $overrides);
+        if ($report['blocked']) {
+            throw new RuntimeException('Theme security check failed. ' . implode(' ', array_slice($report['blocked'], 0, 3)), 409);
+        }
+        if (!$report['ok'] && (!$inactive || !$report['pending'])) {
+            throw new RuntimeException('Review this theme in Security before continuing. ' . implode(' ', array_slice($report['errors'], 0, 3)), 409);
+        }
+    }
+
+    /** Serialize edits, local package replacements and switches, including the preflight. */
+    public function change(callable $operation): mixed
+    {
+        $lock = $this->publicationLock(LOCK_EX);
+        if (!$lock) throw new RuntimeException('Cannot lock the theme. Try again in a moment.');
+        try {
+            $this->recoverLocked();
+            return $operation();
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    /** Render and compose the response against one complete publication. */
+    public function whilePublished(callable $render): Response
+    {
+        $lock = $this->publicationLock(LOCK_SH);
+        if ($lock) {
+            try {
+                $journal = $this->paths->dataPath('locks/theme-publication.json');
+                if (is_file($journal) || is_link($journal)) {
+                    try {
+                        if (!flock($lock, LOCK_EX | LOCK_NB)) throw new RuntimeException();
+                        $this->recoverLocked();
+                        if (!flock($lock, LOCK_SH)) throw new RuntimeException();
+                    } catch (RuntimeException) {
+                        return self::unavailable();
+                    }
+                }
+                return $render();
+            } finally {
+                fclose($lock);
+            }
+        }
+        return self::unavailable();
+    }
+
+    private static function unavailable(): Response
+    {
+        return Response::html('Theme update in progress.', 503)->withHeader('Retry-After', '10')->withHeader('Cache-Control', 'no-store');
+    }
+
+    private function publicationLock(int $mode): mixed
+    {
+        $dir = $this->paths->dataPath('locks');
+        $path = $dir . '/theme-publication.lock';
+        if (is_link($dir) || (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) || is_link($path)) {
+            return false;
+        }
+        $lock = @fopen($path, 'c');
+        if (!$lock) return false;
+        // Never wait indefinitely while another request holds a PHP session lock.
+        for ($i = 0; $i < 50; $i++) {
+            if (flock($lock, $mode | LOCK_NB)) return $lock;
+            usleep(20000);
+        }
+        fclose($lock);
+        return false;
+    }
+
+    public function recoverPublication(): void
+    {
+        $this->change(static fn() => null);
+    }
+
+    /** Same-path replacements may still be compiled in hosts with OPcache timestamp checks disabled. */
+    public function refreshPackage(string $slug): void
+    {
+        if (function_exists('opcache_invalidate')) {
+            $directory = $this->paths->themePath($this->sanitizeSlug($slug));
+            foreach (['layouts', 'partials', 'partials/blocks'] as $folder) {
+                if (is_link($directory . '/' . $folder)) continue;
+                foreach (glob($directory . '/' . $folder . '/*.php') ?: [] as $file) {
+                    if (!is_link($file) && is_file($file)) @opcache_invalidate($file, true);
+                }
+            }
+        }
+        (new CspManager($this->paths))->invalidate();
+    }
+
+    /** A process may stop between the two directory renames in a ZIP upgrade.
+     * A present target is either the intact original or the preflighted replacement. */
+    private function recoverLocked(): void
+    {
+        $journal = $this->paths->dataPath('locks/theme-publication.json');
+        if (is_link($journal)) throw new RuntimeException('Linked theme journal.');
+        if (!is_file($journal)) return;
+        $record = $this->files->readJson($journal);
+        $slug = $record['slug'] ?? null;
+        $token = $record['token'] ?? null;
+        if (!is_string($slug) || !$slug || $this->sanitizeSlug($slug) !== $slug
+            || !is_string($token) || !preg_match('/^[a-f0-9]{16}$/D', $token)) {
+            throw new RuntimeException('Invalid theme recovery record.');
+        }
+        $target = $this->paths->themePath($slug);
+        $rollback = $this->paths->themePath('.rollback-' . $slug . '-' . $token);
+        if (is_link($target) || is_link($rollback)
+            || (!file_exists($target) && (!is_dir($rollback) || !rename($rollback, $target)))
+            || !is_file($target . '/theme.json')) {
+            throw new RuntimeException('Cannot recover the interrupted theme update.');
+        }
+        $this->refreshPackage($slug);
+        if (!unlink($journal)) throw new RuntimeException('Cannot complete theme recovery.');
     }
 
     public function exists(string $slug): bool
@@ -111,17 +230,20 @@ final class ThemeManager
         ];
     }
 
-    public function validate(string $slug): array
+    /** Validate a replacement manifest or staged tree using exactly the installed theme checks. */
+    public function validate(string $slug, ?string $directory = null, ?array $candidate = null): array
     {
         $errors = [];
         try {
-            $manifest = $this->manifest($slug);
+            if ($directory !== null) $candidate ??= $this->files->readJson($directory . '/theme.json');
+            $manifest = $candidate === null ? $this->manifest($slug) : $this->normalizeManifest($slug, $candidate);
         } catch (RuntimeException $exception) {
             return ['ok' => false, 'errors' => [$exception->getMessage()], 'manifest' => null];
         }
 
+        $directory ??= $this->paths->themePath($this->sanitizeSlug($slug));
         foreach (self::REQUIRED_LAYOUTS as $layout) {
-            if (!is_file($this->paths->themePath($slug . '/' . $layout))) {
+            if (!is_file($directory . '/' . $layout)) {
                 $errors[] = 'Missing required file: ' . $layout;
             }
         }
@@ -132,17 +254,17 @@ final class ThemeManager
             $version = $runtime === 'php' ? PHP_VERSION : $press;
             if (!is_string($version) || $version === '' || version_compare($version,$range['min'],'<') || version_compare($version,$range['max_exclusive'],'>=')) $errors[] = strtoupper($runtime) . ' requires >= ' . $range['min'] . ' and < ' . $range['max_exclusive'];
         }
-        foreach ($manifest['partials'] as $key) if (!is_file($this->paths->themePath($slug . '/' . ThemePartial::FILES[$key]))) $errors[] = 'Missing declared theme partial: ' . ThemePartial::FILES[$key];
+        foreach ($manifest['partials'] as $key) if (!is_file($directory . '/' . ThemePartial::FILES[$key])) $errors[] = 'Missing declared theme partial: ' . ThemePartial::FILES[$key];
         foreach (['styles', 'scripts'] as $group) {
             foreach ($manifest['assets'][$group] as $entry) {
-                if ($this->resolveAsset($slug, (string)$entry['file']) === null) {
+                if ($this->assetAt($directory . '/assets', (string)$entry['file']) === null) {
                     $errors[] = 'Missing declared theme asset: assets/' . (string)$entry['file'];
                 }
             }
         }
         foreach ((array)$manifest['page_templates'] as $template) {
             $layout = (string)($template['layout'] ?? '');
-            if (!is_file($this->paths->themePath($slug . '/layouts/' . $layout . '.php'))) {
+            if (!is_file($directory . '/layouts/' . $layout . '.php')) {
                 $errors[] = 'Missing declared page template: layouts/' . $layout . '.php';
             }
         }
@@ -227,16 +349,16 @@ final class ThemeManager
     public function resolveAsset(string $slug, string $relative): ?string
     {
         $slug = $this->sanitizeSlug($slug);
+        return $slug === '' ? null : $this->assetAt($this->paths->themePath($slug . '/assets'), $relative);
+    }
+
+    private function assetAt(string $root, string $relative): ?string
+    {
         try {
             $relative = AssetManager::validateRelativePath($relative);
         } catch (RuntimeException) {
             return null;
         }
-        if ($slug === '') {
-            return null;
-        }
-
-        $root = $this->paths->themePath($slug . '/assets');
         $file = $root . '/' . $relative;
         if (!is_file($file)) {
             return null;

@@ -2,7 +2,7 @@
 
 ## Create and check a backup
 
-In Batoi Press 4.20.0, open **Admin → Backups & Recovery** (`/admin/backups`).
+In Batoi Press 4.20.0 or later, open **Admin → Backups & Recovery** (`/admin/backups`).
 Owners and administrators can select **Create backup**, verify archives and
 manage storage. Only the owner can download or restore a backup.
 
@@ -67,6 +67,167 @@ issue a dedicated owner credential with only the required scopes.
 `backup:manage` covers verification, protection, retention and reviewed
 deletion. Existing reporting access grants none of these permissions.
 Downloads, live restores and update-file cleanup stay in Press Admin.
+
+## Upgrade and recover CSP
+
+Press 4.21 preserves the installation's security settings during a core
+upgrade. A successful upgrade alone cannot establish what visitors receive.
+Check [Content Security Policy in Admin](security.md#manage-content-security-policy)
+and the final HTTPS response. No SQL migration is required.
+
+### Assess before changing a site
+
+Use a private test copy with a verified backup. Include the custom theme,
+configuration and private security state. Keep an independent copy of host
+rules outside the document root. Disable outward delivery on the test copy.
+Complete any pending theme operation first.
+
+Run the shipped CLI from the installation root as the owning account.
+The example captures a public HTML GET without credentials. Substitute the
+canonical HTTPS URL and a new file in a private directory. Confirm a 200
+response for the intended page. Keep the capture private as it may contain
+cookies. The CLI reads the file locally.
+
+```sh
+umask 077
+curl --silent --show-error --fail --dump-header /private/site-before.headers \
+  --output /dev/null https://site.example/
+php radpress/security/csp-maintenance.php assess --headers=/private/site-before.headers
+php radpress/security/csp-maintenance.php migrate --dry-run
+```
+
+Read `assessment.mode`, `custom`, `observed`, `apache_rules`, `conflicts`
+and `ready` together with `compatible` and the pending, review and blocked
+counts. An assessment without a header capture reports the external mode
+as `unknown`. The check can flag local Apache rules, multiple policies and
+a difference in modes. It cannot identify every header replacement or read
+the virtual host, proxy or CDN configuration. Compare the directives too.
+**A successful dry run does not clear a hosting conflict.**
+
+| Finding | Next step |
+| --- | --- |
+| Enforced with a generated policy | Validate and test. Leave enforcement in place. |
+| Implicit or explicit report-only, or off | Check why the setting was chosen. Obtain the owner's approval before enabling enforcement. |
+| Custom policy or unrecognised mode | Stop migration. Have the security owner reconcile the existing requirements. Press refuses automatic conversion. |
+| Required permission pending, blocked component or failed validation | Resolve the dependency in the theme or Security review and repeat the assessment. Test optional features separately. |
+| Hosting adjustment or a conflicting response | Follow the staged procedure below. Keep all intentional controls in place. |
+
+### Apply an approved migration
+
+The owner can use **Enable enforcement** in **Admin → Security** when
+available. For an authorised CLI change, run each step separately and
+check its result before proceeding. Skip `migrate` on an installation
+already using managed enforcement.
+
+```sh
+php radpress/security/csp-maintenance.php validate --apply
+php radpress/security/csp-maintenance.php migrate --apply
+php radpress/security/csp-maintenance.php assess
+```
+
+The migration saves the previous `headers.csp_mode` and
+`headers.csp_managed` settings, including whether they were present, in
+`radpress/data/security/csp-before-migration.json` under the default paths.
+It sets `enforce` and managed mode, validates again and attempts to restore
+the saved settings if validation fails. Repeating a completed migration
+with both settings in place preserves the snapshot. A reported failure
+with `changed: true` requires immediate recovery review. Verify the current
+settings before retrying.
+
+Use `php radpress/security/csp-maintenance.php rebuild --apply` to regenerate
+the local policy from the current files and decisions. Capture the response
+again after a change. The command's assessment describes the state before
+that action. For a read-only inventory of same-release installations, repeat
+`--root=/path/to/installation` with `assess`. Use one root per header capture.
+The [CLI reference](studio-health.md#local-command) covers JSON output,
+dry runs and exit codes.
+
+### Retire temporary Apache adjustments
+
+This is a controlled hosting change for authorised operators. Press does
+not edit customer Apache, proxy or CDN settings. Retain the current
+enforcement throughout. Use the approved inventory of affected sites and
+work on one installation at a time.
+
+1. **Establish the baseline.** Record the site, owner, active theme and
+   version, Press version, policy revision, tested URLs and Studio result.
+   Save dated copies of the origin and public response headers and the
+   applicable hosting configuration with ownership and permissions. Locate
+   the original change record. Some sites may have no temporary rule.
+2. **Identify the exact change.** Check the account's virtual host includes,
+   applicable parent and site `.htaccess` files, reverse proxy and CDN. Look
+   for either CSP header name, including conditional `Header` operations
+   that set, edit, append or unset it. Check both the default `onsuccess`
+   and `always` tables in [Apache mod_headers](https://httpd.apache.org/docs/2.4/mod/mod_headers.html#header).
+   Trace paired unset and replacement rules as one change. If the origin,
+   scope or purpose is uncertain, leave the rule in place. Preserve
+   customer restrictions, unrelated headers and rewrite rules.
+3. **Rehearse on the isolated copy.** Install the verified upgrade with
+   the original rules in place. Resolve the theme's dependencies, validate
+   and confirm the native policy on a test origin without the temporary
+   override. Compare the actual directives with the saved protection.
+   Account for every deliberate restriction. Rehearse reversing just the
+   temporary change, including any paired directive that suppresses the
+   native header. Test the recovery steps as well.
+4. **Verify the change at the correct layer.** Use the host's supported
+   configuration editor or managed include. For a server or virtual host
+   change, run `apachectl configtest`. Proceed with `apachectl graceful`
+   only after the syntax check succeeds. Use the hosting provider's
+   equivalents of these [Apache commands](https://httpd.apache.org/docs/2.4/programs/apachectl.html)
+   on managed servers. For a
+   [directory override](https://httpd.apache.org/docs/2.4/howto/htaccess.html),
+   check a real request in the affected directory and the error log.
+   A server syntax test alone cannot verify a per-request override.
+5. **Test the result.** Clear affected Press, host and CDN page caches.
+   Compare a cold GET and a cache hit at both origin and public edge. Check
+   the final HTML document for the expected enforced policy, any duplicate
+   or comma-joined policy and any unexpected report-only header. Test
+   sign-in, Admin, navigation and the affected public pages in Chrome on
+   desktop and mobile. Inspect Console, Network and recent violations.
+   Refresh Studio's external header check. A passing header check alone
+   cannot confirm that a slider or form works.
+6. **Roll out individually after approval.** Repeat the verified upgrade,
+   validation and narrow hosting change on the first approved site. Repeat
+   the checks above and record the dated diff, result and rollback location
+   before continuing. Keep the temporary rule on any site that still needs
+   it. Avoid a shared server-wide change.
+
+Map these checks to the nine identified installations in the private
+inventory. Test the other six against their own recorded dependencies.
+Use synthetic submissions and a test delivery destination on the isolated
+copy. Keep customer identifiers and header captures in the change record.
+
+| Feature | Acceptance check |
+| --- | --- |
+| Theme switch and contact form | Change the appearance and submit the form. Confirm validation and the expected response. |
+| Custom slider | Advance, reverse and use touch controls. |
+| Smooth scrolling on three sites | Check navigation and the destination of each link on each site. |
+| Interactive search | Enter a term, inspect the results and clear the search. |
+| Carousels and events | Test multiple slides, event controls, embedded maps and font loading. |
+| External slider stylesheet | Check the stylesheet request and slide presentation. |
+| Map frame | Confirm that the map loads and accepts interaction. |
+
+### Recover the affected layer
+
+Stop the rollout if enforcement disappears, a deliberate restriction is
+lost, a required feature fails or a new conflict appears.
+
+- **Hosting change.** Reinstate the saved adjustment at its original scope,
+  repeat the host checks and clear affected caches. Verify enforcement and
+  the affected pages before resuming.
+- **Permission change.** Choose **Restore previous permissions** for the
+  latest owner decision. For a theme or template regression, restore the
+  matching version, rebuild and validate.
+- **Mode migration.** Run `php radpress/security/csp-maintenance.php restore --dry-run`.
+  Check the prior protection before continuing. With explicit approval,
+  choose **Restore pre-migration mode** or run
+  `php radpress/security/csp-maintenance.php restore --apply`. This restores
+  only the saved settings and may return the site to report-only or off.
+  Preserve any required host enforcement. If the snapshot no longer
+  applies, use the verified backup and involve the security owner.
+
+Repeat the public and origin checks after recovery. Keep the other sites
+unchanged until the cause is understood.
 
 ## Legacy 1.8.0 unsafe-path recovery
 

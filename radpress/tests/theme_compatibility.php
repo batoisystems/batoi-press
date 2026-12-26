@@ -22,6 +22,20 @@ try {
     assertThemeCompatibility(($pressReport['installable'] ?? false) === true, 'A compatible Press theme should be installable.');
     assertThemeCompatibility(($pressReport['contract'] ?? '') === ThemeCompatibilityInspector::CONTRACT_VERSION, 'Reports should expose the versioned conversion contract.');
 
+    $assets = pressFiles();
+    $assets['candidate/assets/logo.png'] = 'fixture';
+    $manifest = json_decode($assets['candidate/theme.json'], true);
+    $manifest['security'] = ['schema'=>1, 'dependencies'=>[[
+        'type'=>'image', 'component'=>'layouts/page.php', 'source'=>'assets/logo.png',
+        'purpose'=>'Logo', 'required'=>true, 'integrity'=>'sha256-' . base64_encode(hash('sha256', 'fixture', true)),
+    ]]];
+    $assets['candidate/theme.json'] = json_encode($manifest, JSON_THROW_ON_ERROR);
+    createZip($press, $assets);
+    assertThemeCompatibility($inspector->inspect($press, 'press.zip')['installable'], 'The inspector must verify declared binary integrity inside a wrapped ZIP.');
+    $assets['candidate/assets/logo.png'] = 'replaced';
+    createZip($press, $assets);
+    assertThemeCompatibility(hasCheck($inspector->inspect($press, 'press.zip'), 'browser.csp', 'fail'), 'Reject changed assets before installation.');
+
     $static = $root . '/static.zip';
     createZip($static, [
         'portfolio/index.html' => '<!doctype html><html><body><header><nav>Home</nav></header><main><h1>Portfolio</h1></main></body></html>',

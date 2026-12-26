@@ -429,8 +429,11 @@ final class Router
             return (new DashboardController($this->config, $this->pages, $this->posts, $csrf, $user))->index();
         }
 
+        if ($request->path === '/admin/security/csp') {
+            return (new SecurityController($this->config, $csrf, $session, $audit, $user))->policy($request);
+        }
         if ($request->path === '/admin/security') {
-            return (new SecurityController($this->config, $csrf, $session, $audit, $user))->index();
+            return (new SecurityController($this->config, $csrf, $session, $audit, $user))->index(theme: $request->input('theme'));
         }
 
         if ($request->path === '/admin/security/mfa/start' && $request->method === 'POST') {

@@ -10,7 +10,10 @@ final class Response
         private readonly int $status = 200,
         private readonly array $headers = [],
         private readonly array $inlineScriptHashes = [],
-        private readonly ?FileBody $fileBody = null
+        private readonly ?FileBody $fileBody = null,
+        private readonly array $csp = [],
+        private readonly ?Paths $previewPaths = null,
+        private readonly ?string $nonce = null
     ) {
     }
 
@@ -65,7 +68,7 @@ final class Response
 
     public function withHeader(string $name, string $value): self
     {
-        return new self($this->body, $this->status, array_merge($this->headers, [$name => $value]), $this->inlineScriptHashes, $this->fileBody);
+        return new self($this->body, $this->status, array_merge($this->headers, [$name => $value]), $this->inlineScriptHashes, $this->fileBody, $this->csp, $this->previewPaths, $this->nonce);
     }
 
     public function varyOn(string ...$names): self
@@ -81,7 +84,7 @@ final class Response
             if ($name !== '') $fields[strtolower($name)] ??= $name;
         }
         $headers['Vary'] = isset($fields['*']) ? '*' : implode(', ', $fields);
-        return new self($this->body, $this->status, $headers, $this->inlineScriptHashes, $this->fileBody);
+        return new self($this->body, $this->status, $headers, $this->inlineScriptHashes, $this->fileBody, $this->csp, $this->previewPaths, $this->nonce);
     }
 
     public function gzip(): self
@@ -92,14 +95,39 @@ final class Response
         return new self($body, $this->status, [
             'Content-Encoding' => 'gzip',
             'Content-Length' => (string)strlen($body),
-        ] + $this->headers, $this->inlineScriptHashes);
+        ] + $this->headers, $this->inlineScriptHashes, null, $this->csp, $this->previewPaths, $this->nonce);
     }
 
     public function withInlineScript(string $script): self
     {
-        $hash = "'sha256-" . base64_encode(hash('sha256', $script, true)) . "'";
-        return new self($this->body, $this->status, $this->headers, array_values(array_unique([...$this->inlineScriptHashes, $hash])), $this->fileBody);
+        $hash = \Batoi\Press\Security\CspManager::hash($script);
+        return new self($this->body, $this->status, $this->headers, array_values(array_unique([...$this->inlineScriptHashes, $hash])), $this->fileBody, $this->csp, $this->previewPaths, $this->nonce);
     }
+
+    public function withContent(string $html, ?int $status = null): self
+    {
+        return new self($html, $status ?? $this->status, $this->headers, $this->inlineScriptHashes, null,
+            $this->csp, $this->previewPaths, $this->nonce);
+    }
+
+    public function withCspContext(string $theme, string $layout, string $page, ?Paths $paths = null, string $code = '', bool $math = false): self
+    {
+        return new self($this->body, $this->status, $this->headers, $this->inlineScriptHashes, $this->fileBody,
+            compact('theme', 'layout', 'page', 'code', 'math'), $paths, $this->nonce);
+    }
+
+    public function cspContext(): array { return $this->csp; }
+    public function previewPaths(): ?Paths { return $this->previewPaths; }
+
+    /** Only trusted renderers may request a nonce, before generating their own script element. */
+    public function withScriptNonce(): self
+    {
+        return new self($this->body, $this->status, ['Cache-Control'=>'private, no-store'] + $this->headers,
+            $this->inlineScriptHashes, $this->fileBody, $this->csp, $this->previewPaths,
+            $this->nonce ?? base64_encode(random_bytes(24)));
+    }
+
+    public function scriptNonce(): ?string { return $this->nonce; }
 
     public function inlineScriptHashes(): array
     {

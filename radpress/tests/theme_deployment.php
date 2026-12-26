@@ -6,7 +6,7 @@ use Batoi\Press\Application\ContentRevision;
 use Batoi\Press\Application\ThemeDeployment;
 use Batoi\Press\Content\WebsiteDocumentStore;
 use Batoi\Press\Core\{AuditLog, Config, FileStore, Request, ThemeInstaller};
-use Batoi\Press\Security\{Csrf, Session};
+use Batoi\Press\Security\{CspManager, Csrf, Session};
 
 require dirname(__DIR__) . '/autoload.php';
 foreach (['url', 'esc', 'date'] as $helper) require_once dirname(__DIR__) . '/helpers/' . $helper . '.php';
@@ -162,7 +162,8 @@ try {
     $nativeSlug = 'press-deploy-fixture-2';
     $nativeArchive = $root . '/native.zip';
     $draftPaths = [];
-    foreach (['header' => '<header>New Header</header>', 'blog' => '<main>New Blog</main>'] as $key => $source) {
+    $nativeBlog = '<main>New Blog</main><script src="https://cdn.vendor.example/v2/reader.js"></script>';
+    foreach (['header' => '<header>New Header</header>', 'blog' => $nativeBlog] as $key => $source) {
         $draft = $deployment->templateDraft($slug, $key);
         $draft['source'] = $source;
         $draftPaths[] = $root . '/' . $key . '.json';
@@ -179,7 +180,7 @@ try {
     rejectDeployment(fn () => $deployment->stage($nativeArchive, $signature), 'digest');
     checkDeployment($zip->open($nativeArchive) === true, 'Open prepared ZIP');
     checkDeployment($zip->getFromName('partials/header.php') === '<header>New Header</header>' &&
-        $zip->getFromName('layouts/blog.php') === '<main>New Blog</main>' &&
+        $zip->getFromName('layouts/blog.php') === $nativeBlog &&
         $zip->getFromName(ThemeInstaller::RECEIPT) === false, 'Both drafts are packaged without the old receipt');
     $zip->close();
     checkDeployment($files->read($layoutPath) === $original && $store->read('site') === $site, 'Prepare preserves the base and site selection');
@@ -187,8 +188,15 @@ try {
     $files->writeJson($signature, $deployment->signNative($nativeArchive, 'native-key', $seedFile));
     checkDeployment($deployment->stage($nativeArchive, $signature) === $nativeSlug, 'Stage the offline-signed native ZIP');
     checkDeployment(str_contains($controller->preview($nativeSlug, 'blog')->content(), 'New Blog'), 'Preview renders the new Blog Layout');
+    rejectDeployment(fn () => $deployment->activate($nativeSlug), 'Review this theme in Security');
+    $policy = new CspManager($paths);
+    $request = $policy->review($nativeSlug)['pending'][0] ?? [];
+    checkDeployment($store->read('site') === $site && ($request['source'] ?? '') === 'https://cdn.vendor.example/v2/reader.js'
+        && $policy->decide($nativeSlug, $request['id'], true), 'Package signing does not preapprove external dependencies');
     checkDeployment($deployment->activate($nativeSlug)['active'] === $nativeSlug, 'Activate the native theme');
+    checkDeployment(in_array($request['id'], array_column($policy->summary()['approved'], 'id'), true), 'Signed activation publishes the approved policy');
     checkDeployment($deployment->rollback($nativeSlug)['active'] === 'default', 'Roll back the native theme');
+    checkDeployment(!in_array($request['id'], array_column($policy->summary()['approved'], 'id'), true), 'Signed rollback removes the staged permission');
 
     $deployment->activate($slug);
     $deployment->activate($nativeSlug);

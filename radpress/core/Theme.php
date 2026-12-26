@@ -194,6 +194,19 @@ final class Theme
         $head .= (new MediaPerformance($this->paths))->head($page, $localizedAssets);
         $pageCss = (string)($page['custom_css'] ?? '');
         $pageJs = (string)($page['custom_js'] ?? '');
+        $code = '';
+        if ($pageCss !== '' || $pageJs !== '') {
+            // A preview or a caller-supplied page array is not permission to execute code.
+            $id = (string)($page['slug'] ?? '');
+            $meta = $this->paths->contentPath('pages/' . $id . '/meta.json');
+            $record = $id !== '' && Slug::normalize($id) === $id && strlen($id) <= 240
+                && !is_link(dirname($meta)) && !is_link($meta) && is_file($meta) ? (new FileStore())->readJson($meta) : [];
+            if (($record['slug'] ?? '') === $id && ($record['custom_css'] ?? '') === $pageCss && ($record['custom_js'] ?? '') === $pageJs) {
+                $code = hash('sha256', serialize([$pageCss, $pageJs]));
+            } else {
+                $pageCss = $pageJs = '';
+            }
+        }
         if ($pageCss !== '' && preg_match('#</style(?=[\s/>])#i', $pageCss) !== 1) {
             $head .= '<style data-bp-page-css>' . $pageCss . '</style>';
         }
@@ -213,7 +226,13 @@ final class Theme
             if ($missingRegions !== []) $previewBanner .= '<p role="status">This theme did not expose a clear page ' . implode(' or ', $missingRegions) . ' for replacement.</p>';
             $html = preg_replace('/<body\b([^>]*)>/i', '<body$1>' . $previewBanner, $html, 1) ?? $html;
         }
-        $response = Response::html($html, $status);
+        // The built-in prose renderer loads one pinned math component for TeX notation.
+        $prose = (string)($page['body'] ?? $data['post']['body'] ?? '');
+        $math = (str_contains($prose, '\\(') && str_contains($prose, '\\)'))
+            || (str_contains($prose, '\\[') && str_contains($prose, '\\]'));
+        $response = Response::html($html, $status)->withCspContext(
+            $slug, pathinfo($layoutFile, PATHINFO_FILENAME), (string)($page['slug'] ?? ''), $this->paths, $code, $math
+        );
         foreach ($inlineScripts as $script) {
             $response = $response->withInlineScript($script);
         }

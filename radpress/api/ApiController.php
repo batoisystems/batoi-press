@@ -20,7 +20,7 @@ use Batoi\Press\Core\Response;
 use Batoi\Press\Security\MachineAccessException;
 use Batoi\Press\Security\MachineAuthenticator;
 use Batoi\Press\Security\AccessTokenRepository;
-use Batoi\Press\Security\{RateLimiter, StudioPairing, StudioResolver};
+use Batoi\Press\Security\{CspMigration, RateLimiter, StudioPairing, StudioResolver};
 
 final class ApiController
 {
@@ -41,6 +41,7 @@ final class ApiController
 
     public function handle(Request $request): Response
     {
+        if (str_starts_with($request->path, '/api/v2/csp/')) return $this->csp($request);
         if (BackupApi::handles($request->path)) return $this->backups($request);
         if (in_array($request->path, [StudioPairing::EXCHANGE, StudioPairing::CONFIRM], true)) return $this->pairing($request);
         $health = HealthReports::isRoute($request->path);
@@ -91,6 +92,48 @@ final class ApiController
             ['request_id' => $requestId, 'method' => $request->method, 'status' => $response->status()]
         );
         return $response;
+    }
+
+    private function csp(Request $request): Response
+    {
+        $id = $request->requestId;
+        $operation = match ($request->path) {
+            '/api/v2/csp/validate' => 'validate',
+            '/api/v2/csp/rebuild' => 'rebuild',
+            default => null,
+        };
+        if (!$operation) return $this->error('not_found', 'Unknown CSP operation.', 404, $id);
+        if ($request->method !== 'POST') return $this->error('method_not_allowed', 'Use POST.', 405, $id, ['Allow'=>'POST']);
+        $actor = 'anonymous';
+        try {
+            StudioPairing::origin($this->config, $request);
+            $access = (new MachineAuthenticator($this->config))->authorize($request, [AccessTokenRepository::CSP_SCOPE],
+                validateOrigin: true, allowOAuth: false);
+            $actor = 'token:' . $access['id'];
+            if (!(new RateLimiter($this->config->paths(), 6, 60))->consume('csp-maintenance')) {
+                $response = $this->error('rate_limited', 'Wait a minute before retrying.', 429, $id, ['Retry-After'=>'60']);
+            } elseif (!$this->isEmptyCspRequest($request)) {
+                $response = $this->error('invalid_request', 'Send only an empty JSON object.', 400, $id);
+            } else {
+                $result = (new CspMigration($this->config))->run($operation);
+                $response = $result['ok'] ? $this->success($result, $id)
+                    : $this->error('csp_review_required', 'Review Content Security Policy in Press Admin.', 409, $id);
+            }
+        } catch (MachineAccessException $error) {
+            $response = $this->error($error->errorCode(), $error->getMessage(), $error->status(), $id, $error->headers());
+        } catch (\Throwable) {
+            $response = $this->error('operation_failed', 'CSP maintenance is unavailable.', 503, $id);
+        }
+        $this->audit->record($actor, 'machine.csp.' . $operation, 'csp', '', $response->status() < 400 ? 'success' : 'failed',
+            ['request_id'=>$id, 'status'=>$response->status()]);
+        return $response;
+    }
+
+    private function isEmptyCspRequest(Request $request): bool
+    {
+        return !$request->query && !$request->post && strlen($request->rawBody) <= 2048
+            && strtolower(trim(explode(';', $request->header('Content-Type'))[0])) === 'application/json'
+            && str_starts_with(ltrim($request->rawBody), '{') && json_decode($request->rawBody, true, 2) === [];
     }
 
     private function backups(Request $request): Response
@@ -218,6 +261,7 @@ final class ApiController
             $discovery['capabilities'][] = 'health_read';
             $discovery['capabilities'][] = 'health_pairing_v1';
             $discovery['capabilities'][] = 'backup_management_v1';
+            $discovery['capabilities'][] = 'csp_maintenance_v1';
             return $this->success($discovery + [
                 'links' => [
                     'site' => '/api/v2/site',
@@ -230,6 +274,8 @@ final class ApiController
                     'health_findings' => HealthReports::FINDINGS,
                     'health_coverage' => HealthReports::COVERAGE,
                     'backups' => BackupApi::ROOT,
+                    'csp_validate' => '/api/v2/csp/validate',
+                    'csp_rebuild' => '/api/v2/csp/rebuild',
                     'menus' => '/api/v2/menus',
                     'activity' => '/api/v2/activity',
                     'widgets' => '/api/v2/widgets',

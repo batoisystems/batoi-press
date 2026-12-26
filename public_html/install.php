@@ -13,6 +13,9 @@ $configDir = $root . '/radpress/config';
 $lock = $configDir . '/installed.lock';
 
 header('Content-Type: text/html; charset=UTF-8');
+header("Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self'; img-src 'self' data:");
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
 
 function bp_install_esc(string $value): string
 {
@@ -163,7 +166,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errors === []) {
 
         bp_install_write($configDir . '/site.json', [
             'name' => $siteName,
-            'tagline' => 'A secure flat-file CMS and publishing engine aligned with Batoi RAD.',
+            'tagline' => 'A secure, database-free CMS and publishing engine aligned with Batoi RAD.',
             'base_url' => rtrim($baseUrl, '/'),
             'theme' => 'default',
             'search_enabled' => true,
@@ -187,6 +190,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errors === []) {
         $security = is_file($securityFile) ? json_decode((string)file_get_contents($securityFile), true) : [];
         $security = is_array($security) ? $security : [];
         $security['headers']['csp_mode'] ??= 'enforce';
+        if (!array_key_exists('content_security_policy', $security['headers'])) $security['headers']['csp_managed'] ??= true;
         $security['security_key'] = bin2hex(random_bytes(32));
         $security['installer_lock'] = 'radpress/config/installed.lock';
         bp_install_write($securityFile, $security);
@@ -200,7 +204,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errors === []) {
     }
 }
 
-$body = '<section class="bp-installer-hero"><div><div class="bp-section-kicker">Batoi Press</div><h1>Install Batoi Press</h1><p>Configure a secure flat-file publishing site and create the first owner account.</p></div><div class="bp-installer-badge">PHP ' . bp_install_esc(PHP_VERSION) . '</div></section>';
+$body = '<section class="bp-installer-hero"><div><div class="bp-section-kicker">Batoi Press</div><h1>Install Batoi Press</h1><p>Set up your database-free CMS and create the first owner account.</p></div><div class="bp-installer-badge">PHP ' . bp_install_esc(PHP_VERSION) . '</div></section>';
 if ($errors !== []) {
     $body .= '<section class="bp-error" aria-labelledby="bp-install-errors" tabindex="-1" autofocus><h2 id="bp-install-errors">Review required</h2><ul>';
     foreach ($errors as $error) {

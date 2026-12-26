@@ -5,6 +5,7 @@ namespace Batoi\Press\Application;
 
 use Batoi\Press\Content\{CollectionRepository, ContentTransaction, MenuRepository, PageRepository, PostRepository, WebsiteDocumentStore};
 use Batoi\Press\Core\{AssetManager, BrandAssetManager, Config, FileStore, HtmlContent, Paths, Router, ThemeInstaller, ThemeManager, ThemeStarterPackage};
+use Batoi\Press\Security\CspManager;
 use Closure;
 use RuntimeException;
 use Throwable;
@@ -96,6 +97,11 @@ final class ThemeStarter
     }
 
     public function install(string $slug, string $actor, bool $enableMaps, string $revision): array
+    {
+        return (new ThemeManager($this->paths))->change(fn() => $this->installReviewed($slug, $actor, $enableMaps, $revision));
+    }
+
+    private function installReviewed(string $slug, string $actor, bool $enableMaps, string $revision): array
     {
         $lock = fopen($this->paths->dataPath('locks/theme-starter.lock'), 'c+');
         if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Cannot lock the sample site installer.');
@@ -208,6 +214,7 @@ final class ThemeStarter
                 $mapsChanged = true;
             }
             if ($this->checkpoint) ($this->checkpoint)('before-activation');
+            (new ThemeManager($this->paths))->requirePolicy($slug);
             $site = $plan['site'];
             $this->files->writeJson($plan['receipt'], [
                 'theme'=>$slug, 'version'=>$data['version'], 'at'=>gmdate(DATE_ATOM),
@@ -218,6 +225,7 @@ final class ThemeStarter
             $next = array_replace($site, ['homepage'=>$data['homepage']]);
             BrandAssetManager::selectTheme($next, $slug);
             $this->settings->commit('site', $next, ContentRevision::for($site));
+            (new CspManager($this->paths))->invalidate();
             return array_replace($plan['review'], ['installed'=>true]);
         } catch (Throwable $error) {
             foreach (array_reverse($written, true) as $target => $hash) {

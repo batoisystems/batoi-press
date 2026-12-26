@@ -15,9 +15,19 @@ final class Config
 
     private function __construct(
         private readonly Paths $paths,
-        private readonly FileStore $files
+        private readonly FileStore $files,
+        bool $inspect = false
     ) {
-        $this->site = (new \Batoi\Press\Content\WebsiteDocumentStore($this->paths, $this->files))->read('site');
+        if ($inspect) {
+            $journal = $paths->dataPath('integrations/website-transactions/site.json');
+            if (is_link($paths->configPath()) || is_link($paths->configPath('site.json'))
+                || is_link($journal) || (is_file($journal) && ($files->readJson($journal)['state'] ?? '') === 'pending')) {
+                throw new \RuntimeException('Site configuration requires recovery before inspection.');
+            }
+            $this->site = $this->readOptionalJson('site.json', []);
+        } else {
+            $this->site = (new \Batoi\Press\Content\WebsiteDocumentStore($this->paths, $this->files))->read('site');
+        }
         $this->routes = $this->readOptionalJson('routes.json', []);
         $this->security = $this->readOptionalJson('security.json', []);
         $this->update = $this->readOptionalJson('update.json', []);
@@ -26,13 +36,24 @@ final class Config
         $this->integrations = $this->readOptionalJson('integrations.json', []);
     }
 
-    public static function load(string $root): self
+    /** Read settings without creating lock files or replaying a pending website transaction. */
+    public static function inspect(string $root): self
     {
-        $files = new FileStore();
-        $pathFile = $root . '/radpress/config/paths.json';
-        $pathConfig = is_file($pathFile) ? $files->readJson($pathFile) : [];
+        return self::load($root, true);
+    }
 
-        return new self(new Paths($root, $pathConfig), $files);
+    public static function load(string $root, bool $inspect = false): self
+    {
+        return new self(self::pathsFor($root), new FileStore(), $inspect);
+    }
+
+    /** Locate private locks before reading any settings changed by a theme publication. */
+    public static function pathsFor(string $root): Paths
+    {
+        $pathFile = $root . '/radpress/config/paths.json';
+        $pathConfig = is_file($pathFile) ? (new FileStore())->readJson($pathFile) : [];
+
+        return new Paths($root, $pathConfig);
     }
 
     public function paths(): Paths

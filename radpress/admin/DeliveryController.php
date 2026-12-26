@@ -121,6 +121,7 @@ final class DeliveryController
             $html.='<p><strong>Reviewed content</strong> '.$e(implode(', ',$selection) ?: 'Theme only').'</p>';
         }
         if ($stage==='preview') $html.=AdminLayout::buttonLink('Private preview','/theme-preview/'.$id.(in_array('/',$s['routes'],true)?'/':$s['routes'][0]),'site',true,true);
+        if (in_array($stage,['install','preview'],true)) $html.=AdminLayout::buttonLink('Review permissions','/admin/security?theme='.rawurlencode($s['slug']).'#csp','shield',true);
         if ($stage==='activation' && is_dir($this->config->paths()->themePath($s['slug']))) {
             $html.=AdminLayout::buttonLink('Customize','/admin/themes/customize?theme='.rawurlencode($s['slug']),'edit',true)
                 .AdminLayout::buttonLink('Manage content','/admin/collections','database',true);
@@ -315,6 +316,11 @@ final class DeliveryController
             }
             return Response::redirect('/admin/themes');
         } catch (\Throwable $e) {
+            if ($e->getCode()===409 && isset($state['slug'])) {
+                $slug=($post['step']??'')==='rollback'?($state['previous']??'default'):$state['slug'];
+                return Response::html(AdminLayout::render('Theme delivery','<p class="bp-error">Review the theme permissions in Security before trying again.</p>'
+                    .AdminLayout::buttonLink('Review permissions','/admin/security?theme='.rawurlencode($slug).'#csp','shield',true)),409);
+            }
             $message=($post['step']??'')==='exchange_connection'
                 ? 'Check the site and finish any pending deliveries. Download fresh signed settings in Press Studio and try again.'
                 : match($e->getMessage()) {

@@ -3843,3 +3843,27 @@ code {
 }
 .bp-studio-facts dt { font-weight: 600; }
 .bp-studio-facts dd { margin: .15rem 0 0; }
+
+/* Keep policy details and long source paths within the Security workspace. */
+.bp-csp { min-width: 0; overflow-wrap: anywhere; scroll-margin-top: 5rem; }
+.bp-csp details { border-top: 1px solid #e5e7eb; padding-block: .65rem; }
+.bp-csp summary { color: #07497c; font-weight: 600; cursor: pointer; }
+.bp-csp .bp-csp-actions, .bp-csp-actions form, .bp-form.bp-csp-actions {
+    display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; margin-block: .65rem;
+}
+.bp-csp-actions label { max-width: 100%; }
+.bp-csp-actions select { max-width: 100%; }
+.bp-csp .bp-csp-request { border-left: 3px solid #0e68b0; padding: .45rem .75rem; margin: .7rem 0; }
+.bp-csp .bp-csp-request p { margin: .25rem 0; }
+.bp-csp .bp-csp-request details { border: 0; padding-bottom: 0; }
+.bp-csp code, .bp-csp pre { white-space: pre-wrap; word-break: break-word; font-size: .84rem; }
+.bp-csp pre { padding: .75rem; background: #f3f4f6; }
+.bp-csp > header { flex-wrap: wrap; gap: .5rem; }
+.bp-csp > header .bp-status-badge { flex-shrink: 0; color: #07497c; background: #e6f4ff; padding: .3rem .55rem; }
+.bp-csp td small, .bp-csp-actions small { display: block; color: #4b5563; line-height: 1.5; }
+.bp-csp-actions select { margin-left: .35rem; padding: .5rem; font: inherit; background: #fff; color: #111827; border: 1px solid #cbd5e1; border-radius: .15rem; }
+.bp-csp summary + p { margin-top: .45rem; }
+@media (max-width: 600px) {
+    .bp-csp-actions, .bp-csp-actions form, .bp-csp-actions label { width: 100%; min-width: 0; }
+    .bp-csp-actions select { display: block; width: 100%; margin: .35rem 0 0; }
+}

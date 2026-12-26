@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Batoi\Press\Core;
 
+use Batoi\Press\Security\CspAnalyzer;
 use ParseError;
 use RuntimeException;
 use ZipArchive;
@@ -106,7 +107,8 @@ final class ThemeCompatibilityInspector
             }
 
             $entries[$name] = ['index' => $index, 'size' => $size, 'extension' => $extension];
-            if (in_array($extension, self::SAFE_TEXT_EXTENSIONS, true) && $size <= self::MAX_TEXT_INSPECTION_BYTES) {
+            $textLimit = in_array($extension, ['css', 'js', 'mjs', 'svg'], true) ? 2097152 : self::MAX_TEXT_INSPECTION_BYTES;
+            if (!$unsafe && in_array($extension, self::SAFE_TEXT_EXTENSIONS, true) && $size <= $textLimit) {
                 $contents = $zip->getFromIndex($index);
                 if (is_string($contents)) {
                     $text[$name] = $contents;
@@ -169,17 +171,13 @@ final class ThemeCompatibilityInspector
         $restrictedPhp = [];
         $prohibitedPhp = [];
         $invalidPhp = [];
-        $browserPolicyFiles = [];
-        $externalDependencyFiles = [];
+        $unsafeBrowserFiles = [];
         $unsafeOutputFiles = [];
         foreach ($relativeText as $name => $contents) {
             $extension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
             if (in_array($extension, ['php', 'html', 'htm'], true)
-                && preg_match('/<script\b|\son[a-z]+\s*=|(?:href|src)\s*=\s*["\']\s*javascript:/i', $contents) === 1) {
-                $browserPolicyFiles[] = $name;
-            }
-            if (preg_match('/<(?:script|img|source|iframe|link)\b[^>]*(?:src|href)\s*=\s*["\']\s*https?:\/\/|@import\s+(?:url\()?\s*["\']?https?:\/\/|url\(\s*["\']?https?:\/\//i', $contents) === 1) {
-                $externalDependencyFiles[] = $name;
+                && preg_match('/\son[a-z]+\s*=|(?:href|src)\s*=\s*["\']?\s*javascript:/i', $contents) === 1) {
+                $unsafeBrowserFiles[] = $name;
             }
             if ($extension !== 'php') {
                 continue;
@@ -216,15 +214,8 @@ final class ThemeCompatibilityInspector
         } else {
             $this->check($checks, 'press.php_syntax', 'pass', 'Inspected PHP source passed non-executing token parsing.');
         }
-        if ($browserPolicyFiles !== []) {
-            $this->check($checks, 'browser.inline_code', 'warn', 'Inline scripts, event handlers, or javascript URLs require conversion or manual review: ' . implode(', ', array_slice($browserPolicyFiles, 0, 8)));
-        } else {
-            $this->check($checks, 'browser.inline_code', 'pass', 'No inline script or event-handler patterns were detected.');
-        }
-        if ($externalDependencyFiles !== []) {
-            $this->check($checks, 'browser.external_dependencies', 'warn', 'Remote asset dependencies require availability, privacy, integrity, and CSP review: ' . implode(', ', array_slice($externalDependencyFiles, 0, 8)));
-        } else {
-            $this->check($checks, 'browser.external_dependencies', 'pass', 'No remote stylesheet, script, or CSS URL dependencies were detected.');
+        if ($unsafeBrowserFiles !== []) {
+            $this->check($checks, 'browser.inline_code', 'fail', 'Replace inline handlers and javascript URLs with local scripts using addEventListener in ' . implode(', ', array_slice($unsafeBrowserFiles, 0, 8)));
         }
         if ($unsafeOutputFiles !== []) {
             $this->check($checks, 'press.unsafe_output', 'fail', 'Direct output from request or server input was detected in: ' . implode(', ', array_slice($unsafeOutputFiles, 0, 8)));
@@ -247,7 +238,36 @@ final class ThemeCompatibilityInspector
         }
 
         $sourceType = $this->sourceType($relativeEntries, $relativeText);
-        $compatible = !$unsafe && $manifestValid && $missing === [] && $declaredAssetsMissing === [] && $restrictedPhp === [] && $browserPolicyFiles === [] && $externalDependencyFiles === [];
+        $compatible = !$unsafe && $manifestValid && $missing === [] && $declaredAssetsMissing === [] && $restrictedPhp === [] && $unsafeBrowserFiles === [];
+        if ($compatible) {
+            // Do not let oversized executable text bypass the bounded, offline inspector.
+            foreach ($relativeEntries as $path => $entry) {
+                if (in_array($entry['extension'], ['php', 'js', 'mjs', 'css', 'svg'], true) && !isset($relativeText[$path])) {
+                    $this->check($checks, 'browser.source_limit', 'fail', 'Keep each PHP template within 512 KiB and each script, stylesheet or SVG within 2 MiB.');
+                    $compatible = false;
+                    break;
+                }
+            }
+        }
+        if ($compatible) {
+            // Only identify requests here. Approval is installation-specific and checked again before a switch.
+            foreach ((array)($manifest['security']['dependencies'] ?? []) as $request) {
+                $path = $request['source'] ?? null;
+                if (!is_string($path) || !str_starts_with($path, 'assets/')) continue;
+                if (isset($relativeText[$path]) && ($relativeText[$path] !== '' || !isset($request['integrity']))) continue;
+                $entry = $relativeEntries[$path] ?? null;
+                if (!$entry || !in_array($entry['extension'], self::SAFE_BINARY_EXTENSIONS, true)) continue;
+                // An existence check is sufficient unless the manifest pins the binary's integrity.
+                $bytes = isset($request['integrity']) ? $zip->getFromIndex($entry['index']) : '';
+                if (!is_string($bytes)) throw new RuntimeException('Cannot inspect the theme assets.');
+                $relativeText[$path] = $bytes;
+            }
+            $analysis = (new CspAnalyzer())->analyze('', $relativeText);
+            $compatible = !$analysis['blocked'];
+            $this->check($checks, 'browser.csp', $compatible ? ($analysis['review'] ? 'warn' : 'pass') : 'fail',
+                $compatible ? 'Press will check permissions before activation. Review the theme in Security.'
+                    : implode(' ', array_slice($analysis['blocked'], 0, 3)));
+        }
         $repairable = !$unsafe && $pressShape && !$compatible;
         $classification = $unsafe ? 'unsafe' : ($compatible ? 'compatible' : ($repairable ? 'repairable' : 'convertible'));
         $recommendation = match ($classification) {

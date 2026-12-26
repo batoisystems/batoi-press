@@ -130,6 +130,13 @@ final class PageController
 
         try {
             $input = $this->editorInput($request->post, $originalSlug !== '' ? $originalSlug : $slug);
+            $saved = $this->pages->findBySlug($originalSlug ?: $slug);
+            $css = (string)($input['custom_css'] ?? $saved['custom_css'] ?? '');
+            $js = (string)($input['custom_js'] ?? $saved['custom_js'] ?? '');
+            if ($css !== ($saved['custom_css'] ?? '') || $js !== ($saved['custom_js'] ?? '')) {
+                if (!in_array($this->user['role'] ?? '', ['owner','admin'], true)) throw new RuntimeException('Only administrators can edit page code.');
+                (new \Batoi\Press\Security\CspManager($this->config->paths()))->checkPage($slug ?: Slug::normalize($request->input('title')), $css, $js);
+            }
             $sanitizerWarnings = (new HtmlContent($this->config->paths(), $this->config->site()))->removedMarkup((string)($input['body'] ?? ''));
             (new ContentMutationService($this->config, $this->pages, $this->posts, $this->audit, new IdempotencyStore($this->config->paths())))->saveFromAdmin(
                 'page',
@@ -255,6 +262,7 @@ final class PageController
             . '<label class="bp-field-wide">Custom CSS <textarea name="custom_css" rows="8" spellcheck="false" placeholder=".page-class { color: #111827; }">' . $this->e((string)($page['custom_css'] ?? '')) . '</textarea><span class="bp-field-help">Loaded only on this page. Enter CSS rules without a &lt;style&gt; wrapper.</span></label>'
             . '<label class="bp-field-wide">Custom JavaScript <textarea name="custom_js" rows="8" spellcheck="false" placeholder="document.addEventListener(\'DOMContentLoaded\', () => { });">' . $this->e((string)($page['custom_js'] ?? '')) . '</textarea><span class="bp-field-help">Loaded only on this page. Enter JavaScript without a &lt;script&gt; wrapper.</span></label>'
             . '</div></details>';
+        if (!in_array($this->user['role'] ?? '', ['owner','admin'], true)) $pageAssets = '';
         $pageAssets .= '<details class="bp-field-wide bp-editor-advanced"><summary>Media performance</summary><p>Select the local hero image already used in the page body. Preload applies only to this page.</p><div class="bp-form-grid">'
             . $this->input('Hero image URL', 'hero_image', (string)($page['hero_image'] ?? ''), false)
             . $this->input('Responsive image sizes', 'image_sizes', (string)($page['image_sizes'] ?? '100vw'), false);

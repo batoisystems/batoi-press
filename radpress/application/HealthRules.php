@@ -37,6 +37,18 @@ final class HealthRules
         'csp_not_enforced' => ['info', 'Review application CSP configuration and compare with external response headers.'],
     ];
 
+    /** Only fixed categories may cross the authenticated reporting boundary. */
+    public static function cspCategory(string $directive): string
+    {
+        return match ($directive) {
+            'script-src','script-src-attr','script-src-elem'=>'script',
+            'style-src','style-src-attr','style-src-elem'=>'style',
+            'img-src'=>'image', 'frame-src','frame-ancestors','child-src'=>'frame',
+            'connect-src'=>'connection', 'font-src'=>'font', 'worker-src'=>'worker',
+            'form-action'=>'form', 'media-src'=>'media', default=>'other',
+        };
+    }
+
     public static function reportCodes(): array
     {
         return array_keys(self::RULES);

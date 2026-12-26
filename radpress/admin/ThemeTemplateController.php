@@ -23,6 +23,7 @@ use Batoi\Press\Core\ThemeCompatibilityInspector;
 use Batoi\Press\Core\ThemeManager;
 use Batoi\Press\Core\ThemeInstaller;
 use Batoi\Press\Core\ThemePartial;
+use Batoi\Press\Security\CspManager;
 use Batoi\Press\Security\Csrf;
 use Batoi\Press\Security\UploadGuard;
 use RuntimeException;
@@ -127,6 +128,7 @@ final class ThemeTemplateController
             $cards .= '<div class="bp-uif-toolbar">';
             if ($theme['valid']) {
                 $cards .= AdminLayout::buttonLink('Customize', '/admin/themes/customize?theme=' . rawurlencode($slug), 'paintbrush', true);
+                if ($canDeploy) $cards .= $this->securityLink($slug);
             }
             if ($managed && !is_file($this->config->paths()->themePath($slug.'/'.ThemeInstaller::RECEIPT))) {
                 if ($theme['valid'] && $this->canReactivate($slug)) {
@@ -236,6 +238,7 @@ final class ThemeTemplateController
         } catch (\JsonException) {
             return $this->deploymentError('The theme signature or verification record contains invalid JSON.', 422);
         } catch (RuntimeException $error) {
+            if ($error->getCode() === 409 && $action === 'activate') return $this->themeChangeError($theme, $error);
             return $this->deploymentError($error->getMessage(), $action === 'stage' ? 422 : 409);
         }
 
@@ -308,15 +311,40 @@ final class ThemeTemplateController
             return $this->installStarter($request, $theme);
         }
 
-        $store = new \Batoi\Press\Content\WebsiteDocumentStore($this->config->paths(), $this->files);
-        $site = $store->read('site');
-        $revision = \Batoi\Press\Application\ContentRevision::for($site);
-        BrandAssetManager::selectTheme($site, $theme);
-        try { $store->commit('site', $site, $revision); }
+        $manager = new ThemeManager($this->config->paths(), $this->files);
+        try {
+            $manager->change(function () use ($manager, $theme): void {
+                $store = new \Batoi\Press\Content\WebsiteDocumentStore($this->config->paths(), $this->files);
+                $site = $store->read('site');
+                $revision = \Batoi\Press\Application\ContentRevision::for($site);
+                if ($this->managedTheme($theme) && !$this->canReactivate($theme)) throw new RuntimeException('Delivery changed.');
+                if (!$manager->validate($theme)['ok']) throw new RuntimeException('Theme changed.');
+                $manager->requirePolicy($theme);
+                BrandAssetManager::selectTheme($site, $theme);
+                $store->commit('site', $site, $revision);
+                (new CspManager($this->config->paths()))->invalidate();
+            });
+        }
         catch (\Batoi\Press\Content\MenuConflictException $exception) { return Response::html($this->layout('Themes', '<p class="bp-error">Settings changed during activation. Reload and try again.</p>'), 409); }
+        catch (RuntimeException $exception) {
+            return $this->themeChangeError($theme, $exception);
+        }
         $this->audit->record((string)($this->user['username'] ?? 'admin'), 'theme.activated', $theme, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
 
         return Response::redirect('/admin/themes');
+    }
+
+    private function securityLink(string $slug): string
+    {
+        return AdminLayout::buttonLink('Review permissions', '/admin/security?theme=' . rawurlencode($slug) . '#csp', 'shield', true);
+    }
+
+    private function themeChangeError(string $theme, RuntimeException $error): Response
+    {
+        $message = $error->getCode() === 409 ? $error->getMessage() : 'Press could not confirm this change. Check the theme files and permissions before trying again.';
+        $body = '<p class="bp-error">' . $this->e($message) . '</p>';
+        if (($this->user['role'] ?? '') === 'owner') $body .= $this->securityLink($theme) . ' ';
+        return Response::html($this->layout('Themes', $body . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true)), 409);
     }
 
     private function installStarter(Request $request, string $theme): Response
@@ -333,6 +361,7 @@ final class ThemeTemplateController
         try {
             $details = (new ThemeStarter($this->config, $this->files))->install($theme, $actor, $enableMaps, $revision);
         } catch (RuntimeException $error) {
+            if ($error->getCode() === 409) return $this->themeChangeError($theme, $error);
             return Response::html($this->layout('Themes', '<p class="bp-error" role="alert">' . $this->e($error->getMessage()) . '</p>'
                 . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true)), 409);
         }
@@ -378,6 +407,7 @@ final class ThemeTemplateController
             }
             $slug = (new ThemeInstaller($this->config->paths(), $this->files))->install((string)$file['tmp_name'], (string)$file['name']);
         } catch (RuntimeException $exception) {
+            if ($exception->getCode() === 409) return $this->themeChangeError($this->activeTheme(), $exception);
             return Response::html($this->layout('Themes', '<p class="bp-error">' . $this->e($exception->getMessage()) . '</p><p>' . AdminLayout::buttonLink('Back to themes', '/admin/themes', 'back', true) . '</p>'), 400);
         }
 
@@ -401,12 +431,22 @@ final class ThemeTemplateController
             return Response::html($this->layout('Themes', '<p class="bp-error">Choose a unique name for the duplicated theme.</p>'), 400);
         }
         $target = $this->config->paths()->themePath($slug);
-        (new ThemeInstaller($this->config->paths(), $this->files))->copyDirectory($this->config->paths()->themePath($sourceSlug), $target);
-        $manifest = $this->files->readJson($target . '/theme.json');
-        $manifest['name'] = $name;
-        $manifest['slug'] = $slug;
-        unset($manifest['starter']); // The starter belongs to the original theme and its content identifiers.
-        $this->files->writeJson($target . '/theme.json', $manifest);
+        $manager = new ThemeManager($this->config->paths(), $this->files);
+        try {
+            $manager->change(function () use ($manager, $sourceSlug, $slug, $target, $name): void {
+                if (file_exists($target) || is_link($target) || $this->activeTheme() === $slug) throw new RuntimeException('Theme exists.');
+                $source = $this->config->paths()->themePath($sourceSlug);
+                $manifest = $this->files->readJson($source . '/theme.json');
+                $manifest['name'] = $name;
+                $manifest['slug'] = $slug;
+                unset($manifest['starter']); // A duplicate never inherits starter content or security approvals.
+                $manager->requirePolicy($slug, $source, ['theme.json' => json_encode($manifest, JSON_THROW_ON_ERROR)], true);
+                (new ThemeInstaller($this->config->paths(), $this->files))->copyDirectory($source, $target);
+                $this->files->writeJson($target . '/theme.json', $manifest);
+            });
+        } catch (RuntimeException $error) {
+            return $this->themeChangeError($slug, $error);
+        }
         $this->audit->record((string)($this->user['username'] ?? 'admin'), 'theme.duplicated', $sourceSlug . ':' . $slug, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
         return Response::redirect('/admin/themes');
     }
@@ -427,6 +467,7 @@ final class ThemeTemplateController
                 if ($action === 'preview') return $this->preview($slug, 'home', $regions->selections($request->post));
                 $input = ['action' => $action, 'version' => $request->input('version')] + $request->post;
                 $regions->saveLayout($slug, $input, $request->input('revision'), $this->user['username']);
+                (new CspManager($paths))->invalidate();
             } catch (RuntimeException $error) {
                 return Response::html($this->layout('Customize', '<p class="bp-error">Check the selected regions and reload the latest settings.</p>'
                     . AdminLayout::buttonLink('Reload settings', $url, 'back')), 409);
@@ -537,6 +578,11 @@ final class ThemeTemplateController
             }
         }
         $theme = $this->resolveTheme($theme);
+        try {
+            (new ThemeManager($this->config->paths()))->requirePolicy($theme, inactive: true);
+        } catch (RuntimeException $error) {
+            return $this->themeChangeError($theme, $error);
+        }
         $site = $this->config->site();
         BrandAssetManager::selectTheme($site, $theme);
         $files = new FileStore();
@@ -625,7 +671,7 @@ final class ThemeTemplateController
 
         $body = $response->content();
         $body = str_replace('</head>', '<style>' . $this->previewCss() . '</style></head>', $body);
-        return Response::html($body);
+        return $response->withContent($body, 200)->withHeader('Cache-Control', 'private, no-store');
     }
 
     private function previewPage(string $template): array
@@ -723,7 +769,9 @@ final class ThemeTemplateController
         $body = AdminLayout::pageHeader(
             (string)$template['label'],
             (string)$template['description'],
-            AdminLayout::buttonLink('Back to templates', '/admin/theme-templates?theme=' . rawurlencode($theme), 'back', true) . AdminLayout::buttonLink('View site', '/', 'site', true)
+            AdminLayout::buttonLink('Back to templates', '/admin/theme-templates?theme=' . rawurlencode($theme), 'back', true)
+                . (($this->user['role'] ?? '') === 'owner' ? $this->securityLink($theme) : '')
+                . AdminLayout::buttonLink('View site', '/', 'site', true)
         );
         $body .= '<p role="status" data-bp-save-status>' . $this->e($message) . '</p>';
         if ($key === 'manifest') {
@@ -887,15 +935,35 @@ JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>
         }
 
         try {
-            $this->snapshot($theme, $key, $path);
-            $this->files->write($path, $source);
-            if ($template['type'] === 'php' && function_exists('opcache_invalidate')) opcache_invalidate($path, true);
+            $this->publishTemplate($theme, $key, $path, $source);
         } catch (RuntimeException $exception) {
+            if ($exception->getCode() === 409) return $this->themeChangeError($theme, $exception);
             return Response::html($this->layout('Theme Templates', '<p class="bp-error">' . 'Unable to save. Check theme and snapshot directory permissions.' . '</p><p>' . AdminLayout::buttonLink('Back to editor', '/admin/theme-templates/edit/' . rawurlencode($theme) . '/' . rawurlencode($key), 'back', true) . '</p>'), 500);
         }
 
         $this->audit->record((string)($this->user['username'] ?? 'admin'), 'theme.template.updated', $theme . ':' . $key, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
         return Response::redirect('/admin/theme-templates/edit/' . rawurlencode($theme) . '/' . rawurlencode($key), 303);
+    }
+
+    private function publishTemplate(string $theme, string $key, string $path, string $source): void
+    {
+        $paths = $this->config->paths();
+        $manager = new ThemeManager($paths, $this->files);
+        $manager->change(function () use ($manager, $paths, $theme, $key, $path, $source): void {
+            $site = (new \Batoi\Press\Content\WebsiteDocumentStore($paths, $this->files))->read('site');
+            $relative = $this->template($theme, $key)['file'];
+            if ($relative === 'theme.json') {
+                $manifest = json_decode($source, true);
+                if (!is_array($manifest)) throw new RuntimeException('Invalid theme manifest.', 409);
+                $validation = $manager->validate($theme, candidate: $manifest);
+                if (!$validation['ok']) throw new RuntimeException(implode(' ', array_slice($validation['errors'], 0, 3)), 409);
+            }
+            $manager->requirePolicy($theme, overrides: [$relative => $source], inactive: $manager->activeSlug($site) !== $theme);
+            $this->snapshot($theme, $key, $path);
+            $this->files->write($path, $source);
+            if (str_ends_with($path, '.php') && function_exists('opcache_invalidate')) opcache_invalidate($path, true);
+            (new CspManager($paths))->invalidate();
+        });
     }
 
     public function restore(Request $request): Response
@@ -920,10 +988,9 @@ JSON) . '</code></pre><p>Save the manifest for the active theme, then add <code>
                 throw new RuntimeException('Snapshot not found.');
             }
             $target = $this->templatePath($theme, $key);
-            $this->snapshot($theme, $key, $target);
-            $this->files->write($target, $this->files->read($snapshotPath));
-            if (str_ends_with($target, '.php') && function_exists('opcache_invalidate')) opcache_invalidate($target, true);
+            $this->publishTemplate($theme, $key, $target, $this->files->read($snapshotPath));
         } catch (RuntimeException $exception) {
+            if ($exception->getCode() === 409) return $this->themeChangeError($theme, $exception);
             return Response::html($this->layout('Theme Templates', '<p class="bp-error">' . 'Unable to save. Check theme and snapshot directory permissions.' . '</p><p>' . AdminLayout::buttonLink('Back to editor', '/admin/theme-templates/edit/' . rawurlencode($theme) . '/' . rawurlencode($key), 'back', true) . '</p>'), 400);
         }
 

@@ -5,6 +5,7 @@ namespace Batoi\Press\Application;
 
 use Batoi\Press\Content\WebsiteDocumentStore;
 use Batoi\Press\Core\{BrandAssetManager, Config, FileStore, ThemeCompatibilityInspector, ThemeInstaller, ThemeManager};
+use Batoi\Press\Security\CspManager;
 use Batoi\Press\Update\ReleaseSignature;
 use RuntimeException;
 
@@ -96,12 +97,14 @@ final class ThemeDeployment
             }
             $this->assertTheme($slug, true, $previous === $slug);
             if ($previous === $slug) return ['active' => $slug, 'changed' => false];
+            (new ThemeManager($paths))->requirePolicy($slug);
             $revision = ContentRevision::for($site);
             $this->files->writeJson($paths->dataPath('theme-deployments/' . $slug . '.json'), ['deployment' => $slug, 'previous' => $previous]);
             BrandAssetManager::selectTheme($site, $slug);
             $store->commit('site', $site, $revision);
+            (new CspManager($paths))->invalidate();
             return ['active' => $slug, 'previous' => $previous, 'changed' => true];
-        });
+        }, publication: true);
     }
 
     public function checkStaged(string $slug): void
@@ -223,11 +226,13 @@ final class ThemeDeployment
             }
             $previous = (string)($rollback['previous'] ?? '');
             $this->assertTheme($previous, historical: true);
+            (new ThemeManager($paths))->requirePolicy($previous);
             $revision = ContentRevision::for($site);
             BrandAssetManager::selectTheme($site, $previous);
             $store->commit('site', $site, $revision);
+            (new CspManager($paths))->invalidate();
             return ['active' => $previous, 'previous' => $slug, 'changed' => true];
-        });
+        }, publication: true);
     }
 
     private function assertTheme(string $slug, bool $requireSigned = false, bool $historical = false): array
@@ -362,7 +367,7 @@ final class ThemeDeployment
         return $result;
     }
 
-    private function locked(callable $operation): mixed
+    private function locked(callable $operation, bool $publication = false): mixed
     {
         $dir = $this->config->paths()->dataPath('theme-deployments');
         if (is_link($dir) || (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) || is_link($dir . '/operation.lock')) {
@@ -372,7 +377,7 @@ final class ThemeDeployment
         if ($lock === false) throw new RuntimeException('Unable to open the theme deployment lock.');
         try {
             if (!flock($lock, LOCK_EX)) throw new RuntimeException('Unable to lock theme deployment.');
-            return $operation();
+            return $publication ? (new ThemeManager($this->config->paths()))->change($operation) : $operation();
         } finally {
             fclose($lock);
         }

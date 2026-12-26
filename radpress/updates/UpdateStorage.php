@@ -21,6 +21,7 @@ final class UpdateStorage
         '0242ed58c142ad013819ad1cd23060958c088203b967671abc963ffef3dd9994', // 3.2
         '75b29eaf4e80c520b12566c7c3bf8406861263120b9bd68ae2a8cf6d8038d3aa', // 4.15
         'ecf39b51571a8c52da8f73430dcbef80b23be3e1c6c30af3c0306617c7a8e039', // 4.17
+        '02f04be8963d624520a3c81a22d7217ba42f52d4e0f8c54b5135978d4111e4cc', // 4.21
     ];
     // Fresh-install defaults excluded from the upgrade inventory by the package builder.
     private const DEFAULTS = [

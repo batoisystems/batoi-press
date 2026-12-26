@@ -65,6 +65,11 @@ final class MachineAuthenticator
         }
 
         $granted = is_array($access['scopes'] ?? null) ? $access['scopes'] : [];
+        if (in_array(AccessTokenRepository::CSP_SCOPE, $granted, true)
+            && ($requiredScopes !== [AccessTokenRepository::CSP_SCOPE]
+                || !in_array($request->path, ['/api/v2/csp/validate','/api/v2/csp/rebuild'], true))) {
+            throw new MachineAccessException('This credential is limited to CSP maintenance.', 403, 'insufficient_scope');
+        }
         if (array_intersect($granted, AccessTokenRepository::BACKUP_SCOPES)
             && (!array_intersect($requiredScopes, AccessTokenRepository::BACKUP_SCOPES)
                 || !\Batoi\Press\Api\BackupApi::handles($request->path))) {

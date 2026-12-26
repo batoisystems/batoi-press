@@ -328,6 +328,14 @@ final class UpdateRunner
             return $this->failAndRollback($error->getMessage(), (string)($backup['path'] ?? ''), $maintenance, $installedTargets, $createdDirectories);
         }
 
+        // The committed theme may be preserved or replaced. Never carry an earlier derived policy across versions.
+        try {
+            $policies = new \Batoi\Press\Security\CspManager($this->paths);
+            $policies->invalidate();
+            $policies->rebuild();
+        } catch (\Throwable) {
+            error_log('Review CSP generation in Security after the upgrade.');
+        }
         $maintenance->disable();
         // Only after installation, health checks and the release record have succeeded.
         // Housekeeping must never trigger rollback of a healthy update.

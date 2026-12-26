@@ -5,7 +5,7 @@ namespace Batoi\Press\Application;
 
 use Batoi\Press\Content\{PageRepository, PostRepository, PublicationState};
 use Batoi\Press\Core\{Config, FileStore, HtmlContent, MaintenanceMode, Request, Router, RuntimeCapabilities, Theme, ThemeManager};
-use Batoi\Press\Security\SecurityHeaders;
+use Batoi\Press\Security\{CspManager, CspMigration, CspReports, SecurityHeaders};
 use Batoi\Press\Update\UpdateHealthCheck;
 use Throwable;
 
@@ -40,7 +40,7 @@ final class HealthAssessment
             'base_url' => HealthIdentity::base($this->config->site()),
             'press_version' => preg_match('/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-z0-9.-]{1,80})?$/iD', $version) ? $version : null,
             'theme_id' => (new ThemeManager($this->config->paths()))->activeSlug($this->config->site()),
-            'capabilities' => ['reporting_version' => 1, 'findings_path' => $this->mount . HealthReports::FINDINGS,
+            'capabilities' => ['reporting_version' => 1, 'csp_reporting_version' => 1, 'findings_path' => $this->mount . HealthReports::FINDINGS,
                 'coverage_path' => $this->mount . HealthReports::COVERAGE, 'max_limit' => 100,
                 'batch_limit' => self::MAX_RECORDS, 'inventory_limit' => HealthInventory::MAX_ENTRIES,
                 'types' => ['site', 'page', 'post'], 'severities' => ['error', 'warning', 'info'], 'codes' => HealthRules::reportCodes()],
@@ -51,7 +51,8 @@ final class HealthAssessment
     public function fingerprint(array $facts, array $inventory): string
     {
         return ContentRevision::for([$facts, $inventory['fingerprint'], $this->config->site(), SecurityHeaders::configured($this->config),
-            $inventory['theme_revision'] ?? null, $this->config->integrations()['analytics_measurement_id'] ?? null]);
+            $inventory['theme_revision'] ?? null, CspManager::permissionStamp($this->config->paths()),
+            $this->config->security()['headers'] ?? [], $this->config->integrations()]);
     }
 
     public function build(array $facts, array $inventory, int $now, array $work = []): array
@@ -121,12 +122,47 @@ final class HealthAssessment
         ];
         $summary['reporting'] = HealthEvidence::summarize($this->config, $coverage, $rows, $now)
             + HealthOperations::collect($this->config->paths(), time());
+        // Operational totals travel only with the owner's existing reporting consent.
+        $summary['reporting']['security']['csp'] = $this->cspEvidence($now);
         $order = ['error' => 0, 'warning' => 1, 'info' => 2];
         usort($findings, static fn (array $a, array $b): int => $order[$a['severity']] <=> $order[$b['severity']] ?: strcmp($a['key'], $b['key']));
         $counts = ['error' => 0, 'warning' => 0, 'info' => 0];
         foreach ($findings as $finding) ++$counts[$finding['severity']];
         return ['summary' => $summary + ['finding_counts' => $counts], 'findings' => $findings,
             'work' => $summary['in_progress'] ? $progress : [], 'rows' => $rows, 'population' => $population, 'observe' => $observe];
+    }
+
+    private function cspEvidence(int $now): array
+    {
+        try {
+            $manager = new CspManager($this->config->paths());
+            $policy = $manager->summary(true);
+            $migration = (new CspMigration($this->config))->assess();
+            $status = CspMigration::status($policy);
+            $blocked = [];
+            foreach ((new CspReports($this->config))->recent() as $row) {
+                $category = HealthRules::cspCategory($row['directive']);
+                $blocked[$category] = ($blocked[$category] ?? 0) + $row['count'];
+            }
+            $timestamp = static function (mixed $value): ?string {
+                return is_string($value) && ($time = strtotime($value)) ? self::utc($time) : null;
+            };
+            $version = $policy['version'] ?? '';
+            $local = SecurityHeaders::configured($this->config)['configured_csp_mode'];
+            return $status + [
+                'state'=>'complete', 'source'=>'installation', 'observed_at'=>self::utc($now),
+                'configured_mode'=>$migration['mode'], 'native_mode'=>$local, 'external_mode'=>'unknown',
+                'managed'=>$migration['managed'], 'custom'=>$migration['custom'],
+                'theme_version'=>is_string($version) && preg_match('/^\d+\.\d+(?:\.\d+)?(?:[-+][a-z0-9.-]{1,40})?$/iD', $version) ? $version : null,
+                'generated_at'=>$timestamp($policy['generated_at'] ?? null),
+                'validated_at'=>$timestamp($policy['validated_at'] ?? null),
+                'violations_7d'=>array_sum($blocked), 'blocked_by_category'=>(object)$blocked,
+                'hosting_review'=>!empty($migration['conflicts']), 'migration_ready'=>$migration['ready'] && $status['compatible'],
+                'recommendation'=>$status['compatible'] ? $migration['recommendation'] : 'Review theme dependencies in Press Admin.',
+            ];
+        } catch (Throwable) {
+            return HealthEvidence::unavailable('evidence_unavailable');
+        }
     }
 
     private function evaluate(array $facts, array $inventory, int $now, array &$homepage, array &$findings,

@@ -107,6 +107,10 @@ final class ContentTransaction
                 $this->writeJournal($type, $journal);
                 $this->tick('committed');
                 $this->preserveReceipt($journal);
+                if ($type === 'page' && (!empty($current['custom_css']) || !empty($current['custom_js'])
+                    || !empty($meta['custom_css']) || !empty($meta['custom_js']))) {
+                    (new \Batoi\Press\Security\CspManager($this->paths))->invalidate();
+                }
                 return $meta;
             } catch (Throwable $error) {
                 // Preflight recovery checks every file before modifying any; unknown edits fail closed.

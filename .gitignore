@@ -7,6 +7,8 @@
 !/specs/theme-management-implementation-plan.md
 !/specs/admin-console-page-standardization-review.md
 !/specs/backup-management-recovery-4.20.0.md
+!/specs/automatic-csp-4.21.0.md
+!/specs/batoi-platform-press-csp-prompt.md
 /tools/
 !/.github/
 !/.github/workflows/

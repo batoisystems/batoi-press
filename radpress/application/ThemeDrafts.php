@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace Batoi\Press\Application;
 
 use Batoi\Press\Core\{Config, FileStore, UifThemeKit};
-use Batoi\Press\Security\{MachineAccessPolicy, SecretStore};
+use Batoi\Press\Security\{CspAnalyzer, MachineAccessPolicy, SecretStore};
 
 /** Immutable, data-only theme drafts. No install, file-edit or activation authority. */
 final class ThemeDrafts
@@ -25,6 +25,9 @@ final class ThemeDrafts
         catch (\RuntimeException $error) { throw new ContentMutationException($error->getMessage(),'theme_invalid',422); }
         try { $files = $kit->files($definition); }
         catch (\Throwable) { throw new ContentMutationException('Bundled theme compilation is unavailable. Ask the owner to check the installation.','theme_unavailable',503); }
+        if ((new CspAnalyzer())->analyze('', $files)['blocked']) {
+            throw new ContentMutationException('The compiled theme failed browser security checks. Ask the owner to review the bundled source.', 'theme_invalid', 422);
+        }
         $inventory = [];
         foreach ($files as $name => $body) $inventory[$name] = hash('sha256',$body);
         ksort($inventory);

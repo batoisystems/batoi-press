@@ -20,18 +20,25 @@ final class SecurityHeaders
 
         $mode = strtolower((string)($settings['csp_mode'] ?? 'report-only'));
         $customPolicy = array_key_exists('content_security_policy', $settings);
-        $policy = (string)($settings['content_security_policy'] ?? self::defaultPolicy($request, $config, $mode === 'enforce'));
-        if (!$customPolicy) {
-            // An in-place update can load this class after an older Response was instantiated.
-            // Missing hash support must fail closed, not turn a successful update into a fatal error.
-            $policy = self::withInlineScriptHashes($policy, method_exists($response, 'inlineScriptHashes') ? $response->inlineScriptHashes() : []);
+        $preview = CspPolicy::preview($request);
+        $policy = $customPolicy ? (string)$settings['content_security_policy'] : ($mode === 'off' || $preview ? ''
+            : (new CspPolicy())->build($config, $request, $response, $mode === 'enforce' && self::https($request)));
+        if ($preview) {
+            $candidate = (new CspPolicy())->build($config, $request, $response, self::https($request));
+            $policy = $customPolicy && $policy !== '' && $mode === 'enforce' ? $policy . ', ' . $candidate : $candidate;
+            $mode = 'enforce';
         }
         if ($policy !== '' && $mode !== 'off') {
             $header = $mode === 'enforce' ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only';
             $policy = preg_replace('/[\r\n]+/', ' ', $policy) ?? $policy;
-            $existing = (string)($response->headers()[$header] ?? '');
+            $existing = '';
+            foreach ($response->headers() as $name => $value) {
+                if (strcasecmp($name, $header) === 0) { $existing = (string)$value; $header = $name; }
+            }
             // Multiple CSP policies are intersected by browsers; never replace a route's sandbox.
-            $response = $response->withHeader($header, $existing !== '' ? $existing . ', ' . $policy : $policy);
+            if ($existing !== $policy && !str_ends_with($existing, ', ' . $policy)) {
+                $response = $response->withHeader($header, $existing !== '' ? $existing . ', ' . $policy : $policy);
+            }
         }
         if (self::https($request) && ($settings['hsts'] ?? true) === true) {
             $maxAge = max(300, min(63072000, (int)($settings['hsts_max_age'] ?? 31536000)));
@@ -55,65 +62,6 @@ final class SecurityHeaders
                 'origin-when-cross-origin', 'same-origin', 'strict-origin', 'strict-origin-when-cross-origin', 'unsafe-url'], true) ? $referrer : 'unknown',
             'configured_mime_policy' => 'nosniff',
         ];
-    }
-
-    private static function defaultPolicy(Request $request, Config $config, bool $enforced): string
-    {
-        $integrations = $config->integrations();
-        $scriptSources = ["'self'", 'https://cdn.jsdelivr.net'];
-        $connectSources = ["'self'"];
-        $frameSources = ['https://www.youtube.com', 'https://youtube.com', 'https://www.youtube-nocookie.com', 'https://youtube-nocookie.com', 'https://player.vimeo.com'];
-        if (str_starts_with($request->path, '/admin/')) $frameSources[] = "'self'"; // Sandboxed source-editor previews.
-        $styleSources = ["'self'", "'unsafe-inline'"];
-        $fontSources = ["'self'", 'data:'];
-        if (preg_match('/^G-[A-Z0-9]{4,20}$/', strtoupper((string)($integrations['analytics_measurement_id'] ?? ''))) === 1) {
-            $scriptSources[] = 'https://www.googletagmanager.com';
-            $connectSources[] = 'https://*.google-analytics.com';
-        }
-        if (trim((string)($integrations['recaptcha_site_key'] ?? '')) !== '' || ($integrations['recaptcha_custom_theme'] ?? false) === true) {
-            $scriptSources[] = 'https://www.google.com/recaptcha/';
-            $scriptSources[] = 'https://www.gstatic.com/recaptcha/';
-            $connectSources[] = 'https://www.google.com/recaptcha/';
-            $frameSources[] = 'https://www.google.com/recaptcha/';
-            $frameSources[] = 'https://recaptcha.google.com/recaptcha/';
-        }
-        if (($integrations['google_maps_embed'] ?? false) === true) {
-            // Support shared Maps embeds and Embed API URLs without allowing
-            // every Google page or adding Maps JavaScript permissions.
-            $frameSources[] = 'https://www.google.com/maps/embed';
-            $frameSources[] = 'https://www.google.com/maps/embed/';
-        }
-        $fontUrl = (string)($config->site()['font_stylesheet_url'] ?? '');
-        $fontHost = filter_var($fontUrl, FILTER_VALIDATE_URL) ? parse_url($fontUrl, PHP_URL_HOST) : null;
-        if (is_string($fontHost) && $fontHost !== '') {
-            $styleSources[] = 'https://' . $fontHost;
-            if ($fontHost === 'fonts.googleapis.com') $fontSources[] = 'https://fonts.gstatic.com';
-        }
-        $directives = [
-            "default-src 'self'",
-            "base-uri 'self'",
-            "object-src 'none'",
-            "frame-ancestors 'none'",
-            "form-action 'self'" . ((new \Batoi\Press\Commerce\StoreSettings($config))->read()['enabled'] ? ' https://checkout.stripe.com' : ''),
-            "img-src 'self' data: https:",
-            'font-src ' . implode(' ', array_unique($fontSources)),
-            'style-src ' . implode(' ', array_unique($styleSources)),
-            'script-src ' . implode(' ', array_unique($scriptSources)),
-            'connect-src ' . implode(' ', array_unique($connectSources)),
-            "media-src 'self' https:",
-            'frame-src ' . implode(' ', array_unique($frameSources)),
-        ];
-        // Browsers ignore this directive (and warn) in a report-only policy.
-        if ($enforced && self::https($request)) {
-            $directives[] = 'upgrade-insecure-requests';
-        }
-        return implode('; ', $directives);
-    }
-
-    private static function withInlineScriptHashes(string $policy, array $hashes): string
-    {
-        if ($hashes === []) return $policy;
-        return preg_replace('/\bscript-src\s+([^;]*)/i', 'script-src $1 ' . implode(' ', array_unique($hashes)), $policy, 1) ?? $policy;
     }
 
     private static function https(Request $request): bool

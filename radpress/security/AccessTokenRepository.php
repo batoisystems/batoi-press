@@ -16,6 +16,7 @@ final class AccessTokenRepository
     use StudioGrants;
 
     // Dedicated installation tokens only. Keep the OAuth and general scope catalogue unchanged.
+    public const CSP_SCOPE = 'csp:manage';
     public const BACKUP_SCOPES = ['backup:read', 'backup:create', 'backup:manage'];
 
     public const SCOPES = [
@@ -70,19 +71,21 @@ final class AccessTokenRepository
             throw new InvalidArgumentException('Access token expiry must be in the future.');
         }
         $backup = array_intersect($normalizedScopes, self::BACKUP_SCOPES) !== [];
-        if ($backup) {
+        $csp = in_array(self::CSP_SCOPE, $normalizedScopes, true);
+        if ($csp || $backup) {
+            $kind = $csp ? 'CSP' : 'backup';
             $base = HealthIdentity::base(\Batoi\Press\Core\Config::load($this->paths->root())->site());
             if (!$base || !str_starts_with($base, 'https://')) {
-                throw new InvalidArgumentException('Configure the HTTPS Base URL before issuing a backup token.');
+                throw new InvalidArgumentException("Configure the HTTPS Base URL before issuing a $kind token.");
             }
-            if ($principal !== $issuedBy || !$expiresAt || array_diff($normalizedScopes, self::BACKUP_SCOPES)) {
-                throw new InvalidArgumentException('Issue a separate expiring backup token under your own Owner account.');
+            if ($principal !== $issuedBy || !$expiresAt || array_diff($normalizedScopes, $csp ? [self::CSP_SCOPE] : self::BACKUP_SCOPES)) {
+                throw new InvalidArgumentException("Issue a separate expiring $kind token under your own Owner account.");
             }
             $allowed = (new MachineAccessPolicy($this->paths))->resolve([
                 'principal_username' => $principal, 'scopes' => $normalizedScopes, 'created_at' => $now->format(DATE_ATOM),
             ]);
             if (array_diff($normalizedScopes, $allowed['scopes'] ?? [])) {
-                throw new InvalidArgumentException('Backup access requires an active Owner and allowed backup scopes.');
+                throw new InvalidArgumentException("An active Owner and allowed $kind scopes are required.");
             }
         }
 
@@ -105,7 +108,8 @@ final class AccessTokenRepository
             'revoked_at' => null,
         ];
         if ($backup) $record['backup_base_url'] = $base;
-        if ($backup || in_array('health:read', $normalizedScopes, true)) {
+        if ($csp) $record['csp_base_url'] = $base;
+        if ($csp || $backup || in_array('health:read', $normalizedScopes, true)) {
             $record['reporting_installation_id'] = (new HealthIdentity($this->paths))->initialize();
         }
         $usersPath = $this->paths->configPath('users.json');
@@ -282,7 +286,7 @@ final class AccessTokenRepository
         $normalized = [];
         foreach ($scopes as $scope) {
             $scope = strtolower(trim((string)$scope));
-            if (!in_array($scope, self::SCOPES, true) && !in_array($scope, self::BACKUP_SCOPES, true)) {
+            if (!in_array($scope, self::SCOPES, true) && $scope !== self::CSP_SCOPE && !in_array($scope, self::BACKUP_SCOPES, true)) {
                 throw new InvalidArgumentException('Unsupported access token scope: ' . $scope);
             }
             $normalized[$scope] = true;
@@ -312,7 +316,7 @@ final class AccessTokenRepository
             'last_health_read_at' => $record['last_health_read_at'] ?? null,
             'last_used_at' => $record['last_used_at'] ?? null,
             'active' => $this->active($record),
-        ] + array_intersect_key($record, ['studio' => true, 'backup_base_url' => true]);
+        ] + array_intersect_key($record, ['studio' => true, 'backup_base_url' => true, 'csp_base_url' => true]);
     }
 
     private function read(): array

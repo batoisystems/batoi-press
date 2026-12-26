@@ -14,22 +14,19 @@ final class ThemeInstaller
 
     public function __construct(private readonly Paths $paths, private readonly FileStore $files = new FileStore()) {}
 
-    private const REQUIRED_THEME_FILES = [
-        'theme.json',
-        'layouts/base.php',
-        'layouts/page.php',
-        'layouts/post.php',
-        'layouts/blog.php',
-        'layouts/archive.php',
-        'layouts/404.php',
-    ];
-
     private const UPLOAD_EXTENSIONS = ['php', 'json', 'css', 'js', 'mjs', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'map', 'txt', 'md'];
     private const MAX_THEME_FILES = 500;
     private const MAX_THEME_FILE_BYTES = 5242880;
     private const MAX_THEME_EXTRACTED_BYTES = 52428800;
 
     public function install(string $uploadPath, string $originalName, ?array $deployment = null, string $activeSlug = ''): string
+    {
+        return (new ThemeManager($this->paths, $this->files))->change(
+            fn() => $this->publish($uploadPath, $originalName, $deployment, $activeSlug)
+        );
+    }
+
+    private function publish(string $uploadPath, string $originalName, ?array $deployment, string $activeSlug): string
     {
         if (!class_exists(ZipArchive::class)) {
             throw new RuntimeException('Theme uploads require the PHP Zip extension.');
@@ -104,7 +101,6 @@ final class ThemeInstaller
             $zipOpen = false;
 
             $source = $this->locateThemeRoot($tmp);
-            $this->validateThemeRoot($source);
             $slug = $this->themeSlugFromUpload($source, $originalName);
             $target = $this->paths->themePath($slug);
             if (isset(DeliveryPackage::EXCHANGE_THEMES[$slug]) && file_exists($target)) {
@@ -113,6 +109,13 @@ final class ThemeInstaller
             if (str_starts_with($slug, self::DEPLOYMENT_PREFIX) !== ($deployment !== null)) {
                 throw new RuntimeException('Signed deployments require a versioned theme slug beginning with ' . self::DEPLOYMENT_PREFIX . '.');
             }
+            if (is_link($target)) throw new RuntimeException('Cannot install into a linked theme.');
+            $site = (new \Batoi\Press\Content\WebsiteDocumentStore($this->paths, $this->files))->read('site');
+            $manager = new ThemeManager($this->paths, $this->files);
+            $validation = $manager->validate($slug, $source);
+            if (!$validation['ok']) throw new RuntimeException('Theme cannot be installed. ' . implode(' ', array_slice($validation['errors'], 0, 3)));
+            $configured = $manager->sanitizeSlug((string)($site['theme'] ?? 'default'));
+            $manager->requirePolicy($slug, $source, inactive: $slug !== $configured && $slug !== $activeSlug);
             $manifest = $this->files->readJson($source . '/theme.json');
             if (isset($manifest['starter'])) {
                 ThemeStarterPackage::read($source, $slug, $this->files);
@@ -136,28 +139,36 @@ final class ThemeInstaller
                     }
                 }
                 if (file_exists($target) || is_link($target)) throw new RuntimeException('This deployment slug already exists. Sign a package with a new versioned slug.');
-                if ($slug === $activeSlug) throw new RuntimeException('Select an installed theme before staging the missing active theme slug.');
+                if ($slug === $activeSlug || $slug === $configured) throw new RuntimeException('Select an installed theme before staging the missing active theme slug.');
                 $this->files->writeJson($source . '/' . self::RECEIPT, $receipt);
             }
             $staging = $this->paths->themePath('.install-' . $slug . '-' . bin2hex(random_bytes(3)));
             $this->copyDirectory($source, $staging);
-            if ($deployment !== null && self::inventory($staging) !== $receipt['files']) {
+            if (self::inventory($staging) !== ($receipt['files'] ?? self::inventory($source))) {
                 throw new RuntimeException('Theme staging copy did not match the verified theme.');
             }
             if (is_dir($target)) {
-                $backup = $this->paths->dataPath('versions/theme-packages/' . $slug . '/' . date('Ymd-His'));
+                $token = bin2hex(random_bytes(8));
+                $backup = $this->paths->dataPath('versions/theme-packages/' . $slug . '/' . date('Ymd-His') . '-' . $token);
                 $this->copyDirectory($target, $backup);
-                $rollback = $this->paths->themePath('.rollback-' . $slug . '-' . bin2hex(random_bytes(3)));
+                $rollback = $this->paths->themePath('.rollback-' . $slug . '-' . $token);
+                $journal = $this->paths->dataPath('locks/theme-publication.json');
+                $this->files->writeJson($journal, compact('slug', 'token'));
                 if (!rename($target, $rollback)) {
+                    unlink($journal);
                     throw new RuntimeException('Unable to prepare the existing theme for upgrade.');
                 }
                 if (!rename($staging, $target)) {
-                    rename($rollback, $target);
+                    if (rename($rollback, $target)) unlink($journal);
                     throw new RuntimeException('Unable to publish the validated theme upgrade.');
                 }
-                $this->removeDirectory($rollback);
             } elseif (!rename($staging, $target)) {
                 throw new RuntimeException('Unable to publish the validated theme.');
+            }
+            $manager->refreshPackage($slug);
+            if (isset($journal)) {
+                unlink($journal);
+                $this->removeDirectory($rollback);
             }
         } finally {
             if (($zipOpen ?? false) && isset($zip) && $zip instanceof ZipArchive) {
@@ -234,25 +245,6 @@ final class ThemeInstaller
         return $matches[0];
     }
 
-    private function validateThemeRoot(string $source): void
-    {
-        foreach (self::REQUIRED_THEME_FILES as $file) {
-            if (!is_file($source . '/' . $file)) {
-                throw new RuntimeException('Theme ZIP is missing required file: ' . $file);
-            }
-        }
-        $manifest = $this->files->readJson($source . '/theme.json');
-        $slug = (new ThemeManager($this->paths, $this->files))->sanitizeSlug((string)($manifest['slug'] ?? $manifest['name'] ?? 'theme'));
-        $normalized = (new ThemeManager($this->paths, $this->files))->normalizeManifest($slug, $manifest);
-        foreach (['styles', 'scripts'] as $group) {
-            foreach ($normalized['assets'][$group] as $entry) {
-                if (!is_file($source . '/assets/' . (string)$entry['file'])) {
-                    throw new RuntimeException('Theme ZIP is missing declared asset: assets/' . (string)$entry['file']);
-                }
-            }
-        }
-    }
-
     private function themeSlugFromUpload(string $source, string $originalName): string
     {
         $manifest = $this->files->readJson($source . '/theme.json');
@@ -266,6 +258,7 @@ final class ThemeInstaller
 
     public function copyDirectory(string $source, string $target): void
     {
+        if (is_link($source) || is_link($target)) throw new RuntimeException('Linked theme directories cannot be copied.');
         if (!is_dir($target)) {
             mkdir($target, 0775, true);
         }
@@ -275,6 +268,7 @@ final class ThemeInstaller
             }
             $from = $source . '/' . $entry;
             $to = $target . '/' . $entry;
+            if (is_link($from) || is_link($to)) throw new RuntimeException('Linked theme files cannot be copied.');
             if (is_dir($from)) {
                 $this->copyDirectory($from, $to);
                 continue;
@@ -285,7 +279,7 @@ final class ThemeInstaller
 
     private function removeDirectory(string $dir): void
     {
-        if (!is_dir($dir)) {
+        if (!is_dir($dir) || is_link($dir)) {
             return;
         }
         foreach (scandir($dir) ?: [] as $entry) {
@@ -293,7 +287,7 @@ final class ThemeInstaller
                 continue;
             }
             $path = $dir . '/' . $entry;
-            is_dir($path) ? $this->removeDirectory($path) : unlink($path);
+            is_dir($path) && !is_link($path) ? $this->removeDirectory($path) : unlink($path);
         }
         rmdir($dir);
     }

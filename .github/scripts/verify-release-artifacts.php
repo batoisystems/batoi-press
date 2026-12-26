@@ -38,6 +38,12 @@ for ($index = 0; $index < $zip->numFiles; $index++) {
 $zip->close();
 
 $required = requiredEntries();
+if (version_compare($version, '4.21.0-dev', '>=')) {
+    array_push($required, 'radpress/admin/CspPanel.php', 'radpress/security/CspAnalyzer.php',
+        'radpress/security/CspManager.php', 'radpress/security/CspMigration.php',
+        'radpress/security/CspPolicy.php', 'radpress/security/CspReports.php',
+        'radpress/security/CspSources.php', 'radpress/security/csp-maintenance.php');
+}
 if (version_compare($version, '4.20.0-dev', '>=')) {
     array_push($required, 'radpress/admin/BackupController.php', 'radpress/api/BackupApi.php',
         'radpress/updates/BackupArchive.php', 'radpress/updates/BackupManager.php',

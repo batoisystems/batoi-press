@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Batoi\Press\Application;
 
 use Batoi\Press\Core\{AuditLog,Config,DeliveryPackage as Package,FileStore,Paths,ThemeInstaller,ThemeManager,UifThemeKit};
+use Batoi\Press\Security\CspManager;
 use Throwable;
 
 /** Owner and Studio deliveries share a site lock, immutable checkpoints and a recovery journal. */
@@ -122,7 +123,7 @@ final class ThemeDelivery
             $html=preg_replace_callback('~\bdata-products="[^"]*"~',static fn($m)=>str_replace(
                 '&quot;'.bp_attr($mount).'/assets/images/','&quot;'.bp_attr($preview).'/assets/images/',$m[0]),$html);
         }
-        return new \Batoi\Press\Core\Response($html,$response->status(),$response->headers(),$response->inlineScriptHashes());
+        return $response->withContent($html);
     }
 
     public function locked(callable $work): mixed
@@ -130,9 +131,11 @@ final class ThemeDelivery
         $lock=fopen($this->root.'/site.lock','c+');
         Package::check($lock && flock($lock,LOCK_EX),'conflict');
         try {
-            $this->recover();
-            $this->config=Config::load($this->paths->root());
-            return $work();
+            return (new ThemeManager($this->paths))->change(function () use ($work) {
+                $this->recover();
+                $this->config=Config::load($this->paths->root());
+                return $work();
+            });
         } finally { fclose($lock); }
     }
 
@@ -315,6 +318,7 @@ final class ThemeDelivery
                     $parent=dirname($parent);
                 }
             } else $this->files->write($path,$this->files->read($src));
+            if (str_ends_with($key, '.php') && function_exists('opcache_invalidate')) @opcache_invalidate($path, true);
             if ($forward && $this->checkpoint) ($this->checkpoint)($key);
         }
     }
@@ -326,6 +330,7 @@ final class ThemeDelivery
         $op=$this->files->readJson($journal);
         $state=$this->record($op['id']);
         if ($state['stage']!==$op['stage']) $this->restore($this->root.'/'.$op['id'],$state,$op['stage']==='rollback');
+        (new CspManager($this->paths))->invalidate();
         Package::check(unlink($journal),'backup_failed');
     }
 
@@ -401,6 +406,7 @@ final class ThemeDelivery
                 $work=$dir.'/build-'.bin2hex(random_bytes(8));
                 $routes=$service->stage($work,$package,$review,$before,$choice,$actor);
                 $preview=Config::load($work);
+                (new ThemeManager($this->paths))->requirePolicy($state['slug'], $preview->paths()->themePath($state['slug']), inactive: true);
                 $after=DeliverySite::inventory($preview->paths());
                 // Theme-only delivery on a standard installation keeps the bundled homepage.
                 $fresh=$review['report']['site_state']!=='populated' && ($choice['homepage'] || in_array('/',$routes,true));
@@ -420,6 +426,8 @@ final class ThemeDelivery
             Package::check($this->seal(DeliverySite::inventory($preview->paths()))===$state['seal'],'conflict');
             if ($stage!=='rollback') {
                 Package::verify("$dir/package.zip",$r,$this->trust,$base,$this->config->update()['current_version']);
+                // Apply the installation's current consent to the exact sealed stage.
+                (new ThemeManager($this->paths))->requirePolicy($state['slug'], $preview->paths()->themePath($state['slug']), inactive: $stage === 'preview');
                 Package::check(DeliverySite::evidence($preview,$state['routes'],$fresh?$this->config:null)===$state['proof'],'conflict');
             }
             if ($stage==='preview') {
@@ -451,6 +459,9 @@ final class ThemeDelivery
                 $live=Config::load($this->paths->root());
                 Package::check(DeliverySite::inventory($this->paths)===$expected,'conflict');
                 Package::check((new ThemeManager($this->paths))->validate($live->site()['theme']??'default')['ok']);
+                // The recovery journal still covers publication if the restored policy fails.
+                (new ThemeManager($this->paths))->requirePolicy($live->site()['theme'] ?? 'default');
+                (new CspManager($this->paths))->invalidate();
                 if ($forward) {
                     Package::check(DeliverySite::evidence($live,$state['routes'],$fresh?$live:null)===$state['proof'],'conflict');
                     $result=['active_theme_revision'=>$state['installed'],'preview_matched'=>true];

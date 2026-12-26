@@ -8,6 +8,7 @@
   },
   "headers": {
     "csp_mode": "enforce",
+    "csp_managed": true,
     "hsts": true,
     "hsts_max_age": 31536000,
     "referrer_policy": "strict-origin-when-cross-origin",

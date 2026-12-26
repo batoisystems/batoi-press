@@ -70,8 +70,10 @@ $secured = SecurityHeaders::apply(Response::html('ok'), new Request('GET', '/', 
 assertSame('nosniff', (string)($secured->headers()['X-Content-Type-Options'] ?? ''), 'responses should prevent MIME sniffing');
 assertSame('DENY', (string)($secured->headers()['X-Frame-Options'] ?? ''), 'responses should deny framing');
 assertTrue(isset($secured->headers()['Content-Security-Policy']) && !isset($secured->headers()['Content-Security-Policy-Report-Only']), 'fresh installs should enforce CSP');
+assertTrue(!str_contains($secured->headers()['Content-Security-Policy'], 'youtube'), 'unused video destinations must remain closed');
 foreach (['https://www.youtube.com', 'https://youtube.com', 'https://www.youtube-nocookie.com', 'https://youtube-nocookie.com'] as $videoOrigin) {
-    assertTrue(str_contains($secured->headers()['Content-Security-Policy'], $videoOrigin), 'default frame policy must cover supported YouTube embed origins');
+    $video = SecurityHeaders::apply(Response::html('<iframe src="' . $videoOrigin . '/embed/abc"></iframe>'), new Request('GET', '/', [], [], []), $headerConfig);
+    assertTrue(!str_contains($video->headers()['Content-Security-Policy'], $videoOrigin), 'arbitrary HTML is not a Press video component');
 }
 assertTrue(str_starts_with((string)($secured->headers()['Strict-Transport-Security'] ?? ''), 'max-age='), 'HTTPS responses should carry HSTS');
 assertTrue(str_contains($secured->headers()['Content-Security-Policy'], 'upgrade-insecure-requests'), 'fresh HTTPS installs should upgrade insecure requests');

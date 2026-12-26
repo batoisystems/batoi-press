@@ -59,6 +59,17 @@ final class DeliverySite
         return $target;
     }
 
+    public static function contentState(array $content): string
+    {
+        if (!$content) return 'empty';
+        $pins = Package::pins();
+        // Upgrades preserve the original homepage. Match complete sets so a partial edit stays protected.
+        if ($content === $pins['seed'] || $content === array_replace($pins['seed'], $pins['seed_home_4_20'])) {
+            return 'standard';
+        }
+        return 'populated';
+    }
+
     public function review(array $package,array $before,bool $installed=false): array
     {
         $starter=$package['starter'];
@@ -67,7 +78,7 @@ final class DeliverySite
         foreach ($before as $key=>$digest) if (str_starts_with($key,'content/') && !preg_match(self::VARIANT,$key)) {
             $content[substr($key,8)]=$digest;
         }
-        $site_state=!$content?'empty':($content===Package::pins()['seed']?'standard':'populated');
+        $site_state=self::contentState($content);
         $paths=$this->config->paths();
         Package::check(!is_link($paths->themePath($slug)), 'conflict');
         if ($installed) {

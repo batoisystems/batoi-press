@@ -70,6 +70,89 @@ Template keys and layout names use lowercase letters, numbers, underscores, and 
 
 Bundled files resolve from `/theme-assets/{theme}/{path}`. Use `bp_theme_asset('images/example.webp')` inside a template instead of calculating filesystem or public paths. Keep site-owned logos and content images in the typed site asset store, and keep reusable third-party packages in Media Libraries.
 
+### Browser permissions in Press 4.21
+
+Keep scripts and styles in the theme's declared assets. Existing themes can
+use automatic CSP assessment without changing their manifests. Press inspects
+the package offline, follows local CSS and JavaScript imports, and calculates
+hashes for literal inline scripts in trusted layouts and partials. It does
+not execute templates or download third-party resources during inspection.
+
+Suppose a gallery on `/work` uses a vendor stylesheet. Add this optional
+`security` section to the existing `theme.json`. In this example the theme
+contains `layouts/page.php` and `assets/css/theme.css`. The latter imports
+the stylesheet. The declaration requests access. It does not load the resource.
+
+```json
+{
+  "security": {
+    "schema": 1,
+    "dependencies": [
+      {
+        "type": "style",
+        "source": "https://cdn.example.org/gallery/2.1/gallery.css",
+        "component": "assets/css/theme.css",
+        "purpose": "Display the project gallery",
+        "required": true,
+        "layouts": ["page"],
+        "pages": ["/work"]
+      }
+    ]
+  }
+}
+```
+
+| Field | How Press uses it |
+| --- | --- |
+| `type` | Use `script`, `style`, `image`, `font`, `media`, `frame`, `connect`, `worker`, `form` or `manifest`. Press selects the CSP directive. An optional `directive` must match. |
+| `source` | Use the exact HTTPS host and path. Omit query strings, fragments, credentials and wildcards. A path ending in `/` covers that directory. Use `assets/…` for a packaged file. Press checks that it exists and matches the resource type. |
+| `component` | Name the existing theme file requesting access, relative to the theme root. Use the file containing the reference, including for nested CSS imports. |
+| `purpose` and `required` | Describe the feature in at most 180 bytes. Set the Boolean to `false` only if the feature can work without the resource. A required pending permission stops activation. An optional one remains unavailable until approved. |
+| `layouts` and `pages` | Optional lists of up to 32 layout names and site-relative paths each. Both conditions apply when both are present. Omit the installation prefix. A reference in `layouts/contact.php` defaults to the contact layout. Shared components such as `layouts/base.php` have no default page restriction. |
+| `integrity` | Optional `sha256-` followed by the base64 digest. Press verifies packaged files. For external resources, apply the matching browser integrity attribute and configure CORS with the provider. Press has no remote bytes to verify. |
+
+Use up to 64 dependencies and 64 integration names. Press derives provenance
+and approval status locally. The manifest cannot set them, add raw directives,
+change enforcement or supply an inline script hash.
+
+**Integration names.** A theme can request a service using, for example,
+`"integrations": ["maps"]` inside `security`. Use individual dependency records
+when a feature needs narrower page or layout restrictions.
+
+- Press recognises Google Maps embeds (`maps`), Google Fonts (`fonts`),
+  standard and privacy-enhanced YouTube (`youtube`), `vimeo`, `facebook`,
+  `instagram` and `linkedin`. Only the registered resource types and paths
+  qualify. A frame permission does not authorise a provider's scripts.
+- Configure built-in Analytics, reCAPTCHA, Maps, fonts and hosted checkout
+  through the installation settings. Theme declarations for `analytics`,
+  `gtm`, `recaptcha`, `adobe-fonts`, `stripe` and `stripe-elements` request
+  separate permissions. Review each Tag Manager tag and its destinations.
+- `batoi-uif` uses local assets. `batoi` server connections do not require
+  browser access. For a different CDN or service, declare the exact source.
+  Include dependencies loaded by remote stylesheets, such as web fonts.
+- Press permits its pinned MathJax loader for prose that contains TeX
+  delimiters. A theme requesting `mathjax` separately requires approval.
+
+Use `Response::withInlineScript()` only for trusted application code, passing
+the exact script body without tags. For request-specific code, first call
+`withScriptNonce()`, use that response's escaped `scriptNonce()` in the
+trusted script tag and return the same response with `withContent()`.
+Press bypasses the public cache for nonce responses. Never copy a nonce to
+every script tag or register a script extracted from arbitrary HTML.
+See [CSP Level 3](https://www.w3.org/TR/CSP3/) for browser processing rules.
+
+**Migrating a theme.** Move event attributes and `javascript:` links into a
+local script using `addEventListener`. Replace dynamic script generation and
+`eval` with static functions. Pass values through escaped data attributes.
+Content, comments, query strings and browser reports cannot grant permissions.
+For URLs determined at runtime, check the destination and declare the fixed
+service path. The analyser reports uncertain references for review. Static
+assessment cannot establish every runtime dependency.
+
+Keep PHP templates and `theme.json` within 512 KiB each, CSS, JavaScript and
+SVG within 2 MiB each, total analysed text within 8 MiB and nested imports
+within eight levels. Reduce long policies by hosting assets locally.
+
 ### Data attributes in saved HTML
 
 Press preserves CSS class names on supported HTML elements. Built-in UIF
@@ -260,6 +343,25 @@ Compatible does not mean approved. Preview every provided layout before an
 owner explicitly activates the theme. Press does not retain or install rejected
 source archives. A convertible report includes the exact source SHA-256 for a
 governed Platform conversion record.
+
+### Check permissions before publishing a package
+
+1. Inspect the ZIP and preview the installed candidate. In **Themes**, select
+   **Review permissions**. In **Security**, the owner can assess each request
+   and its purpose. Remove unnecessary dependencies or approve the specific
+   permission before retrying the change.
+2. Test permitted and excluded pages, cached responses, contact forms, media,
+   navigation and the mobile menu in Chrome. Check the browser console and
+   **Security** after activation. If a hosting policy still blocks a required
+   resource, follow the [security and migration guide](security.md).
+3. For Theme Delivery 2, include the exact bytes of `theme/theme.json` in the
+   signed `batoi.press.package/2` inventory. A declaration change needs a new
+   reviewed build and signature. An Exchange update needs its approved
+   inventory. Generated themes must retain the trusted templates, local
+   executable assets and compiler checks. Signing cannot grant site consent.
+4. Recheck the active policy after a switch, update, template restore or
+   rollback. Verify that permissions exclusive to the outgoing version are
+   absent. Retain the previous working package and its approval record.
 
 ### Include a sample site
 

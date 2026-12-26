@@ -26,6 +26,7 @@ final class ConnectionController
         'backup:read' => 'Read backup inventory and storage. Use a separate token with only backup scopes, issued to your own Owner account.',
         'backup:create' => 'Request a manual backup. Only the issuing Owner can be the principal.',
         'backup:manage' => 'Verify, protect, set retention and confirm deletion. Owner only. No downloads or restore.',
+        'csp:manage' => 'Validate and rebuild the current CSP. Issue separately under your own Owner account. Cannot approve permissions or change enforcement.',
         'health:read' => 'Read Press Studio health reports for this installation (Owner or Admin principal).',
         'site:read' => 'Read site identity, public configuration, navigation, and widgets.',
         'site:write' => 'Propose navigation, widgets and public settings for administrator approval; also grant site:read.',

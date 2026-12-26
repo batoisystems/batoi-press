@@ -118,6 +118,10 @@ HTML;
     ]];
     $files->writeJson($root . '/radpress/config/site.json', ['theme'=>'demo']);
     $files->writeJson($root . '/radpress/theme/demo/theme.json', $manifest);
+    // Saving a replacement manifest validates its layouts before publishing.
+    foreach (['base', 'page', 'post', 'blog', 'archive', '404'] as $layout) {
+        $files->write($root . "/radpress/theme/demo/layouts/$layout.php", '<main>Demo</main>');
+    }
     $config = Config::load($root);
     $paths = $config->paths();
     $pages = new PageRepository($paths, $files, $htmlContent);

@@ -283,3 +283,49 @@ The refresh regression exercises 801 public records, content changes mid-scan, d
 - The Studio reporting regression covers explicit render evidence, 109 eligible records with complete coverage, a scan above the evaluation cap, cursor isolation, rename stability, new privacy changes, stale snapshots, scoped access, HTTPS enforcement at the application boundary, principal changes, expiry, revocation, rate limiting, redaction and clone identity reset.
 - Chrome verification on a local fixture covered the Health overview, issue filters, refresh, saved-page preview links and the Connections preset at desktop and 390 px mobile width.
 - A 4.11.0 package and index signed with a disposable QA key passed signature and checksum verification. A local 4.10.2 upgrade preserved the mounted Base URL, custom theme, published content, installation UUID and existing token storage.
+
+## CSP migration and maintenance
+
+A site can report one policy in Press and send another to its visitors. The web server, reverse proxy or CDN can replace or add headers after PHP has run. Keep both observations and the time of each check. A browser applies every enforced policy, so an extra policy can still block the resource.
+
+### Site assessments and reporting consent
+
+A normal `GET /api/v2/health` response with `data.capabilities.csp_reporting_version=1` supports CSP evidence. The existing `data.security.configured_csp_mode` remains available to reporting readers. After a Hosting Health refresh, the Owner's operational sharing grant releases `data.reporting.security.csp`. Manual reporting tokens and grants without that consent receive no CSP operations section. Revocation masks the section even on a cached assessment. A parent audit history marked unavailable can still have an independently measured CSP section.
+
+- `configured_mode` distinguishes implicit and explicit report-only settings. `native_mode` describes the local header choice. `external_mode` is `unknown` until separately measured by the host or Studio. `custom`, `managed` and `hosting_review` describe local configuration and detected hosting rules.
+- `revision`, `theme_version`, `generated_at`, `validated_at`, `observed_at`, `compatible`, `approved_count`, `pending_count`, `blocked_count`, `review_count`, `migration_ready` and `recommendation` summarise local assessment. Use null for unavailable metadata. A successful validation covers the local candidate. Verify external enforcement separately.
+- `violations_7d` and `blocked_by_category` cover the retained, untrusted browser reports. A zero count cannot establish that a page works. Press accepts up to eight CSP events per POST at the installation-relative `/csp-report`, in `application/csp-report` or `application/reports+json`. The limit is 16 KiB per request, 24 events per source and 240 per installation per minute. Press keeps up to 128 groups for seven days, prunes expired groups on the next report or review. The private store keeps short-lived pseudonymous rate buckets and grouped reports. Raw URLs, form values, scripts, credentials and report bodies stay out of reporting. Blocked origins remain local. Browser reports never authorise a source.
+
+### Independent maintenance access
+
+An Owner can issue a separate expiring **Custom scopes** connection with only `csp:manage`, under the same Owner account. Verify the configured HTTPS installation URL, including the mount. The `csp_maintenance_v1` discovery capability exposes `csp_validate` and `csp_rebuild` links. Each operation uses an independent bearer credential from the approved secret store, with no query parameters and with `Content-Type: application/json` and body `{}`. The same dedicated credential permits either operation.
+
+- `POST /api/v2/csp/validate` checks the current installation policy.
+- `POST /api/v2/csp/rebuild` regenerates policy metadata from existing permissions.
+
+The response envelope has `request_id` and `data` with `ok`, `changed`, `revision`, `compatible` and approval, pending, blocked and review counts. `changed` refers to a rebuild or a mode change. Review errors through `error.code` and `error.message`. HTTP 409 requires local review. HTTP 429 requires backoff. No permission, migration, restore, arbitrary target or script may be supplied. OAuth, health grants and backup credentials cannot authorise this API. Limit requests to six per minute across the installation.
+
+### Local command
+
+Run the shipped CLI as the installation account on trusted installations of the same release. Start on an isolated copy with a full, tested backup. Replace the illustrative paths with local paths. Each root contains `public_html` and `radpress`.
+
+```sh
+php radpress/security/csp-maintenance.php assess --root=/sites/one --root=/sites/two
+php radpress/security/csp-maintenance.php assess --root=/sites/one --headers=/private/live-headers.txt
+php radpress/security/csp-maintenance.php migrate --root=/sites/one --dry-run
+php radpress/security/csp-maintenance.php validate --root=/sites/one --apply
+php radpress/security/csp-maintenance.php migrate --root=/sites/one --apply
+php radpress/security/csp-maintenance.php rebuild --root=/sites/one --apply
+php radpress/security/csp-maintenance.php restore --root=/sites/one --apply
+```
+
+Omit `--root` to select the current installation. All commands default to a dry run. `assess` is read only. For one root, supply a response-header capture of up to 64 KiB using `--headers`. Capture an ordinary GET of the canonical public HTML with no authentication and store the file privately. The CLI reads only local files and performs no network probe. It reports one JSON line per root, in argument order, with the assessment **before** the action. Exit codes are 0 for success, 1 for review or a refused operation, 2 for usage errors and 3 for an unavailable installation or execution failure.
+
+`migrate` validates the active candidate, preserves explicit custom policies, backs up just the previous CSP mode and management flag in private `data/security/csp-before-migration.json`, and enables native enforcement. Other settings remain in place. `restore` reinstates those two settings only if the migration still applies. It does not restore a theme or individual source approvals. Keep an independent hosting backup for broader recovery.
+
+### Retiring temporary hosting rules
+
+1. Assess each of the 15 installations separately. Save a private copy of the original host rules and the unmodified public response headers. Inventory every CSP rule in the virtual host, directory overrides, proxy and CDN. Record which rule was added for temporary compatibility. Preserve unrelated headers and stricter policies.
+2. Reproduce the site on an isolated host. Resolve each expected dependency in the theme, integration or Security review. Confirm the native candidate with the CLI. Report-only installations need explicit approval to migrate. A site with a custom policy needs review by its security owner.
+3. On the isolated host, keep enforcement enabled and remove only the identified temporary CSP override. Clear the host and page caches and test both cold and warm pages. Compare the final response headers, including duplicate fields, with the expected native policy. Confirm script execution, media, fonts, maps, forms, search, scrolling and navigation on desktop and mobile. Check Admin separately.
+4. After approval, have the hosting administrator repeat the verified change on one installation at a time. Recheck the canonical HTTPS response and Studio's external result. If required features fail, reinstate the saved temporary rule and clear caches. If a native migration also needs reversal, use `restore` with explicit authorisation and verify the original protection. Do not retire the remaining overrides until the individual site passes.

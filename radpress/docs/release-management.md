@@ -69,6 +69,7 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 
 ## Current Release Track
 
+- [4.21.0](releases/v4.21.0.md) adds automatic Content Security Policy management, owner review of resource permissions and policy diagnostics. It standardises the product description as a database-free CMS.
 - [4.20.0](releases/v4.20.0.md) adds backup verification, protection, storage cleanup and recovery with a safety copy.
 - [4.19.0](releases/v4.19.0.md) adds the admin finder, responsive navigation, incremental list loading and widget controls for post sidebars.
 - [4.18.0](releases/v4.18.0.md) adds optional demo imports and theme customization.
@@ -125,7 +126,7 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 - `3.2.0`: Recoverable template saves, streamed HTTP assets, page media controls and private hosting health. See [release notes](releases/v3.2.0.md).
 
 - `3.1.0`: Recoverable page/post Trash, social metadata, UIF footer icons, theme cache/contrast corrections and updater compatibility fixes. Default theme 3.3.0; bundled UIF remains 3.0.0. See `radpress/docs/releases/v3.1.0.md`.
-- `0.1.0`: Initial flat-file CMS, installer, public rendering, and admin foundation.
+- `0.1.0`: Initial database-free CMS, installer, public rendering, and admin foundation.
 - `0.2.0`: Bundled Batoi UIF and disabled-by-default Batoi AIF scaffolding.
 - `0.3.0`: Business-ready admin console, theme management, favicon handling, audit-log operations, static export/cache/user guidance, and admin standardization. See `radpress/docs/releases/v0.3.0.md`.
 - `0.4.0`: Operational hardening with governed user lifecycle controls, owner safeguards, disabled-account authentication blocking, and release verification updates. See `radpress/docs/releases/v0.4.0.md`.
@@ -134,7 +135,7 @@ Prerelease versions (for example `3.0.0-rc.1`) use a signed `candidate.json` and
 - `0.7.0`: Role-aware admin access enforcement, blocked-route audit entries, and permission-filtered navigation. See `radpress/docs/releases/v0.7.0.md`.
 - `0.8.0`: Author-owned post governance with post-list filtering, edit/save protection, and blocked ownership audit events. See `radpress/docs/releases/v0.8.0.md`.
 - `0.9.0`: Repeatable security baseline checks for installer lock, deny rules, upload allowlists, CSRF, rate limiting, roles, and author ownership. See `radpress/docs/releases/v0.9.0.md`.
-- `1.0.0`: Stable flat-file CMS baseline with documented compatibility commitments and verification evidence. See `radpress/docs/releases/v1.0.0.md` and `radpress/docs/stable-readiness.md`.
+- `1.0.0`: Stable database-free CMS baseline with documented compatibility commitments and verification evidence. See `radpress/docs/releases/v1.0.0.md` and `radpress/docs/stable-readiness.md`.
 - `1.0.1`: Testing-team fixes for admin filters, Body HTML form controls, theme template saves, static export feedback, public menu rendering, and favicon display. See `radpress/docs/releases/v1.0.1.md`.
 - `1.1.0`: Typed asset storage, legacy media compatibility, multimedia uploads, versioned frontend library packages, governed activation, public tag injection, and recursive static export. See `radpress/docs/releases/v1.1.0.md`.
 - `1.2.0`: Site branding controls, versioned theme manifests, bundled theme assets, hardened theme packages, multi-layout preview, and active-theme static export parity. See `radpress/docs/releases/v1.2.0.md`.

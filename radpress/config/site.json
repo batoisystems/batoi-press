@@ -1,6 +1,6 @@
 {
   "name": "Batoi Press Demo",
-  "tagline": "A secure flat-file CMS and publishing engine aligned with Batoi RAD.",
+  "tagline": "A secure, database-free CMS and publishing engine aligned with Batoi RAD.",
   "base_url": "http://127.0.0.1:8081",
   "theme": "default",
   "brand_display": "text",

@@ -21,6 +21,21 @@ function rejected(callable $action): void {
 rejected(fn()=>Service::choice('{"mode":"sample"}'));
 rejected(fn()=>Service::id('../bad'));
 P::check((new App(getcwd()))->handle(new Request('POST',Connector::PREFIX.'install',[],[],[]))->status()===403);
+// Check the shipped defaults even when the optional Platform fixtures are absent.
+$pins = P::pins();
+$bundled = [];
+foreach ($pins['seed'] as $file => $hash) {
+    $bundled[$file] = hash_file('sha256', "radpress/content/$file");
+}
+P::check($bundled === $pins['seed'] && S::contentState($bundled) === 'standard', 'Bundled content changed');
+P::check(S::contentState([]) === 'empty');
+$previous = array_replace($bundled, $pins['seed_home_4_20']);
+P::check(S::contentState($previous) === 'standard', 'Original homepage on upgraded site');
+foreach ($pins['seed_home_4_20'] as $file => $hash) {
+    P::check(S::contentState([$file => $hash] + $bundled) === 'populated', 'Mixed homepage versions');
+}
+P::check(S::contentState(array_replace($previous, ['pages/about/body.html' => hash('sha256', 'edited')])) === 'populated');
+P::check(S::contentState($bundled + ['pages/extra/body.html' => hash('sha256', 'extra')]) === 'populated');
 if (!is_file("$d/review.json")) { echo "SKIP candidate integration (requires Platform fixtures)\n"; exit; }
 require '../batoi-www/rad/ms/build/BuildPressThemePackage.cls.php';
 require '../batoi-www/rad/ms/build/BuildPressPackageDelivery.cls.php';
@@ -268,6 +283,10 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
         $_COOKIE['batoi_press_session']=session_id();
         $preview=(new App($r))->handle(new Request('GET','/theme-preview/sample'.($scenario==='theme'?'/blog':''),[],[],[]));
         P::check($preview->status()===200 && str_contains($preview->content(),$mount.'/theme-preview/sample/theme-assets/') && str_contains($preview->headers()['Cache-Control'],'no-store'),'private preview');
+        $sandbox=$preview->headers()['Content-Security-Policy']??'';
+        P::check(str_contains($sandbox,'sandbox allow-scripts allow-same-origin') && str_contains($sandbox,'category=preview')
+            && ($preview->cspContext()['theme']??'')===$package['theme']['slug']
+            && (new Batoi\Press\Security\CspManager($c->paths()))->summary(true)['theme']==='default','preview is bound to the staged candidate and leaves live policy unchanged');
         $icon=Config::load($service->root.'/sample/site')->site()['favicon'];
         P::check((Config::load($r)->site()['favicon']??null)===($c->site()['favicon']??null) && str_contains($preview->content(),$mount.'/theme-preview/sample'.$icon),'private favicon');
         P::check((new App($r))->handle(new Request('GET','/theme-preview/sample'.$icon,[],[],[]))->status()===200);
@@ -283,6 +302,8 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
     }
     if ($stage==='activation') {
         $live=Config::load($r);
+        $activePolicy=(new Batoi\Press\Security\CspManager($live->paths()))->summary();
+        P::check($activePolicy['ok'] && $activePolicy['theme']===$package['theme']['slug'],'active delivery policy');
         $icon=$live->site()['favicon'];
         $file=$source==='exchange'?'avenor-site-icon.png':'logo.png';
         $page=S::render($live,$scenario==='theme'?'/blog':'/')->content();
@@ -456,6 +477,7 @@ foreach (['verify',...array_keys(Service::STAGES)] as $stage) {
         P::check($f->read($c->paths()->contentPath('assets/images/real-estate-1-2-0/hero.webp'))==='customer file');
         echo "Independent later upload and existing collision preserved\n";
     } else P::check($initial===$service->revision());
+    if ($stage==='rollback') P::check((new Batoi\Press\Security\CspManager($c->paths()))->summary()['theme']==='default','policy restored with previous theme');
     P::check(S::inventory($independent->paths())===$control);
     echo "$stage ".$delivery['a_delivery_status']."\n";
 }
